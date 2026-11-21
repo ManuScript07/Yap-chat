@@ -44,6 +44,7 @@ class _FeedPostCardState extends State<FeedPostCard>
   Widget build(BuildContext context) {
     final post = widget.post;
     final timeline = widget.timeline;
+    final reposterId = post.repostedBy?.authorId;
     final openProfile = post.authorId == timeline.account.userId
         ? null
         : () => _openAuthor(
@@ -94,6 +95,17 @@ class _FeedPostCardState extends State<FeedPostCard>
       details: details,
       avatar: avatar,
       onOpenProfile: openProfile,
+      onOpenReposter:
+          reposterId == null || reposterId == timeline.account.userId
+          ? null
+          : () => _openAuthor(
+              timeline,
+              reposterId,
+              () => widget.post.repostedBy?.authorId == reposterId
+                  ? widget.post
+                  : null,
+              animateAvatar: false,
+            ),
     );
 
     const separatorSpacing = FeedDivider.spacing;
@@ -230,7 +242,7 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: context.colorScheme.outlineVariant),
+        side: BorderSide(color: context.colorScheme.primary, width: .5),
       ),
       clipBehavior: Clip.antiAlias,
       child: GestureDetector(
@@ -239,44 +251,51 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
             ? () => openPost(post.id)
             : null,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+          padding: const EdgeInsets.only(top: _verticalInset),
           child: post == null
               ? Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, _verticalInset),
                   child: Text(context.l10n.feedPostUnavailable),
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      children: [
-                        FeedPostAuthorAvatar(
-                          post: post,
-                          timeline: timeline,
-                          visible: widget.visible,
-                          size: 28,
-                          heroEnabled: _openingProfile,
-                          onOpenProfile: openProfile,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: FeedPostAuthorName(
-                            name: post.authorName,
+                    Padding(
+                      padding: _contentInsets,
+                      child: Row(
+                        children: [
+                          FeedPostAuthorAvatar(
+                            post: post,
+                            timeline: timeline,
+                            visible: widget.visible,
+                            size: 28,
+                            heroEnabled: _openingProfile,
                             onOpenProfile: openProfile,
-                            fontSize: 14,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FeedPostAuthorLine(
+                              post: post,
+                              onOpenProfile: openProfile,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                     if (post.text.isNotEmpty) ...[
                       const SizedBox(height: 6),
-                      Text.rich(
-                        feedPostText(
-                          post,
-                          context.textTheme.bodyMedium ?? const TextStyle(),
+                      Padding(
+                        padding: _contentInsets,
+                        child: Text.rich(
+                          feedPostText(
+                            post,
+                            (context.textTheme.bodyMedium ?? const TextStyle())
+                                .copyWith(fontWeight: FontWeight.w500),
+                          ),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
                     if (post.photos.isNotEmpty) ...[
@@ -285,21 +304,24 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
                         post: post,
                         timeline: timeline,
                         visible: widget.visible,
-                        padding: EdgeInsets.zero,
+                        padding: _contentInsets,
                         leadingInset: 0,
                         compact: true,
                         containingPost: widget.containingPost,
                         interactive: onOpenPost != null,
                       ),
                     ],
-                    FeedPostFooter(
-                      post: post,
-                      actions: onOpenPost == null ? null : timeline.actions,
-                      containingPost: widget.containingPost,
-                      onOpenPost: onOpenPost == null ? null : openPost,
-                      details: false,
-                      compact: true,
-                      bottomSpacing: 0,
+                    Padding(
+                      padding: _contentInsets,
+                      child: FeedPostFooter(
+                        post: post,
+                        actions: onOpenPost == null ? null : timeline.actions,
+                        containingPost: widget.containingPost,
+                        onOpenPost: onOpenPost == null ? null : openPost,
+                        details: false,
+                        compact: true,
+                        bottomSpacing: _verticalInset,
+                      ),
                     ),
                   ],
                 ),
@@ -307,6 +329,10 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
       ),
     );
   }
+
+  static const _contentInsets = EdgeInsets.symmetric(horizontal: 10);
+  static const _verticalInset =
+      (FeedActionButton.buttonHeight - FeedActionButton.iconSize) / 2;
 }
 
 mixin _FeedAuthorNavigation<T extends StatefulWidget> on State<T> {
@@ -315,30 +341,34 @@ mixin _FeedAuthorNavigation<T extends StatefulWidget> on State<T> {
   Future<void> _openAuthor(
     FeedCubit timeline,
     String authorId,
-    FeedPost? Function() accessPost,
-  ) async {
+    FeedPost? Function() accessPost, {
+    bool animateAvatar = true,
+  }) async {
     final actions = timeline.actions;
     bool canOpen() {
       final post = accessPost();
       return post != null &&
           timeline.isCurrentAccount() &&
           ModalRoute.isCurrentOf(context) != false &&
+          actions?.state.blocked.contains(authorId) != true &&
           actions?.canShow(post) != false;
     }
 
     if (_openingProfile || !canOpen() || actions?.beginProfile() == false) {
       return;
     }
-    setState(() => _openingProfile = true);
     try {
-      // Register just the tapped avatar with the navigator before the push.
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted || !canOpen()) return;
+      if (animateAvatar) {
+        setState(() => _openingProfile = true);
+        // Register just the tapped avatar with the navigator before the push.
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted || !canOpen()) return;
+      }
       await openViewedProfile(context, userId: authorId, waitForClose: true);
-      await WidgetsBinding.instance.endOfFrame;
+      if (animateAvatar) await WidgetsBinding.instance.endOfFrame;
     } finally {
       actions?.endProfile();
-      if (mounted) setState(() => _openingProfile = false);
+      if (animateAvatar && mounted) setState(() => _openingProfile = false);
     }
   }
 }
@@ -429,7 +459,7 @@ class _FeedPhotosState extends State<_FeedPhotos> {
         constraints.maxWidth - widget.padding.horizontal - widget.leadingInset,
       );
       final height = widget.compact
-          ? (available * .44).clamp(64.0, landscape ? 88.0 : 120.0)
+          ? (available * .56).clamp(84.0, landscape ? 112.0 : 164.0)
           : landscape
           ? (media.size.height * .40).clamp(88.0, 164.0)
           : (available * .66).clamp(144.0, 208.0);

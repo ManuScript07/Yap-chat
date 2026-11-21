@@ -380,6 +380,12 @@ abstract class AppLocalizations {
   /// **'репост'**
   String get feedRepost;
 
+  /// No description provided for @feedSharedPost.
+  ///
+  /// In ru, this message translates to:
+  /// **'поделился'**
+  String get feedSharedPost;
+
   /// No description provided for @feedConfirmRepost.
   ///
   /// In ru, this message translates to:

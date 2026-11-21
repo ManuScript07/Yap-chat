@@ -41,9 +41,12 @@ Map<String, Object?> encodeFeedPostSnapshot(FeedPost post) => {
   'is_repost': post.isRepost,
   if (post.original case final original?)
     'original': encodeFeedPostSnapshot(original),
-  if (post.repostedBy case final username?)
+  if (post.repostedBy case final reposter?)
     'reposted_by': [
-      {'username': username},
+      {
+        'username': reposter.username,
+        if (reposter.authorId != null) 'author_id': reposter.authorId,
+      },
     ],
   if (post.reposted) 'my_repost': true,
   'photos': [
@@ -78,6 +81,8 @@ FeedPost decodeFeedPost(
   final follow = row['author_relationship'] as Map<String, dynamic>?;
   final original = row['original'] as Map<String, dynamic>?;
   final reposts = row['reposted_by'] as List<dynamic>?;
+  final reposter = reposts?.firstOrNull;
+  final reposterUsername = reposter?['username'] as String?;
   return FeedPost(
     id: row['id'] as String,
     authorId: row['author_id'] as String,
@@ -112,7 +117,12 @@ FeedPost decodeFeedPost(
     original: original == null || depth >= 4
         ? null
         : decodeFeedPost(original, depth: depth + 1),
-    repostedBy: reposts?.firstOrNull?['username'] as String?,
+    repostedBy: reposterUsername == null
+        ? null
+        : (
+            username: reposterUsername,
+            authorId: reposter?['author_id'] as String?,
+          ),
     reposted: row['my_repost'] != null,
     photos: List.unmodifiable(
       (row['photos'] as List<dynamic>).map(

@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yap_chat/core/services/services.dart';
@@ -44,6 +45,7 @@ void main() {
     Locale locale = const Locale('en'),
     Size viewport = const Size(320, 760),
     bool details = false,
+    FeedCubit? source,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = viewport;
@@ -67,7 +69,7 @@ void main() {
                 FeedPostCard(
                   key: ValueKey(post.id),
                   post: post,
-                  timeline: timeline,
+                  timeline: source ?? timeline,
                   visible: true,
                   details: details,
                   onOpenPost: onOpen,
@@ -79,6 +81,105 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'repost attribution uses theme colors outside friends and details',
+    (tester) async {
+      final post = _post(
+        'author',
+        repostedBy: (username: 'reposter', authorId: 'resharer-id'),
+      );
+      const ru = Locale('ru');
+      final label = find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            widget.textSpan?.toPlainText() == '@reposter поделился',
+      );
+      await mount(tester, [post], onOpen: (_) {}, locale: ru);
+      final attribution = tester.widget<Text>(label);
+      final colors = Theme.of(tester.element(label)).colorScheme;
+      final span = attribution.textSpan! as TextSpan;
+      final handle = span.children!.first as TextSpan;
+      expect(handle.style?.color, colors.primary);
+      expect(attribution.style?.color, colors.outline);
+      expect(attribution.style?.fontWeight, FontWeight.w500);
+
+      await mount(tester, [post], onOpen: (_) {}, locale: ru, details: true);
+      expect(label, findsNothing);
+
+      final friends = FeedCubit(
+        tab: FeedTab.friends,
+        repository: repository,
+        account: timeline.account,
+        isCurrentAccount: () => true,
+        actions: actions,
+      );
+      addTearDown(friends.close);
+      await mount(tester, [post], onOpen: (_) {}, locale: ru, source: friends);
+      expect(label, findsNothing);
+    },
+  );
+
+  testWidgets('tapping the repost handle opens the reposter profile', (
+    tester,
+  ) async {
+    final post = _post(
+      'author',
+      repostedBy: (username: 'reposter', authorId: 'resharer-id'),
+    );
+    final opened = <String>[];
+    final router = RootStackRouter.build(
+      routes: [
+        NamedRouteDef(
+          name: AuthGateRoute.name,
+          path: '/',
+          builder: (_, _) => const AutoRouter(),
+          children: [
+            NamedRouteDef(
+              name: 'FeedFixture',
+              path: '',
+              builder: (_, _) => Scaffold(
+                body: FeedPostCard(
+                  post: post,
+                  timeline: timeline,
+                  visible: true,
+                  onOpenPost: opened.add,
+                ),
+              ),
+            ),
+            NamedRouteDef(
+              name: ViewedProfileRoute.name,
+              path: 'profile',
+              builder: (_, data) => Scaffold(
+                body: Text(data.argsAs<ViewedProfileRouteArgs>().userId),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp.router(
+        locale: const Locale('en'),
+        routerConfig: router.config(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final text = find.text('@reposter shared', findRichText: true);
+    final paragraph = tester.renderObject<RenderParagraph>(text);
+    final handle = paragraph
+        .getBoxesForSelection(
+          const TextSelection(baseOffset: 0, extentOffset: 9),
+        )
+        .single
+        .toRect();
+    await tester.tapAt(paragraph.localToGlobal(handle.center));
+    await tester.pumpAndSettle();
+    expect(find.text('resharer-id'), findsOneWidget);
+    expect(opened, isEmpty);
+  });
 
   testWidgets('quoted preview opens and reacts to the correct post', (
     tester,
@@ -149,6 +250,26 @@ void main() {
     expect(repository.postReads, isEmpty);
   });
 
+  testWidgets('an absent quoted post has an unavailable frame', (tester) async {
+    final quote = FeedPost(
+      id: 'quote',
+      authorId: 'author',
+      authorName: 'author',
+      text: 'quote body',
+      createdAt: DateTime.utc(2026),
+      isRepost: true,
+    );
+    await mount(tester, [quote], onOpen: (_) {});
+    expect(
+      find.descendant(
+        of: find.byType(FeedQuotePreview),
+        matching: find.text('post unavailable'),
+      ),
+      findsOneWidget,
+    );
+    expect(repository.postReads, isEmpty);
+  });
+
   testWidgets('losing access to the quote stops a pending nested action', (
     tester,
   ) async {
@@ -211,6 +332,86 @@ void main() {
     actions.peerBlocked(quote.authorId);
     await tester.pumpAndSettle();
     expect(find.byType(MediaGalleryHeader), findsNothing);
+  });
+
+  testWidgets('quoted photos scroll to the frame through the initial insets', (
+    tester,
+  ) async {
+    const photos = [
+      FeedPhoto(id: 'wide', thumbnailPath: 'wide', width: 1600, height: 900),
+      FeedPhoto(id: 'tall', thumbnailPath: 'tall', width: 900, height: 1200),
+      FeedPhoto(id: 'square', thumbnailPath: 'square', width: 900, height: 900),
+    ];
+    final original = _post('original', photos: photos);
+    final quote = _post('quote', original: original);
+    final opened = <String>[];
+    await mount(tester, [quote], onOpen: opened.add);
+    final preview = find.byType(FeedQuotePreview);
+    final viewport = find.descendant(
+      of: preview,
+      matching: find.byType(ListView),
+    );
+    final frame = find.descendant(of: preview, matching: find.byType(Card));
+    final bounds = tester.getRect(viewport);
+    final shape = tester.widget<Card>(frame).shape! as RoundedRectangleBorder;
+    final colors = Theme.of(tester.element(frame)).colorScheme;
+    expect(shape.side, BorderSide(color: colors.primary, width: .5));
+    expect(bounds.left, tester.getTopLeft(frame).dx);
+    expect(bounds.right, tester.getTopRight(frame).dx);
+    expect(bounds.height, greaterThan(120));
+    final timestamp = find.descendant(
+      of: preview,
+      matching: find.byType(FeedTimestamp),
+    );
+    expect(timestamp, findsOneWidget);
+    expect(
+      tester.widget<FeedTimestamp>(timestamp).timestamp,
+      feedRelativeTime(tester.element(timestamp), original.createdAt),
+    );
+    final row = find.descendant(
+      of: preview,
+      matching: find.byType(FeedPostAuthorAvatar),
+    );
+    final likeButton = find.descendant(
+      of: preview,
+      matching: find.widgetWithIcon(FeedActionButton, Icons.favorite),
+    );
+    final like = find.descendant(
+      of: likeButton,
+      matching: find.byIcon(Icons.favorite),
+    );
+    final count = find.descendant(of: likeButton, matching: find.byType(Text));
+    final margin = tester
+        .widget<Card>(frame)
+        .margin!
+        .resolve(TextDirection.ltr);
+    final topInset =
+        tester.getTopLeft(row).dy - tester.getTopLeft(frame).dy - margin.top;
+    final iconBottom = tester.getBottomLeft(like).dy;
+    final countBottom = tester.getBottomLeft(count).dy;
+    final bottomInset =
+        tester.getBottomLeft(frame).dy -
+        (iconBottom > countBottom ? iconBottom : countBottom);
+    expect(bottomInset, closeTo(topInset, 1));
+
+    final wide = find.byKey(const ValueKey('wide'));
+    final tall = find.byKey(const ValueKey('tall'));
+    expect(tester.getTopLeft(wide).dx, closeTo(bounds.left + 10, .01));
+    expect(tester.getSize(wide).height, tester.getSize(tall).height);
+    await tester.drag(viewport, const Offset(-75, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(wide).dx, lessThan(bounds.left));
+    expect(tester.getTopRight(wide).dx, greaterThan(bounds.left));
+    expect(opened, isEmpty);
+
+    await mount(
+      tester,
+      [quote],
+      onOpen: opened.add,
+      viewport: const Size(640, 320),
+    );
+    expect(tester.getSize(viewport).height, lessThan(bounds.height));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('details reuse the location and action layout of the timeline', (
@@ -299,14 +500,14 @@ void main() {
   });
 
   testWidgets(
-    'avatar, author and buttons start at the same top with any location',
+    'author line centers beside the avatar only when there is no location',
     (tester) async {
       final posts = [
         _post(
           'exact',
           name: 'first',
           coordinates: (latitude: 1, longitude: 2),
-          repostedBy: 'reposter',
+          repostedBy: (username: 'reposter', authorId: null),
         ),
         _post('nearby', name: 'second'),
         _post('none', name: 'third', nearby: false),
@@ -332,10 +533,21 @@ void main() {
           of: card,
           matching: find.byTooltip('post options'),
         );
-        expect(
-          tester.getTopLeft(name).dy,
-          closeTo(tester.getTopLeft(avatar).dy, .01),
-        );
+        if (index < 2) {
+          expect(
+            tester.getTopLeft(name).dy,
+            closeTo(tester.getTopLeft(avatar).dy, .01),
+          );
+        } else {
+          final authorLine = find.descendant(
+            of: card,
+            matching: find.byType(FeedPostAuthorLine),
+          );
+          expect(
+            tester.getCenter(authorLine).dy,
+            closeTo(tester.getCenter(avatar).dy, .01),
+          );
+        }
         expect(tester.getTopLeft(follow).dy, tester.getTopLeft(avatar).dy);
         expect(tester.getTopLeft(menu).dy, tester.getTopLeft(avatar).dy);
         expect(tester.getTopLeft(menu).dx, tester.getTopRight(follow).dx);
@@ -613,7 +825,7 @@ FeedPost _post(
   bool nearby = true,
   FeedCoordinates? coordinates,
   String? avatarPath,
-  String? repostedBy,
+  FeedRepostAttribution? repostedBy,
   List<FeedPhoto> photos = const [],
   String text = 'short post',
   FeedPost? original,

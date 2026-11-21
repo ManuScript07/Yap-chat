@@ -32,8 +32,16 @@ void main() {
 
   test('a cold offline detail restores a confirmed quote from Drift', () async {
     const id = 'quote';
-    final original = _post('original', friendsOnly: true);
-    final quote = _post(id, original: original);
+    final original = _post(
+      'original',
+      friendsOnly: true,
+      repostedBy: (username: 'legacy', authorId: null),
+    );
+    final quote = _post(
+      id,
+      original: original,
+      repostedBy: (username: 'resharer', authorId: 'resharer-id'),
+    );
     final store = FeedPostSnapshotStore(database, accounts);
     final live = _PostRepository(() async => quote);
     final firstActions = _actions(accounts, live, store);
@@ -63,6 +71,8 @@ void main() {
     expect(post.commentCountRevision, 7);
     expect(post.original?.friendsOnly, isTrue);
     expect(post.original?.text, original.text);
+    expect(post.repostedBy, quote.repostedBy);
+    expect(post.original?.repostedBy, original.repostedBy);
     expect(post.photos.single.thumbnailPath, 'thumb');
     expect(post.formatting, quote.formatting);
     expect(post.coordinates, isNull);
@@ -350,6 +360,7 @@ FeedPost _post(
   FeedPost? original,
   bool friendsOnly = false,
   String author = 'author',
+  FeedRepostAttribution? repostedBy,
 }) => FeedPost(
   id: id,
   authorId: author,
@@ -357,6 +368,7 @@ FeedPost _post(
   text: 'text for $id',
   createdAt: DateTime.utc(2026),
   original: original,
+  repostedBy: repostedBy,
   isRepost: original != null,
   friendsOnly: friendsOnly,
   nearby: true,

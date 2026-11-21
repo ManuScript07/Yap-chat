@@ -3,6 +3,7 @@ import 'feed_formatting.dart';
 typedef FeedDelivery = ({String id, DateTime expiresAt});
 typedef FeedFollowState = ({int version, bool following, bool canFollow});
 typedef FeedReaction = ({int version, bool liked, int likes});
+typedef FeedRepostAttribution = ({String username, String? authorId});
 typedef FeedCoordinates = ({double latitude, double longitude});
 
 enum FeedPostAction { like, unlike, lessSimilar }
@@ -211,7 +212,7 @@ class FeedPost {
   final bool friendsOnly;
   final bool isRepost;
   final FeedPost? original;
-  final String? repostedBy;
+  final FeedRepostAttribution? repostedBy;
   final bool reposted;
 
   FeedPost? get repostTarget => isRepost && text.isEmpty ? original : this;

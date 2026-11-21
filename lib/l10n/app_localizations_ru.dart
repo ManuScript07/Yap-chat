@@ -155,6 +155,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedRepost => 'репост';
 
   @override
+  String get feedSharedPost => 'поделился';
+
+  @override
   String get feedConfirmRepost => 'поделиться этой публикацией в ленте?';
 
   @override

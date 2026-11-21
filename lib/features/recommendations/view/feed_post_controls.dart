@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -111,32 +112,37 @@ class FeedPostHeader extends StatelessWidget {
     required this.details,
     required this.avatar,
     this.onOpenProfile,
+    this.onOpenReposter,
   });
 
   final FeedPost post;
   final FeedCubit timeline;
   final bool details;
-  final Widget avatar;
+  final FeedPostAuthorAvatar avatar;
   final VoidCallback? onOpenProfile;
+  final VoidCallback? onOpenReposter;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final actions = timeline.actions;
     final own = post.authorId == timeline.account.userId;
-    final time = feedRelativeTime(context, post.createdAt);
-    final timestamp = post.edited ? '$time · ${l10n.feedEdited}' : time;
-    final authorName = FeedPostAuthorName(
-      name: post.authorName,
+    final reposter = !details && timeline.tab != FeedTab.friends
+        ? post.repostedBy
+        : null;
+    final hasLocation = post.coordinates != null || post.nearby;
+    final author = FeedPostAuthorLine(
+      post: post,
+      showTimestamp: !details,
       onOpenProfile: onOpenProfile,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (post.repostedBy case final username?)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text('↻ @$username', style: context.textTheme.bodySmall),
+        if (reposter != null)
+          _FeedRepostAttribution(
+            username: reposter.username,
+            onOpenProfile: onOpenReposter,
           ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -144,30 +150,21 @@ class FeedPostHeader extends StatelessWidget {
             avatar,
             const SizedBox(width: 10),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (details)
-                    authorName
-                  else
-                    LayoutBuilder(
-                      builder: (context, constraints) => Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Flexible(child: authorName),
-                          const SizedBox(width: 6),
-                          FeedTimestamp(
-                            timestamp: timestamp,
-                            maxWidth: constraints.maxWidth * .55,
-                          ),
-                        ],
+              child: hasLocation
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        author,
+                        FeedPostLocation(post: post, actions: actions),
+                      ],
+                    )
+                  : ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: avatar.size),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: author,
                       ),
                     ),
-                  if (post.coordinates != null || post.nearby)
-                    FeedPostLocation(post: post, actions: actions),
-                ],
-              ),
             ),
             if (actions != null && !own)
               BlocSelector<
@@ -314,6 +311,95 @@ class FeedPostHeader extends StatelessWidget {
           );
         }
     }
+  }
+}
+
+class _FeedRepostAttribution extends StatefulWidget {
+  const _FeedRepostAttribution({required this.username, this.onOpenProfile});
+
+  final String username;
+  final VoidCallback? onOpenProfile;
+
+  @override
+  State<_FeedRepostAttribution> createState() => _FeedRepostAttributionState();
+}
+
+class _FeedRepostAttributionState extends State<_FeedRepostAttribution> {
+  final _tap = TapGestureRecognizer();
+
+  @override
+  Widget build(BuildContext context) {
+    _tap.onTap = widget.onOpenProfile;
+    final colors = context.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '@${widget.username}',
+              recognizer: _tap.onTap == null ? null : _tap,
+              style: TextStyle(
+                color: colors.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            TextSpan(text: ' ${context.l10n.feedSharedPost}'),
+          ],
+        ),
+        style: (context.textTheme.bodySmall ?? const TextStyle()).copyWith(
+          color: colors.outline,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _tap.dispose();
+    super.dispose();
+  }
+}
+
+class FeedPostAuthorLine extends StatelessWidget {
+  const FeedPostAuthorLine({
+    super.key,
+    required this.post,
+    this.onOpenProfile,
+    this.showTimestamp = true,
+    this.fontSize = 16,
+  });
+
+  final FeedPost post;
+  final VoidCallback? onOpenProfile;
+  final bool showTimestamp;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final author = FeedPostAuthorName(
+      name: post.authorName,
+      onOpenProfile: onOpenProfile,
+      fontSize: fontSize,
+    );
+    if (!showTimestamp) return author;
+    final time = feedRelativeTime(context, post.createdAt);
+    final timestamp = post.edited ? '$time · ${context.l10n.feedEdited}' : time;
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Flexible(child: author),
+          const SizedBox(width: 6),
+          FeedTimestamp(
+            timestamp: timestamp,
+            maxWidth: constraints.maxWidth * .55,
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -679,7 +765,13 @@ class FeedPostFooter extends StatelessWidget {
               ),
           ],
         );
-        if (bottomSpacing == 0) return row;
+        final controls = compact
+            ? ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: buttonHeight),
+                child: row,
+              )
+            : row;
+        if (bottomSpacing == 0) return controls;
         final counterHeight =
             scaledCounterSize * (AppTextStyles.metadata.height ?? 1);
         final contentHeight = stacked
@@ -693,7 +785,7 @@ class FeedPostFooter extends StatelessWidget {
           padding: EdgeInsets.only(
             bottom: math.max(0.0, bottomSpacing - tapTargetInset),
           ),
-          child: row,
+          child: controls,
         );
       },
     );

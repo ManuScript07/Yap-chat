@@ -154,6 +154,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedRepost => 'repost';
 
   @override
+  String get feedSharedPost => 'shared';
+
+  @override
   String get feedConfirmRepost => 'share this publication in the feed?';
 
   @override

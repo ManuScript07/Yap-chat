@@ -48,6 +48,7 @@
   "feedLike": "like",
   "feedComments": "comments",
   "feedRepost": "repost",
+  "feedSharedPost": "shared",
   "feedConfirmRepost": "share this publication in the feed?",
   "feedViews": "views",
   "feedShare": "share",
