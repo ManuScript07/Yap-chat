@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:yap_chat/app/chat_navigation_coordinator.dart';
 import 'package:yap_chat/router/chat_route_navigation.dart';
+import 'package:yap_chat/router/feed_post_route_navigation.dart';
 import 'package:yap_chat/app/profile_navigation_coordinator.dart';
 import 'package:yap_chat/app/profile_share_link_coordinator.dart';
 import 'package:yap_chat/app/app_connection_coordinator.dart';
@@ -191,11 +192,7 @@ class _AppContentState extends State<_AppContent> with WidgetsBindingObserver {
         return false;
       }
       if (router != null && accounts.userId == user) {
-        final top = router.current;
-        if (top.name != FeedPostDetailsRoute.name ||
-            top.argsAs<FeedPostDetailsRouteArgs>().id != id) {
-          unawaited(router.push<void>(FeedPostDetailsRoute(id: id)));
-        }
+        await openFeedPostRoute(router, id);
         return true;
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));

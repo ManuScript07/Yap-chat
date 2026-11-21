@@ -3,13 +3,13 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/chat/data/message_text_entity.dart';
 import 'package:yap_chat/features/chat/view/message_text_actions.dart';
 import 'package:yap_chat/features/profile/view/view.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/repositories.dart';
+import 'package:yap_chat/router/feed_post_route_navigation.dart';
 
 import 'feed_post_text.dart';
 
@@ -86,7 +86,7 @@ class _FeedPostBodyState extends State<FeedPostBody> {
     _actions ??= MessageTextActions(
       friends: friends,
       profiles: profiles,
-      openLink: (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
+      openLink: (uri) => openFeedAwareLink(context, uri),
       openProfile: (id) => openViewedProfile(context, userId: id),
       isActive: active,
       currentUserId: timeline.account.userId,

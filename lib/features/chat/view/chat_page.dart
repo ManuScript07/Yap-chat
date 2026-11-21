@@ -9,7 +9,6 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/services.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:yap_chat/app/app_config.dart';
 import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/auth/bloc/bloc.dart';
@@ -32,6 +31,7 @@ import 'package:yap_chat/features/presence/presence.dart';
 import 'package:yap_chat/features/profile/view/view.dart';
 import 'package:yap_chat/features/notifications/notifications.dart';
 import 'package:yap_chat/repositories/repositories.dart';
+import 'package:yap_chat/router/feed_post_route_navigation.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 @RoutePage()
@@ -234,7 +234,7 @@ class _ChatViewState extends State<_ChatView>
           mounted &&
           ModalRoute.of(context)?.isCurrent == true &&
           context.read<AuthBloc>().state.session?.userId == ownerId,
-      openLink: (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
+      openLink: (uri) => openFeedAwareLink(context, uri),
       openProfile: (userId) async {
         _composerFocus.dismiss();
         await context.read<VoiceRecorderCubit>().finishForNavigation();

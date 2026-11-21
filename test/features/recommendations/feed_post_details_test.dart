@@ -7,9 +7,12 @@ import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import 'package:yap_chat/app/profile_share_link_coordinator.dart';
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/features/auth/bloc/bloc.dart';
+import 'package:yap_chat/features/chats/data/data.dart';
 import 'package:yap_chat/features/profile/data/data.dart';
 import 'package:yap_chat/features/profile/widgets/widgets.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
@@ -21,6 +24,7 @@ import 'package:yap_chat/features/recommendations/view/feed_post_controls.dart';
 import 'package:yap_chat/features/recommendations/view/feed_post_gallery.dart';
 import 'package:yap_chat/l10n/app_localizations.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
+import 'package:yap_chat/router/feed_post_route_navigation.dart';
 import 'package:yap_chat/router/router.dart';
 import 'package:yap_chat/router/router.gr.dart';
 import 'package:yap_chat/ui/ui.dart';
@@ -85,6 +89,143 @@ void main() {
     );
     if (settle) await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'publication link restores the originating auth stack and state',
+    (tester) async {
+      final router = _PublicationNavigationRouter();
+      addTearDown(router.dispose);
+      auth = _NavigationAuth(AuthStatus.authenticated);
+      addTearDown(auth!.close);
+      await tester.pumpWidget(providers(_navigationApp(router.config())));
+      await tester.pumpAndSettle();
+      final stack = router.innerRouterOf<StackRouter>(AuthGateRoute.name)!;
+      final chat = ChatRoute(
+        chat: Chat.directDraft(
+          peerId: 'peer',
+          peerUsername: 'peer',
+          peerDisplayName: 'peer',
+        ),
+      );
+      final profile = ViewedProfileRoute(
+        userId: 'peer',
+        originChatId: chat.args!.chat.id,
+      );
+      final link = FeedPostLink.create(_postId);
+
+      Future<void> checkOrigin(String name) async {
+        final source = find.byKey(ValueKey(name));
+        final element = tester.element(source);
+        final before = stack.stackData.toList();
+        final controller = tester
+            .widget<ListView>(find.byType(ListView))
+            .controller!;
+        controller.jumpTo(250);
+        await tester.enterText(find.byType(TextField), 'draft in $name');
+        await tester.pump();
+
+        final opening = openFeedAwareLink(element, link);
+        await tester.pumpAndSettle();
+        expect(await opening, isTrue);
+        expect(find.text('test publication'), findsOneWidget);
+        expect(stack.stackData.map((route) => route.name), [
+          ...before.map((route) => route.name),
+          FeedPostDetailsRoute.name,
+        ]);
+        final reads = repository.postReads;
+        await openFeedPostRoute(stack, _postId);
+        expect(stack.stackData, hasLength(before.length + 1));
+        expect(repository.postReads, reads);
+
+        // Exercise the real toolbar back button rather than recreating the tab.
+        await tester.tap(find.byTooltip('back').first);
+        await tester.pumpAndSettle();
+        expect(stack.stackData, orderedEquals(before));
+        expect(tester.element(source), same(element));
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'draft in $name',
+        );
+        expect(controller.offset, 250);
+      }
+
+      await checkOrigin(ProfileRoute.name);
+      unawaited(stack.push(chat));
+      await tester.pumpAndSettle();
+      await checkOrigin(ChatRoute.name);
+      unawaited(stack.push(profile));
+      await tester.pumpAndSettle();
+      await checkOrigin(ViewedProfileRoute.name);
+      expect(repository.postReads, 3);
+    },
+  );
+
+  testWidgets('cold publication link waits for AuthGate and can reopen', (
+    tester,
+  ) async {
+    final router = _PublicationNavigationRouter();
+    addTearDown(router.dispose);
+    final authentication = _NavigationAuth(AuthStatus.unauthenticated);
+    auth = authentication;
+    addTearDown(authentication.close);
+    final link = FeedPostLink.create(_postId);
+    final routerConfig = router.config(
+      deepLinkBuilder: (deepLink) => resolveAppDeepLink(
+        deepLink,
+        authRedirectUrl: 'yapchat://login-callback/',
+      ),
+    );
+    final route = await routerConfig.routeInformationParser!
+        .parseRouteInformation(RouteInformation(uri: link));
+    await routerConfig.routerDelegate.setInitialRoutePath(route);
+    await tester.pumpWidget(providers(_navigationApp(routerConfig)));
+    await tester.pumpAndSettle();
+
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final links = StreamController<Uri>();
+    final stack = router.innerRouterOf<StackRouter>(AuthGateRoute.name)!;
+    final coordinator = ProfileShareLinkCoordinator(
+      preferences: preferences,
+      initialUri: () async => link,
+      uriStream: links.stream,
+      isAuthenticated: () =>
+          authentication.state.status == AuthStatus.authenticated,
+      resolveUserId: (_) async => null,
+      openProfile: (_) async => false,
+      openPost: (id) async {
+        await openFeedPostRoute(stack, id);
+        return true;
+      },
+      onError: (error, stack, _) => Error.throwWithStackTrace(error, stack),
+    );
+    addTearDown(() async {
+      await coordinator.dispose();
+      await links.close();
+    });
+    await coordinator.start();
+    expect(stack.current.name, WelcomeRoute.name);
+    expect(repository.postReads, 0);
+
+    authentication.authenticate();
+    await tester.pumpAndSettle();
+    coordinator.onAuthenticationOrForegroundChanged();
+    links.add(link);
+    await tester.pumpAndSettle();
+    expect(find.text('test publication'), findsOneWidget);
+    expect(stack.stackData.map((route) => route.name), [
+      MainRoute.name,
+      FeedPostDetailsRoute.name,
+    ]);
+    expect(repository.postReads, 1);
+
+    await stack.maybePop();
+    await tester.pumpAndSettle();
+    links.add(link);
+    await tester.pumpAndSettle();
+    expect(find.text('test publication'), findsOneWidget);
+    expect(repository.postReads, 2);
+  });
 
   testWidgets('warm publication paints before RPC and keeps focus and draft', (
     tester,
@@ -2146,6 +2287,96 @@ class _Repository extends MockFeedRepository
     return (photo.id == 'second' ? secondPhotoBytes : photoBytes) ??
         (throw StateError('no fixture image'));
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Widget _navigationApp(RouterConfig<Object> config) => MaterialApp.router(
+  locale: const Locale('en'),
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  routerConfig: config,
+);
+
+class _PublicationNavigationRouter extends AppRouter {
+  @override
+  List<AutoRoute> get routes {
+    final auth = super.routes.single;
+    return [
+      auth.copyWith(
+        children: [
+          for (final route in auth.children!)
+            switch (route.page.name) {
+              MainRoute.name => route.copyWith(
+                page: PageInfo(
+                  MainRoute.name,
+                  builder: (_) => const AutoRouter(),
+                ),
+                children: [
+                  NamedRouteDef(
+                    name: ProfileRoute.name,
+                    path: '',
+                    builder: (_, _) => _NavigationOrigin(ProfileRoute.name),
+                  ),
+                ],
+              ),
+              ChatRoute.name ||
+              ViewedProfileRoute.name ||
+              WelcomeRoute.name => route.copyWith(
+                page: PageInfo(
+                  route.page.name,
+                  builder: (_) => _NavigationOrigin(route.page.name),
+                ),
+              ),
+              _ => route,
+            },
+        ],
+      ),
+    ];
+  }
+}
+
+class _NavigationOrigin extends StatefulWidget {
+  _NavigationOrigin(String name) : super(key: ValueKey(name));
+
+  @override
+  State<_NavigationOrigin> createState() => _NavigationOriginState();
+}
+
+class _NavigationOriginState extends State<_NavigationOrigin> {
+  final _draft = TextEditingController();
+  final _scroll = ScrollController();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Column(
+      children: [
+        TextField(controller: _draft),
+        Expanded(
+          child: ListView.builder(
+            controller: _scroll,
+            itemCount: 100,
+            itemExtent: 48,
+            itemBuilder: (_, index) => Text('row $index'),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  void dispose() {
+    _draft.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+}
+
+class _NavigationAuth extends Cubit<AuthState> implements AuthBloc {
+  _NavigationAuth(AuthStatus status) : super(AuthState(status: status));
+
+  void authenticate() => emit(state.copyWith(status: AuthStatus.authenticated));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
