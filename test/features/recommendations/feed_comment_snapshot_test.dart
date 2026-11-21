@@ -108,7 +108,7 @@ void main() {
       expect((await restored).rows.map((row) => row.id), ['root', 'other']);
       expect(comments.isExpanded(_root.id), isTrue);
       expect(comments.replies(_root).single.id, _reply.id);
-      expect(comments.threadStatus(_root.id).more, isTrue);
+      expect(comments.threadStatus(_root.id).hasNext, isTrue);
       await comments.next();
       expect(comments.state.failed, isTrue);
       expect(comments.state.rows, hasLength(2));

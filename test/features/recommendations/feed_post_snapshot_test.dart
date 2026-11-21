@@ -202,7 +202,7 @@ void main() {
         allowed: () => true,
       );
       final first = Completer<FeedPost?>();
-      final network = ValueNotifier<bool?>(false);
+      final network = ValueNotifier<bool?>(true);
       var checks = 0;
       final repository = _PostRepository(() async {
         checks++;
@@ -222,9 +222,11 @@ void main() {
       final restored = details.stream.firstWhere((state) => state.post != null);
       final request = details.load();
       expect((await restored).post?.id, post.id);
+      expect(repository.reads, 1);
       final denied = details.stream.firstWhere(
         (state) => !state.failed && !state.loading && state.post == null,
       );
+      network.value = false;
       network.value = true;
       network.value = false;
       network.value = true;

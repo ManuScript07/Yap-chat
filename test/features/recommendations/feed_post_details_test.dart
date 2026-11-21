@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -8,6 +9,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:yap_chat/core/services/services.dart';
+import 'package:yap_chat/features/auth/bloc/bloc.dart';
+import 'package:yap_chat/features/profile/data/data.dart';
 import 'package:yap_chat/features/profile/widgets/widgets.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/features/recommendations/view/feed_comment_motion.dart';
@@ -28,6 +31,8 @@ void main() {
   late AccountSessionController accounts;
   late _Repository repository;
   late FeedAccountScope scope;
+  AppConnectionStatus? connection;
+  AuthBloc? auth;
 
   setUp(() {
     accounts = AccountSessionController(initialUserId: 'viewer');
@@ -37,6 +42,9 @@ void main() {
 
   tearDown(() {
     scope.dispose();
+    connection?.dispose();
+    connection = null;
+    auth = null;
   });
 
   Widget providers(Widget child) => MultiRepositoryProvider(
@@ -44,6 +52,9 @@ void main() {
       RepositoryProvider.value(value: accounts),
       RepositoryProvider<IFeedRepository>.value(value: repository),
       RepositoryProvider.value(value: scope),
+      if (connection case final status?)
+        RepositoryProvider.value(value: status),
+      if (auth case final bloc?) BlocProvider<AuthBloc>.value(value: bloc),
     ],
     child: child,
   );
@@ -174,12 +185,163 @@ void main() {
 
     retry.completeError(TimeoutException('still offline'));
     await tester.pump();
+    await tester.pump(FeedPostDetailsCubit.minimumRefreshFeedback);
     await tester.pump(const Duration(milliseconds: 90));
     expect(opacity(), inExclusiveRange(0.0, 1.0));
     await tester.pumpAndSettle();
     expect(opacity(), 1);
     expect(tester.getTopLeft(card).dy, closeTo(originalTop, 1));
   });
+
+  testWidgets(
+    'offline retry retains cached rows and coalesces button and gesture',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(440, 870);
+      addTearDown(tester.view.reset);
+      final cache = scope.actionsFor(accounts.capture())!.publicationCache;
+      final expiry = cache.expiresFromNow();
+      cache.rememberPost((post: repository.post!, expiresAt: expiry));
+      cache.rememberComments(
+        (_postId, FeedCommentSort.popular, null),
+        (
+          page: (
+            comments: const [
+              FeedComment(id: 'cached', authorId: 'a', text: 'cached comment'),
+            ],
+            next: null,
+          ),
+          expiresAt: expiry,
+        ),
+      );
+      final status = connection = AppConnectionStatus(
+        accountSessionController: accounts,
+      );
+      status.reportNetworkAvailability(false);
+      await show(tester);
+      final cached = find.byKey(const ValueKey('cached'));
+      final retry = find.byType(RetryPillButton);
+      expect(
+        tester.getTopLeft(cached).dy,
+        lessThan(tester.getTopLeft(retry).dy),
+      );
+      final before = tester.element(cached);
+      expect(repository.postReads, 0);
+      await tester.tap(retry);
+      final pull = tester.widget<PullRefresh>(find.byType(PullRefresh));
+      final first = pull.onRefresh();
+      expect(pull.onRefresh(), same(first));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is PullRefreshIndicator &&
+              widget.size == 36 &&
+              widget.spinning,
+        ),
+        findsOneWidget,
+      );
+      expect(repository.postReads, 0);
+      expect(repository.commentReads, 0);
+      expect(tester.element(cached), same(before));
+      await tester.pumpAndSettle();
+      await first;
+      expect(retry.hitTestable(), findsOneWidget);
+      expect(tester.element(cached), same(before));
+      status.reportNetworkAvailability(true);
+      await tester.pumpAndSettle();
+      expect(repository.postReads, 1);
+      expect(repository.commentReads, 0);
+      expect(cached, findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'an outbox reply grows in place and keeps its profile and address through receipt',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(440, 870);
+      addTearDown(tester.view.reset);
+      final outbox = _WidgetOutbox();
+      scope.dispose();
+      scope = FeedAccountScope(accounts, repository, outbox: outbox);
+      final profile = auth = _ProfileAuth(
+        UserProfile(
+          id: 'viewer',
+          username: 'viewer',
+          displayName: 'cached viewer',
+          onboardingCompleted: true,
+          avatarBytes: base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=',
+          ),
+        ),
+      );
+      addTearDown(outbox.dispose);
+      addTearDown(profile.close);
+      const root = FeedComment(
+        id: 'root',
+        authorId: 'author',
+        username: 'parent',
+        text: 'root text',
+      );
+      repository.commentPage = (_, _) async =>
+          (comments: const [root], next: null);
+      await show(tester);
+      final list = tester.widget<FeedCommentsSliver>(
+        find.byType(FeedCommentsSliver),
+      );
+      expect(await list.comments.submit('local reply', replyTo: root), isTrue);
+      await tester.pump();
+      final pending = list.comments.replies(root).single;
+      final row = find.byKey(ValueKey(pending.id));
+      await tester.pump();
+      final firstHeight = tester.getSize(row).height;
+      await tester.pump(const Duration(milliseconds: 70));
+      final middleHeight = tester.getSize(row).height;
+      final element = tester.element(row);
+      await tester.pumpAndSettle();
+      final finalHeight = tester.getSize(row).height;
+      expect(middleHeight, inExclusiveRange(firstHeight, finalHeight));
+      expect(
+        find.text('@parent local reply', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.text('waiting to send'), findsOneWidget);
+      expect(find.text('load more'), findsNothing);
+      expect(find.text('cached viewer'), findsOneWidget);
+      final avatar = find.descendant(
+        of: row,
+        matching: find.byType(UserAvatar),
+      );
+      final image = tester.widget<UserAvatar>(avatar).avatarImage;
+      expect(image, isNotNull);
+      outbox.acknowledge((
+        comment: FeedComment(
+          id: pending.id,
+          rootId: root.id,
+          authorId: 'viewer',
+          authorName: 'server viewer',
+          text: 'local reply',
+          createdAt: pending.createdAt,
+          replyTo: pending.replyTo,
+        ),
+        postCount: (count: 1, revision: 1),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.element(row), same(element));
+      expect(tester.getSize(row).height, finalHeight);
+      expect(tester.widget<UserAvatar>(avatar).avatarImage, image);
+      expect(find.text('waiting to send'), findsNothing);
+      expect(
+        find.text('@parent local reply', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.text('load more'), findsNothing);
+      expect(repository.commentReads, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'comment loading fades into a text-only error and retries to empty',
@@ -331,6 +493,7 @@ void main() {
     expect(repository.commentReads, 3);
     expect(find.text(initial.text!), findsOneWidget);
     refreshed.complete((comments: [fresh], next: null));
+    await tester.pump(FeedPostDetailsCubit.minimumRefreshFeedback);
     await secondTrigger;
     tail.complete((comments: [stale], next: null));
     await oldRead;
@@ -381,7 +544,9 @@ void main() {
       expect(find.text('reply to root-19'), findsNothing);
       repository.commentQueries.clear();
       final pull = tester.widget<PullRefresh>(find.byType(PullRefresh));
-      await pull.onRefresh();
+      final refreshing = pull.onRefresh();
+      await tester.pump(FeedPostDetailsCubit.minimumRefreshFeedback);
+      await refreshing;
       await tester.pumpAndSettle();
       expect(repository.commentQueries, [
         (FeedCommentSort.newFirst, null),
@@ -464,6 +629,7 @@ void main() {
         final expected = [if (expiredCursor) expired, null, newCursor];
         expect(repository.commentCursors.skip(3), expected);
         pending.complete((comments: rows.sublist(19, 39), next: newTail));
+        await tester.pump(FeedPostDetailsCubit.minimumRefreshFeedback);
         await refresh;
         await tester.pumpAndSettle();
         expect(tester.getTopLeft(anchor).dy, closeTo(originalOffset, 1));
@@ -540,15 +706,22 @@ void main() {
     final rootFinder = find.byKey(const ValueKey('root'));
     final rootElement = tester.element(rootFinder);
     final top = tester.getTopLeft(rootFinder).dy;
+    final actionPosition = tester.getTopLeft(find.text('show replies'));
     expect(tester.widget<FeedCommentEntrance>(rootFinder).animate, isFalse);
     await tester.tap(find.text('show replies'));
     await tester.pump();
     await tester.pump(feedCommentMotionDuration);
+    final spinner = find.byWidgetPredicate(
+      (widget) => widget is PullRefreshIndicator && widget.size == 22,
+    );
+    expect(spinner, findsOneWidget);
+    expect(tester.getTopLeft(spinner).dx, closeTo(actionPosition.dx, 1));
     expect(
-      find.byWidgetPredicate(
-        (widget) => widget is PullRefreshIndicator && widget.size == 22,
+      tester.getCenter(spinner).dy,
+      closeTo(
+        tester.getCenter(find.byKey(const ValueKey(('thread', 'root')))).dy,
+        1,
       ),
-      findsOneWidget,
     );
     pending.complete((comments: [reply], next: null));
     await tester.pump();
@@ -638,6 +811,7 @@ void main() {
       ));
       expect(await sending, isTrue);
       loading.complete((comments: [row], next: null));
+      await tester.pump(FeedPostDetailsCubit.minimumRefreshFeedback);
       await refreshing;
       await tester.pumpAndSettle();
       expect(find.text('sent during refresh'), findsOneWidget);
@@ -1861,6 +2035,64 @@ class _Repository extends MockFeedRepository
     return (photo.id == 'second' ? secondPhotoBytes : photoBytes) ??
         (throw StateError('no fixture image'));
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ProfileAuth extends Bloc<AuthEvent, AuthState> implements AuthBloc {
+  _ProfileAuth(UserProfile profile) : super(AuthState(profile: profile));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _WidgetOutbox implements FeedCommentOutbox {
+  final _changes = StreamController<List<FeedCommentOutboxEntry>>.broadcast();
+  late FeedCommentOutboxEntry _entry;
+
+  @override
+  Stream<FeedCommentDelivery> get deliveries => const Stream.empty();
+
+  @override
+  Stream<List<FeedCommentOutboxEntry>> watch(
+    AccountSessionSnapshot account,
+    String postId,
+  ) => _changes.stream;
+
+  @override
+  Future<void> enqueue(
+    AccountSessionSnapshot account,
+    String postId,
+    String text, {
+    required String? replyTo,
+    required String? rootId,
+    FeedCommentReplyTarget? replyTarget,
+  }) async {
+    _entry = FeedCommentOutboxEntry(
+      id: 'local-operation',
+      text: text,
+      createdAt: DateTime.utc(2026),
+      rootId: rootId,
+      replyToId: replyTo,
+      replyTarget: replyTarget,
+    );
+    _changes.add([_entry]);
+  }
+
+  void acknowledge(FeedCommentCreation receipt) => _changes.add([
+    FeedCommentOutboxEntry(
+      id: _entry.id,
+      text: _entry.text,
+      createdAt: _entry.createdAt,
+      rootId: _entry.rootId,
+      confirmedAt: DateTime.now(),
+      receipt: receipt,
+    ),
+  ]);
+
+  @override
+  Future<void> dispose() => _changes.close();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

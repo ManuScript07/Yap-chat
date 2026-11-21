@@ -12,7 +12,13 @@ import 'package:yap_chat/repositories/feed/feed.dart';
 
 const _postId = 'post';
 const _popular = (_postId, FeedCommentSort.popular, null);
-const _parent = FeedComment(id: 'parent', authorId: 'author', text: 'parent');
+const _parent = FeedComment(
+  id: 'parent',
+  authorId: 'author',
+  username: 'parent-handle',
+  text: 'parent',
+);
+const _target = (id: 'parent', username: 'parent-handle', userId: 'author');
 
 void main() {
   late AppDatabase db;
@@ -85,6 +91,48 @@ void main() {
     outbox.setAuthenticatedUser(accounts.userId);
     network.value = true;
   }
+
+  test(
+    'v33 migration preserves queued replies and stores a new target across restarts',
+    () async {
+      await outbox.enqueue(
+        account,
+        _postId,
+        'legacy reply',
+        replyTo: _parent.id,
+        rootId: _parent.id,
+      );
+      final legacy = await entryWhere((_) => true);
+      await db.customStatement(
+        'ALTER TABLE feed_comment_operations DROP COLUMN reply_target',
+      );
+      await db.customStatement('PRAGMA user_version = 33');
+      await outbox.dispose();
+      await db.close();
+      openDb();
+      final restored = await entryWhere((entry) => entry.id == legacy.id);
+      expect(restored.text, 'legacy reply');
+      expect(restored.replyToId, _parent.id);
+      expect(restored.replyTarget, isNull);
+      await outbox.enqueue(
+        account,
+        _postId,
+        'new reply',
+        replyTo: _parent.id,
+        rootId: _parent.id,
+        replyTarget: _target,
+      );
+      await outbox.dispose();
+      await db.close();
+      openDb();
+      final saved = await entryWhere((entry) => entry.text == 'new reply');
+      expect(
+        saved.pendingComment(account.userId, saved.replyTarget).replyTo,
+        _target,
+      );
+      expect(repository.requests, isEmpty);
+    },
+  );
 
   test(
     'v32 migration preserves the saved post and adds both queue indexes',
@@ -333,7 +381,10 @@ void main() {
       await _until(() async => comments.replies(_parent).isNotEmpty);
       final local = comments.replies(_parent).single;
       expect(local.text, 'one tap');
+      expect(local.replyTo, _target);
       expect(comments.available(local), isFalse);
+      expect(comments.threadStatus(_parent.id).hasNext, isFalse);
+      expect(comments.threadStatus(_parent.id).loaded, isFalse);
       expect(repository.reads, 0);
       expect(actions.commentCountFor(post), 0);
       expect(
@@ -348,6 +399,8 @@ void main() {
         () async => comments.available(comments.replies(_parent).single),
       );
       expect(comments.replies(_parent).single.id, local.id);
+      // The server receipt is authoritative when the target has become hidden.
+      expect(comments.replies(_parent).single.replyTo, isNull);
       expect(actions.commentCountFor(post), 1);
       expect(repository.reads, 0);
       comments.updatePost(post, confirmed: true);

@@ -579,13 +579,6 @@ class _PublicationState extends State<_Publication> {
               SliverToBoxAdapter(child: SizedBox(height: widget.headerHeight)),
               const SliverPullRefreshGap(preserveOffscreenPosition: true),
               SliverToBoxAdapter(child: card),
-              if (widget.failed)
-                SliverToBoxAdapter(
-                  child: _PublicationRetry(
-                    refreshing: widget.refreshing,
-                    onPressed: widget.onRetry,
-                  ),
-                ),
               if (comments != null)
                 FeedCommentsSliver(
                   key: _commentList,
@@ -596,6 +589,13 @@ class _PublicationState extends State<_Publication> {
                   refreshing: widget.refreshing,
                   postFailed: widget.failed,
                   viewport: _readingViewport,
+                ),
+              if (widget.failed)
+                SliverToBoxAdapter(
+                  child: _PublicationRetry(
+                    refreshing: widget.refreshing,
+                    onPressed: widget.onRetry,
+                  ),
                 ),
               if (comments != null)
                 ValueListenableBuilder(

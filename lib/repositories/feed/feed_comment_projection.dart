@@ -18,11 +18,7 @@ Map<String, Object?> encodeFeedComment(
   'text': comment.text,
   'created_at': comment.createdAt?.toIso8601String(),
   if (comment.replyTo case final target?)
-    'reply_to': {
-      'comment_id': target.id,
-      'username': target.username,
-      'user_id': target.userId,
-    },
+    'reply_to': encodeFeedCommentReplyTarget(target),
   if (includePreview && comment.replyPreview != null)
     'reply_preview': encodeFeedComment(
       comment.replyPreview!,
@@ -41,7 +37,6 @@ FeedComment decodeFeedComment(
   bool includePreview = true,
 }) {
   final author = row['author'] as Map<String, dynamic>?;
-  final target = row['reply_to'] as Map<String, dynamic>?;
   final preview = row['reply_preview'] as Map<String, dynamic>?;
   return FeedComment(
     id: row['id'] as String,
@@ -54,13 +49,7 @@ FeedComment decodeFeedComment(
     avatarRevision: author?['avatar_updated_at'] as String?,
     text: row['text'] as String?,
     createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
-    replyTo: target?['username'] is String && target?['comment_id'] is String
-        ? (
-            id: target!['comment_id'] as String,
-            username: target['username'] as String,
-            userId: target['user_id'] as String?,
-          )
-        : null,
+    replyTo: decodeFeedCommentReplyTarget(row['reply_to']),
     replyPreview: preview == null || !includePreview
         ? null
         : decodeFeedComment(preview, includePreview: false),
@@ -73,4 +62,28 @@ FeedComment decodeFeedComment(
       likes: row['like_count'] as int? ?? 0,
     ),
   );
+}
+
+Map<String, Object?> encodeFeedCommentReplyTarget(
+  FeedCommentReplyTarget target,
+) => {
+  'comment_id': target.id,
+  'username': target.username,
+  'user_id': target.userId,
+};
+
+FeedCommentReplyTarget? decodeFeedCommentReplyTarget(Object? value) {
+  if (value is! Map) return null;
+  if (value case {
+    'comment_id': final String id,
+    'username': final String username,
+  } when username.trim().isNotEmpty) {
+    final userId = value['user_id'];
+    return (
+      id: id,
+      username: username,
+      userId: userId is String ? userId : null,
+    );
+  }
+  return null;
 }

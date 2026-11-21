@@ -103,6 +103,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       actions.outbox != null && _offlineUntil?.isAfter(DateTime.now()) == true;
   bool get canDisplay => _ready || _hasCachedPages || _cachedPostWritable;
   bool get canMutate => _ready && _active;
+  bool get canReadPages => canMutate && _networkAvailable?.call() != false;
   bool get canSubmit => _active && (_ready || _cachedPostWritable);
   bool get needsHeadRetry =>
       _root.failed && (!_root.started || _root.failedRefresh);
@@ -173,10 +174,36 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
           yield comment;
         }
       } else {
-        yield entry.pendingComment(actions.account.userId);
+        yield entry.pendingComment(
+          actions.account.userId,
+          _pendingReplyTarget(entry),
+        );
       }
     }
   }
+
+  FeedCommentReplyTarget? _pendingReplyTarget(FeedCommentOutboxEntry entry) {
+    final id = entry.replyToId;
+    if (id == null ||
+        actions.commentHidden(id) ||
+        entry.failure == FeedCommentFailure.replyUnavailable) {
+      return null;
+    }
+    final root = _root.rows[entry.rootId];
+    final preview = root?.replyPreview;
+    final row = root?.id == id
+        ? root
+        : _threads[entry.rootId]?.rows[id] ??
+              (preview?.id == id ? preview : null);
+    if (row != null && (!row.available || _isBlocked(row))) return null;
+    final target = _replyTarget(row) ?? entry.replyTarget;
+    return target != null && !actions.state.blocked.contains(target.userId)
+        ? target
+        : null;
+  }
+
+  bool isLocalInsertion(FeedComment comment) =>
+      _sent.containsKey(comment.id) || _queued.containsKey(comment.id);
 
   FeedCommentOutboxEntry? pendingEntry(FeedComment comment) {
     final entry = _queued[comment.id];
@@ -331,19 +358,23 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
             !page.rows.containsKey(row.id))
           row.id: row,
       for (final row in _outboxRows(page))
-        if (row.id != preview?.id) row.id: row,
+        if (page.started || row.id != preview?.id)
+          row.id: preview?.id == row.id ? preview! : row,
     };
     return rows.values.toList(growable: false);
   }
 
   bool isExpanded(String root) => _threads.containsKey(root);
 
-  ({bool loading, bool failed, bool more}) threadStatus(String root) {
+  ({bool loading, bool failed, bool loaded, bool hasNext}) threadStatus(
+    String root,
+  ) {
     final page = _threads[root];
     return (
       loading: page?.loading ?? false,
       failed: page?.failed ?? false,
-      more: page?.more ?? true,
+      loaded: page?.started ?? false,
+      hasNext: page?.cursor != null,
     );
   }
 
@@ -379,7 +410,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     if (page.pending != null && (!fromStart || page.readingHead)) {
       return page.pending!;
     }
-    if (!_ready || _networkAvailable?.call() == false) {
+    if (!canReadPages) {
       page.failed = true;
       page.failedRefresh = fromStart;
       _publish();
@@ -601,6 +632,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
           text,
           replyTo: replyTo?.id,
           rootId: replyTo?.threadId,
+          replyTarget: _replyTarget(replyTo),
         );
         return true;
       } finally {
@@ -787,6 +819,14 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       hasMore: root.more,
     ));
   }
+}
+
+FeedCommentReplyTarget? _replyTarget(FeedComment? comment) {
+  final username = comment?.username;
+  if (comment == null || username == null || username.trim().isEmpty) {
+    return null;
+  }
+  return (id: comment.id, username: username, userId: comment.authorId);
 }
 
 FeedComment _applyReaction(FeedComment row, String id, FeedReaction reaction) {

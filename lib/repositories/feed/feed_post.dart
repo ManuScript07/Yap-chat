@@ -35,6 +35,7 @@ enum FeedCommentSort { popular, newFirst, old }
 
 typedef FeedCommentLike = ({int version, bool liked, bool changed});
 typedef FeedCommentCount = ({int count, int revision});
+typedef FeedCommentReplyTarget = ({String id, String username, String? userId});
 typedef FeedCommentCreation = ({
   FeedComment comment,
   FeedCommentCount? postCount,
@@ -70,7 +71,7 @@ class FeedComment {
   final String? avatarRevision;
   final String? text;
   final DateTime? createdAt;
-  final ({String id, String username, String? userId})? replyTo;
+  final FeedCommentReplyTarget? replyTo;
   final FeedComment? replyPreview;
   final int replyCount;
   final int commentVersion;

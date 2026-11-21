@@ -6,6 +6,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:yap_chat/core/core.dart';
+import 'package:yap_chat/features/auth/bloc/bloc.dart';
+import 'package:yap_chat/features/profile/data/data.dart';
 import 'package:yap_chat/features/profile/view/view.dart';
 import 'package:yap_chat/features/profile/widgets/widgets.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
@@ -50,7 +52,7 @@ class FeedCommentsSliver extends StatefulWidget {
 class FeedCommentsSliverState extends State<FeedCommentsSliver> {
   final _list = GlobalKey();
   List<_CommentListItem> _rows = const [];
-  final _entering = <Key>{};
+  final _entering = <Key, bool>{};
   Timer? _entryWindow;
   FeedCommentSort? _presentedSort;
   bool _presentedHead = false;
@@ -115,12 +117,17 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
           }
         }
       }
-      if (_presentedHead && !MediaQuery.disableAnimationsOf(context)) {
+      if (!MediaQuery.disableAnimationsOf(context)) {
         final previous = {for (final item in _rows) item.key};
-        for (final row in rows) {
-          if (row.comment != null && !previous.contains(row.key)) {
-            _entering.add(row.key);
-          }
+        for (final (index, row) in rows.indexed) {
+          final comment = row.comment;
+          if (comment == null || previous.contains(row.key)) continue;
+          final local = widget.comments.isLocalInsertion(comment);
+          if (!_presentedHead && !local) continue;
+          // Rows ahead of the reading anchor keep their final height so
+          // viewport correction can happen before any frame is painted.
+          _entering[row.key] =
+              local && (anchor == null || index > anchor.index);
         }
         if (_entering.isNotEmpty) {
           _entryWindow?.cancel();
@@ -150,6 +157,10 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
     builder: (context, state) {
       final comments = widget.comments;
       if (!comments.canDisplay) return const SliverToBoxAdapter();
+      final profile = context.select((AuthBloc? auth) => auth?.state.profile);
+      final ownProfile = profile?.id == comments.actions.account.userId
+          ? profile
+          : null;
       final l10n = context.l10n;
       final padding = MediaQuery.paddingOf(context);
       final locale = Localizations.localeOf(context).toString();
@@ -158,7 +169,8 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
       final rows = <_CommentListItem>[];
       for (final (index, root) in state.rows.indexed) {
         final replies = comments.replies(root);
-        final expanded = comments.isExpanded(root.id);
+        final status = comments.threadStatus(root.id);
+        final expanded = status.loaded || status.loading || status.failed;
         final hasBranch = root.replyCount > 0 || replies.isNotEmpty;
         void add(
           FeedComment comment, {
@@ -172,6 +184,9 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
               comments: comments,
               timeline: widget.timeline,
               onReply: widget.onReply,
+              ownProfile: comment.authorId == ownProfile?.id
+                  ? ownProfile
+                  : null,
               compactCount: compactCount,
               fullCount: fullCount,
               before: before,
@@ -186,8 +201,9 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
         for (final reply in replies) {
           add(reply, before: true, after: reply != replies.last);
         }
-        final status = comments.threadStatus(root.id);
-        final canExpand = !expanded && root.replyCount > replies.length;
+        final canExpand =
+            !status.loaded &&
+            root.replyCount > (root.replyPreview == null ? 0 : 1);
         if (canExpand || expanded) {
           rows.add((
             key: ValueKey(('thread', root.id)),
@@ -209,35 +225,23 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
                         !widget.postFailed
                     ? RetryPillButton(
                         label: l10n.feedRetry,
-                        onPressed: comments.canMutate
+                        onPressed: comments.canReadPages
                             ? () => comments.nextReplies(root.id)
                             : widget.onRetryPublication,
                       )
                     : null,
                 action:
-                    expanded &&
-                        !status.loading &&
+                    !status.loading &&
                         !status.failed &&
-                        status.more &&
-                        !widget.refreshing
-                    ? TextButton(
-                        onPressed: () => comments.nextReplies(root.id),
-                        child: Text(l10n.feedLoadMore),
-                      )
-                    : canExpand
-                    ? TextButton(
-                        onPressed: () => comments.expand(root.id),
-                        style:
-                            FeedActionButton.style(
-                              AlignmentDirectional.centerStart,
-                            ).copyWith(
-                              textStyle: WidgetStatePropertyAll(
-                                context.textTheme.labelLarge?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                        child: Text(l10n.feedShowReplies),
+                        !widget.refreshing &&
+                        (canExpand || status.hasNext)
+                    ? _ThreadAction(
+                        label: status.hasNext
+                            ? l10n.feedLoadMore
+                            : l10n.feedShowReplies,
+                        onPressed: status.hasNext
+                            ? () => comments.nextReplies(root.id)
+                            : () => comments.expand(root.id),
                       )
                     : null,
               ),
@@ -303,11 +307,13 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
               delegate: SliverChildBuilderDelegate(
                 (_, index) {
                   final row = rows[index];
+                  final grow = _entering.remove(row.key);
                   return row.comment == null
                       ? KeyedSubtree(key: row.key, child: row.build())
                       : FeedCommentEntrance(
                           key: row.key,
-                          animate: _entering.remove(row.key),
+                          animate: grow != null,
+                          grow: grow ?? false,
                           child: row.build(),
                         );
                 },
@@ -329,7 +335,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
                   postFailed: widget.postFailed,
                   onRequest:
                       state.failed &&
-                          (!comments.canMutate || comments.needsHeadRetry)
+                          (!comments.canReadPages || comments.needsHeadRetry)
                       ? widget.onRetryPublication
                       : comments.next,
                 ),
@@ -339,6 +345,24 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
         ),
       );
     },
+  );
+}
+
+class _ThreadAction extends StatelessWidget {
+  const _ThreadAction({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+    onPressed: onPressed,
+    style: FeedActionButton.style(AlignmentDirectional.centerStart).copyWith(
+      textStyle: WidgetStatePropertyAll(
+        context.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+      ),
+    ),
+    child: Text(label),
   );
 }
 
@@ -367,10 +391,10 @@ class _ThreadFeedback extends StatelessWidget {
           child: switch ((loading, retry, action)) {
             (true, _, _) => const SizedBox(
               key: ValueKey('thread_loading'),
-              height: 44,
+              height: FeedActionButton.buttonHeight,
+              width: double.infinity,
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
-                widthFactor: 1,
                 child: _CommentProgress(),
               ),
             ),
@@ -668,6 +692,7 @@ class _CommentRow extends StatefulWidget {
     required this.comments,
     required this.timeline,
     required this.onReply,
+    required this.ownProfile,
     required this.before,
     required this.after,
     required this.compactCount,
@@ -678,6 +703,7 @@ class _CommentRow extends StatefulWidget {
   final FeedCommentsCubit comments;
   final FeedCubit timeline;
   final ValueChanged<FeedComment> onReply;
+  final UserProfile? ownProfile;
   final bool before, after;
   final NumberFormat compactCount;
   final NumberFormat fullCount;
@@ -703,7 +729,7 @@ class _CommentRowState extends State<_CommentRow> {
     if (target == null ||
         id == null ||
         id == actions.account.userId ||
-        !_current(item) ||
+        !_current(item, includePending: true) ||
         actions.commentHidden(target.id) ||
         actions.state.blocked.contains(id) ||
         ModalRoute.isCurrentOf(context) == false ||
@@ -723,11 +749,12 @@ class _CommentRowState extends State<_CommentRow> {
     super.dispose();
   }
 
-  bool _current(FeedComment item) =>
+  bool _current(FeedComment item, {bool includePending = false}) =>
       mounted &&
       widget.comment.id == item.id &&
       widget.timeline.isCurrentAccount() &&
-      widget.comments.available(item);
+      (widget.comments.available(item) ||
+          includePending && widget.comments.pendingEntry(item) != null);
 
   Future<void> _openProfile() async {
     final item = widget.comment;
@@ -814,15 +841,18 @@ class _CommentRowState extends State<_CommentRow> {
     final showContent = available || pending != null;
     final reaction = comments.reactionFor(item);
     final date = item.createdAt;
-    final author = item.authorName ?? l10n.feedUnknownAuthor;
+    final ownProfile = showContent ? widget.ownProfile : null;
+    final ownPhoto = ownProfile?.primaryPhoto;
+    final ownBytes = ownPhoto?.bytes;
+    final author =
+        ownProfile?.displayName ?? item.authorName ?? l10n.feedUnknownAuthor;
     final actions = comments.actions;
     final canOpen = available && item.authorId != actions.account.userId;
     final canAct = available && comments.canMutate && !comments.busy(item);
     final target = item.replyTo;
     final mention =
-        available &&
+        showContent &&
             target != null &&
-            target.id != item.threadId &&
             !actions.commentHidden(target.id) &&
             !actions.state.blocked.contains(target.userId)
         ? target
@@ -852,7 +882,7 @@ class _CommentRowState extends State<_CommentRow> {
           Padding(
             padding: EdgeInsets.only(
               top: FeedDivider.spacing,
-              bottom: available
+              bottom: showContent
                   ? FeedDivider.spacing - actionInset
                   : FeedDivider.spacing,
             ),
@@ -861,9 +891,23 @@ class _CommentRowState extends State<_CommentRow> {
               children: [
                 FeedAuthorAvatar(
                   authorId: showContent ? item.authorId : null,
-                  avatarUrl: available ? item.avatarUrl : null,
-                  avatarPath: available ? item.avatarPath : null,
-                  avatarRevision: available ? item.avatarRevision : null,
+                  avatarUrl: ownProfile == null
+                      ? (available ? item.avatarUrl : null)
+                      : ownPhoto?.avatarUrl,
+                  avatarPath: ownProfile == null
+                      ? (available ? item.avatarPath : null)
+                      : ownPhoto?.storagePath,
+                  avatarRevision: ownProfile == null
+                      ? (available ? item.avatarRevision : null)
+                      : ownPhoto?.updatedAt?.toIso8601String(),
+                  avatarImage: ownBytes == null
+                      ? null
+                      : ResizeImage.resizeIfNeeded(
+                          (avatar * MediaQuery.devicePixelRatioOf(context))
+                              .ceil(),
+                          null,
+                          MemoryImage(ownBytes),
+                        ),
                   timeline: widget.timeline,
                   size: avatar,
                   heroEnabled: _flying && available,
@@ -874,7 +918,7 @@ class _CommentRowState extends State<_CommentRow> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (available)
+                      if (showContent)
                         Stack(
                           alignment: AlignmentDirectional.topStart,
                           children: [
@@ -975,9 +1019,18 @@ class _CommentRowState extends State<_CommentRow> {
                         ),
                       ),
                       if (pending != null)
-                        FeedCommentDeliveryStatus(
-                          entry: pending,
-                          actions: actions,
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: FeedActionButton.buttonHeight,
+                          ),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            heightFactor: 1,
+                            child: FeedCommentDeliveryStatus(
+                              entry: pending,
+                              actions: actions,
+                            ),
+                          ),
                         ),
                       if (available)
                         Row(

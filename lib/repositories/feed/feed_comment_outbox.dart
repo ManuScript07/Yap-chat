@@ -64,6 +64,7 @@ class FeedCommentOutbox {
     String text, {
     required String? replyTo,
     required String? rootId,
+    FeedCommentReplyTarget? replyTarget,
   }) async {
     if (_disposed) throw const StaleAccountSessionException();
     if (text.trim().isEmpty || text.runes.length > maximumLength) {
@@ -77,6 +78,7 @@ class FeedCommentOutbox {
       _now(),
       replyTo: replyTo,
       rootId: rootId,
+      replyTarget: replyTarget?.id == replyTo ? replyTarget : null,
     );
     _accounts.ensureCurrent(account);
     _schedule();

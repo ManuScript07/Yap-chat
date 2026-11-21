@@ -55,8 +55,8 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
   final IFeedPublicationRepository? _publicationRepository;
   final refreshProgress = ValueNotifier(false);
   final _visibleThreads = <String>{};
-  final _clock = Stopwatch()..start();
-  Duration? _lastInteractive;
+  Future<void>? _feedbackWindow;
+  static const minimumRefreshFeedback = Duration(milliseconds: 500);
   FeedCommentsCubit? _comments;
   FeedCommentsCubit? get comments => _comments;
   bool? _lastNetworkAvailability;
@@ -67,26 +67,22 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
 
   Future<void> load({Set<String>? visibleThreads, bool accessOnly = false}) {
     if (!_active) return Future.value();
-    final pending = _request;
     if (visibleThreads != null) {
-      final last = _lastInteractive;
-      if (pending == null &&
-          last != null &&
-          _clock.elapsed - last < const Duration(milliseconds: 500)) {
-        return Future.value();
-      }
       _visibleThreads.addAll(visibleThreads);
+      _feedbackWindow ??= Future<void>.delayed(minimumRefreshFeedback);
       refreshProgress.value = true;
     }
+    final pending = _request;
     if (pending != null) return pending;
     final completion = Completer<void>();
     _request = completion.future;
     completion.complete(
-      _refresh(accessOnly).whenComplete(() {
+      _refresh(accessOnly).whenComplete(() async {
+        await _feedbackWindow;
+        _feedbackWindow = null;
         _request = null;
         _visibleThreads.clear();
         if (_active && refreshProgress.value) {
-          _lastInteractive = _clock.elapsed;
           refreshProgress.value = false;
         }
       }),
@@ -171,6 +167,11 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
     final generation = ++_readGeneration;
     final restoring = state.post == null ? _restore(generation) : null;
     _scheduleExpiry();
+    if (_networkAvailability?.value == false) {
+      await restoring;
+      if (_active) _finishUnavailable(denied: false);
+      return false;
+    }
     try {
       final post = await actions.repository.getPost(id, actions.account);
       if (!_active) return false;
@@ -209,16 +210,20 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
         await restoring;
         if (!_active) return false;
       }
-      final retained = state.post;
-      final allowed = !denied && retained != null && actions.canShow(retained);
-      emit((
-        post: allowed ? retained : null,
-        loading: false,
-        confirmed: allowed && state.confirmed,
-        failed: !denied,
-      ));
+      _finishUnavailable(denied: denied);
       return false;
     }
+  }
+
+  void _finishUnavailable({required bool denied}) {
+    final retained = state.post;
+    final allowed = !denied && retained != null && actions.canShow(retained);
+    emit((
+      post: allowed ? retained : null,
+      loading: false,
+      confirmed: allowed && state.confirmed,
+      failed: !denied,
+    ));
   }
 
   Future<void> _restore(int generation) async {

@@ -23,31 +23,51 @@ typedef FeedCommentDelivery = ({
 });
 
 class FeedCommentOutboxEntry {
-  FeedCommentOutboxEntry._(FeedCommentOperation row)
-    : id = row.id,
-      text = row.body,
-      rootId = row.rootId,
-      createdAt = _fromMicros(row.createdAt),
-      failure = FeedCommentFailure.values.asNameMap()[row.failure],
-      confirmedAt = row.confirmedAt == null
-          ? null
-          : _fromMicros(row.confirmedAt!),
-      receipt = row.receipt == null ? null : _decodeReceipt(row.receipt!);
+  const FeedCommentOutboxEntry({
+    required this.id,
+    required this.text,
+    required this.createdAt,
+    this.rootId,
+    this.replyToId,
+    this.replyTarget,
+    this.failure,
+    this.confirmedAt,
+    this.receipt,
+  });
+
+  factory FeedCommentOutboxEntry._fromRow(FeedCommentOperation row) =>
+      FeedCommentOutboxEntry(
+        id: row.id,
+        text: row.body,
+        rootId: row.rootId,
+        replyToId: row.replyToId,
+        replyTarget: _decodeReplyTarget(row.replyTarget),
+        createdAt: _fromMicros(row.createdAt),
+        failure: FeedCommentFailure.values.asNameMap()[row.failure],
+        confirmedAt: row.confirmedAt == null
+            ? null
+            : _fromMicros(row.confirmedAt!),
+        receipt: row.receipt == null ? null : _decodeReceipt(row.receipt!),
+      );
 
   final String id, text;
   final String? rootId;
+  final String? replyToId;
+  final FeedCommentReplyTarget? replyTarget;
   final DateTime createdAt;
   final DateTime? confirmedAt;
   final FeedCommentFailure? failure;
   final FeedCommentCreation? receipt;
 
-  FeedComment pendingComment(String userId) => FeedComment(
-    id: id,
-    rootId: rootId,
-    authorId: userId,
-    text: text,
-    createdAt: createdAt,
-  );
+  FeedComment pendingComment(String userId, FeedCommentReplyTarget? mention) =>
+      FeedComment(
+        id: id,
+        rootId: rootId,
+        authorId: userId,
+        text: text,
+        createdAt: createdAt,
+        replyTo: mention,
+      );
 }
 
 class FeedCommentOutboxFull implements Exception {
@@ -90,7 +110,7 @@ class FeedCommentOutboxStore {
           return [
             for (final row in rows)
               if (row.confirmedAt == null || row.confirmedAt! > oldest)
-                FeedCommentOutboxEntry._(row),
+                FeedCommentOutboxEntry._fromRow(row),
           ];
         })
         .distinct(
@@ -114,6 +134,7 @@ class FeedCommentOutboxStore {
     DateTime now, {
     required String? replyTo,
     required String? rootId,
+    required FeedCommentReplyTarget? replyTarget,
   }) => _accounts.commit(
     account,
     () => _db.transaction(() async {
@@ -137,6 +158,11 @@ class FeedCommentOutboxStore {
               postId: postId,
               body: text,
               replyToId: Value(replyTo),
+              replyTarget: Value(
+                replyTarget == null
+                    ? null
+                    : jsonEncode(encodeFeedCommentReplyTarget(replyTarget)),
+              ),
               rootId: Value(rootId),
               createdAt: now.microsecondsSinceEpoch,
               nextAttemptAt: Value(now.microsecondsSinceEpoch),
@@ -192,6 +218,11 @@ class FeedCommentOutboxStore {
             nextAttemptAt: Value(next?.microsecondsSinceEpoch),
             rateLimitedUntil: Value(rateLimitedUntil?.microsecondsSinceEpoch),
             failure: Value(failure?.name),
+            replyTarget:
+                failure == FeedCommentFailure.replyUnavailable ||
+                    failure == FeedCommentFailure.postUnavailable
+                ? const Value(null)
+                : const Value.absent(),
           ),
         );
     if (unavailablePostId == null) {
@@ -226,6 +257,7 @@ class FeedCommentOutboxStore {
         FeedCommentOperationsCompanion(
           nextAttemptAt: const Value(null),
           failure: const Value(null),
+          replyTarget: const Value(null),
           receipt: Value(
             jsonEncode({
               'comment': encodeFeedComment(receipt.comment),
@@ -284,6 +316,15 @@ class FeedCommentOutboxStore {
 
 DateTime _fromMicros(int value) =>
     DateTime.fromMicrosecondsSinceEpoch(value, isUtc: true);
+
+FeedCommentReplyTarget? _decodeReplyTarget(String? value) {
+  if (value == null) return null;
+  try {
+    return decodeFeedCommentReplyTarget(jsonDecode(value));
+  } on FormatException {
+    return null;
+  }
+}
 
 FeedCommentCreation? _decodeReceipt(String payload) {
   try {

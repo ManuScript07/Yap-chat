@@ -53,6 +53,7 @@ class FeedAuthorAvatar extends StatelessWidget {
     this.avatarUrl,
     this.avatarPath,
     this.avatarRevision,
+    this.avatarImage,
     required this.timeline,
     this.visible = true,
     required this.heroEnabled,
@@ -61,6 +62,7 @@ class FeedAuthorAvatar extends StatelessWidget {
   });
 
   final String? authorId, avatarUrl, avatarPath, avatarRevision;
+  final ImageProvider? avatarImage;
   final FeedCubit timeline;
   final bool visible, heroEnabled;
   final double size;
@@ -85,11 +87,15 @@ class FeedAuthorAvatar extends StatelessWidget {
           avatarStoragePath: path,
           child: UserAvatar(
             size: size,
+            avatarImage: showAvatar ? avatarImage : null,
             avatarUrl: showAvatar && path == null ? avatarUrl : null,
             avatarRevision: path ?? avatarUrl ?? avatarRevision,
             preferAvatarLoader: path != null,
             avatarLoader:
-                showAvatar && path != null && repository is FeedRepository
+                showAvatar &&
+                    avatarImage == null &&
+                    path != null &&
+                    repository is FeedRepository
                 ? () => repository.loadAvatar(path, timeline.account)
                 : null,
           ),

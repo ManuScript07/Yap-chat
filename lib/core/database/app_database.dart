@@ -420,6 +420,7 @@ class FeedCommentOperations extends Table {
   TextColumn get postId => text()();
   TextColumn get body => text()();
   TextColumn get replyToId => text().nullable()();
+  TextColumn get replyTarget => text().nullable()();
   TextColumn get rootId => text().nullable()();
   IntColumn get createdAt => integer()();
   IntColumn get attempts => integer().withDefault(const Constant(0))();
@@ -480,7 +481,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(QueryExecutor executor) : super(executor);
 
   @override
-  int get schemaVersion => 33;
+  int get schemaVersion => 34;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -817,6 +818,11 @@ class AppDatabase extends _$AppDatabase {
         await migrator.createTable(feedCommentOperations);
         await migrator.createIndex(feedCommentOutboxDue);
         await migrator.createIndex(feedCommentOutboxPost);
+      } else if (from < 34) {
+        await migrator.addColumn(
+          feedCommentOperations,
+          feedCommentOperations.replyTarget,
+        );
       }
     },
     beforeOpen: (details) async {

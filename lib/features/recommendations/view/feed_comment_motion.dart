@@ -80,10 +80,12 @@ class FeedCommentEntrance extends StatefulWidget {
   const FeedCommentEntrance({
     super.key,
     required this.animate,
+    this.grow = false,
     required this.child,
   });
 
   final bool animate;
+  final bool grow;
   final Widget child;
 
   @override
@@ -92,6 +94,7 @@ class FeedCommentEntrance extends StatefulWidget {
 
 class _FeedCommentEntranceState extends State<FeedCommentEntrance> {
   late final bool _animate = widget.animate;
+  late final bool _grow = widget.grow;
 
   @override
   Widget build(BuildContext context) => !_animate
@@ -103,12 +106,21 @@ class _FeedCommentEntranceState extends State<FeedCommentEntrance> {
               : feedCommentMotionDuration,
           curve: Curves.easeOutCubic,
           child: widget.child,
-          builder: (context, value, child) => Opacity(
-            opacity: value,
-            child: Transform.translate(
+          builder: (context, value, child) {
+            final faded = Opacity(opacity: value, child: child);
+            if (_grow) {
+              return ClipRect(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  heightFactor: value,
+                  child: faded,
+                ),
+              );
+            }
+            return Transform.translate(
               offset: Offset(0, 6 * (1 - value)),
-              child: child,
-            ),
-          ),
+              child: faded,
+            );
+          },
         );
 }

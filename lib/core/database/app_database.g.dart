@@ -14787,6 +14787,17 @@ class $FeedCommentOperationsTable extends FeedCommentOperations
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _replyTargetMeta = const VerificationMeta(
+    'replyTarget',
+  );
+  @override
+  late final GeneratedColumn<String> replyTarget = GeneratedColumn<String>(
+    'reply_target',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _rootIdMeta = const VerificationMeta('rootId');
   @override
   late final GeneratedColumn<String> rootId = GeneratedColumn<String>(
@@ -14881,6 +14892,7 @@ class $FeedCommentOperationsTable extends FeedCommentOperations
     postId,
     body,
     replyToId,
+    replyTarget,
     rootId,
     createdAt,
     attempts,
@@ -14938,6 +14950,15 @@ class $FeedCommentOperationsTable extends FeedCommentOperations
       context.handle(
         _replyToIdMeta,
         replyToId.isAcceptableOrUnknown(data['reply_to_id']!, _replyToIdMeta),
+      );
+    }
+    if (data.containsKey('reply_target')) {
+      context.handle(
+        _replyTargetMeta,
+        replyTarget.isAcceptableOrUnknown(
+          data['reply_target']!,
+          _replyTargetMeta,
+        ),
       );
     }
     if (data.containsKey('root_id')) {
@@ -15028,6 +15049,10 @@ class $FeedCommentOperationsTable extends FeedCommentOperations
         DriftSqlType.string,
         data['${effectivePrefix}reply_to_id'],
       ),
+      replyTarget: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reply_target'],
+      ),
       rootId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}root_id'],
@@ -15076,6 +15101,7 @@ class FeedCommentOperation extends DataClass
   final String postId;
   final String body;
   final String? replyToId;
+  final String? replyTarget;
   final String? rootId;
   final int createdAt;
   final int attempts;
@@ -15090,6 +15116,7 @@ class FeedCommentOperation extends DataClass
     required this.postId,
     required this.body,
     this.replyToId,
+    this.replyTarget,
     this.rootId,
     required this.createdAt,
     required this.attempts,
@@ -15108,6 +15135,9 @@ class FeedCommentOperation extends DataClass
     map['body'] = Variable<String>(body);
     if (!nullToAbsent || replyToId != null) {
       map['reply_to_id'] = Variable<String>(replyToId);
+    }
+    if (!nullToAbsent || replyTarget != null) {
+      map['reply_target'] = Variable<String>(replyTarget);
     }
     if (!nullToAbsent || rootId != null) {
       map['root_id'] = Variable<String>(rootId);
@@ -15141,6 +15171,9 @@ class FeedCommentOperation extends DataClass
       replyToId: replyToId == null && nullToAbsent
           ? const Value.absent()
           : Value(replyToId),
+      replyTarget: replyTarget == null && nullToAbsent
+          ? const Value.absent()
+          : Value(replyTarget),
       rootId: rootId == null && nullToAbsent
           ? const Value.absent()
           : Value(rootId),
@@ -15175,6 +15208,7 @@ class FeedCommentOperation extends DataClass
       postId: serializer.fromJson<String>(json['postId']),
       body: serializer.fromJson<String>(json['body']),
       replyToId: serializer.fromJson<String?>(json['replyToId']),
+      replyTarget: serializer.fromJson<String?>(json['replyTarget']),
       rootId: serializer.fromJson<String?>(json['rootId']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
       attempts: serializer.fromJson<int>(json['attempts']),
@@ -15194,6 +15228,7 @@ class FeedCommentOperation extends DataClass
       'postId': serializer.toJson<String>(postId),
       'body': serializer.toJson<String>(body),
       'replyToId': serializer.toJson<String?>(replyToId),
+      'replyTarget': serializer.toJson<String?>(replyTarget),
       'rootId': serializer.toJson<String?>(rootId),
       'createdAt': serializer.toJson<int>(createdAt),
       'attempts': serializer.toJson<int>(attempts),
@@ -15211,6 +15246,7 @@ class FeedCommentOperation extends DataClass
     String? postId,
     String? body,
     Value<String?> replyToId = const Value.absent(),
+    Value<String?> replyTarget = const Value.absent(),
     Value<String?> rootId = const Value.absent(),
     int? createdAt,
     int? attempts,
@@ -15225,6 +15261,7 @@ class FeedCommentOperation extends DataClass
     postId: postId ?? this.postId,
     body: body ?? this.body,
     replyToId: replyToId.present ? replyToId.value : this.replyToId,
+    replyTarget: replyTarget.present ? replyTarget.value : this.replyTarget,
     rootId: rootId.present ? rootId.value : this.rootId,
     createdAt: createdAt ?? this.createdAt,
     attempts: attempts ?? this.attempts,
@@ -15247,6 +15284,9 @@ class FeedCommentOperation extends DataClass
       postId: data.postId.present ? data.postId.value : this.postId,
       body: data.body.present ? data.body.value : this.body,
       replyToId: data.replyToId.present ? data.replyToId.value : this.replyToId,
+      replyTarget: data.replyTarget.present
+          ? data.replyTarget.value
+          : this.replyTarget,
       rootId: data.rootId.present ? data.rootId.value : this.rootId,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       attempts: data.attempts.present ? data.attempts.value : this.attempts,
@@ -15272,6 +15312,7 @@ class FeedCommentOperation extends DataClass
           ..write('postId: $postId, ')
           ..write('body: $body, ')
           ..write('replyToId: $replyToId, ')
+          ..write('replyTarget: $replyTarget, ')
           ..write('rootId: $rootId, ')
           ..write('createdAt: $createdAt, ')
           ..write('attempts: $attempts, ')
@@ -15291,6 +15332,7 @@ class FeedCommentOperation extends DataClass
     postId,
     body,
     replyToId,
+    replyTarget,
     rootId,
     createdAt,
     attempts,
@@ -15309,6 +15351,7 @@ class FeedCommentOperation extends DataClass
           other.postId == this.postId &&
           other.body == this.body &&
           other.replyToId == this.replyToId &&
+          other.replyTarget == this.replyTarget &&
           other.rootId == this.rootId &&
           other.createdAt == this.createdAt &&
           other.attempts == this.attempts &&
@@ -15326,6 +15369,7 @@ class FeedCommentOperationsCompanion
   final Value<String> postId;
   final Value<String> body;
   final Value<String?> replyToId;
+  final Value<String?> replyTarget;
   final Value<String?> rootId;
   final Value<int> createdAt;
   final Value<int> attempts;
@@ -15341,6 +15385,7 @@ class FeedCommentOperationsCompanion
     this.postId = const Value.absent(),
     this.body = const Value.absent(),
     this.replyToId = const Value.absent(),
+    this.replyTarget = const Value.absent(),
     this.rootId = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.attempts = const Value.absent(),
@@ -15357,6 +15402,7 @@ class FeedCommentOperationsCompanion
     required String postId,
     required String body,
     this.replyToId = const Value.absent(),
+    this.replyTarget = const Value.absent(),
     this.rootId = const Value.absent(),
     required int createdAt,
     this.attempts = const Value.absent(),
@@ -15377,6 +15423,7 @@ class FeedCommentOperationsCompanion
     Expression<String>? postId,
     Expression<String>? body,
     Expression<String>? replyToId,
+    Expression<String>? replyTarget,
     Expression<String>? rootId,
     Expression<int>? createdAt,
     Expression<int>? attempts,
@@ -15393,6 +15440,7 @@ class FeedCommentOperationsCompanion
       if (postId != null) 'post_id': postId,
       if (body != null) 'body': body,
       if (replyToId != null) 'reply_to_id': replyToId,
+      if (replyTarget != null) 'reply_target': replyTarget,
       if (rootId != null) 'root_id': rootId,
       if (createdAt != null) 'created_at': createdAt,
       if (attempts != null) 'attempts': attempts,
@@ -15411,6 +15459,7 @@ class FeedCommentOperationsCompanion
     Value<String>? postId,
     Value<String>? body,
     Value<String?>? replyToId,
+    Value<String?>? replyTarget,
     Value<String?>? rootId,
     Value<int>? createdAt,
     Value<int>? attempts,
@@ -15427,6 +15476,7 @@ class FeedCommentOperationsCompanion
       postId: postId ?? this.postId,
       body: body ?? this.body,
       replyToId: replyToId ?? this.replyToId,
+      replyTarget: replyTarget ?? this.replyTarget,
       rootId: rootId ?? this.rootId,
       createdAt: createdAt ?? this.createdAt,
       attempts: attempts ?? this.attempts,
@@ -15456,6 +15506,9 @@ class FeedCommentOperationsCompanion
     }
     if (replyToId.present) {
       map['reply_to_id'] = Variable<String>(replyToId.value);
+    }
+    if (replyTarget.present) {
+      map['reply_target'] = Variable<String>(replyTarget.value);
     }
     if (rootId.present) {
       map['root_id'] = Variable<String>(rootId.value);
@@ -15495,6 +15548,7 @@ class FeedCommentOperationsCompanion
           ..write('postId: $postId, ')
           ..write('body: $body, ')
           ..write('replyToId: $replyToId, ')
+          ..write('replyTarget: $replyTarget, ')
           ..write('rootId: $rootId, ')
           ..write('createdAt: $createdAt, ')
           ..write('attempts: $attempts, ')
@@ -23409,6 +23463,7 @@ typedef $$FeedCommentOperationsTableCreateCompanionBuilder =
       required String postId,
       required String body,
       Value<String?> replyToId,
+      Value<String?> replyTarget,
       Value<String?> rootId,
       required int createdAt,
       Value<int> attempts,
@@ -23426,6 +23481,7 @@ typedef $$FeedCommentOperationsTableUpdateCompanionBuilder =
       Value<String> postId,
       Value<String> body,
       Value<String?> replyToId,
+      Value<String?> replyTarget,
       Value<String?> rootId,
       Value<int> createdAt,
       Value<int> attempts,
@@ -23468,6 +23524,11 @@ class $$FeedCommentOperationsTableFilterComposer
 
   ColumnFilters<String> get replyToId => $composableBuilder(
     column: $table.replyToId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get replyTarget => $composableBuilder(
+    column: $table.replyTarget,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -23546,6 +23607,11 @@ class $$FeedCommentOperationsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get replyTarget => $composableBuilder(
+    column: $table.replyTarget,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get rootId => $composableBuilder(
     column: $table.rootId,
     builder: (column) => ColumnOrderings(column),
@@ -23612,6 +23678,11 @@ class $$FeedCommentOperationsTableAnnotationComposer
 
   GeneratedColumn<String> get replyToId =>
       $composableBuilder(column: $table.replyToId, builder: (column) => column);
+
+  GeneratedColumn<String> get replyTarget => $composableBuilder(
+    column: $table.replyTarget,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get rootId =>
       $composableBuilder(column: $table.rootId, builder: (column) => column);
@@ -23695,6 +23766,7 @@ class $$FeedCommentOperationsTableTableManager
                 Value<String> postId = const Value.absent(),
                 Value<String> body = const Value.absent(),
                 Value<String?> replyToId = const Value.absent(),
+                Value<String?> replyTarget = const Value.absent(),
                 Value<String?> rootId = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
                 Value<int> attempts = const Value.absent(),
@@ -23710,6 +23782,7 @@ class $$FeedCommentOperationsTableTableManager
                 postId: postId,
                 body: body,
                 replyToId: replyToId,
+                replyTarget: replyTarget,
                 rootId: rootId,
                 createdAt: createdAt,
                 attempts: attempts,
@@ -23727,6 +23800,7 @@ class $$FeedCommentOperationsTableTableManager
                 required String postId,
                 required String body,
                 Value<String?> replyToId = const Value.absent(),
+                Value<String?> replyTarget = const Value.absent(),
                 Value<String?> rootId = const Value.absent(),
                 required int createdAt,
                 Value<int> attempts = const Value.absent(),
@@ -23742,6 +23816,7 @@ class $$FeedCommentOperationsTableTableManager
                 postId: postId,
                 body: body,
                 replyToId: replyToId,
+                replyTarget: replyTarget,
                 rootId: rootId,
                 createdAt: createdAt,
                 attempts: attempts,
