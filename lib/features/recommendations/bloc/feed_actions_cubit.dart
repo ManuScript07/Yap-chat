@@ -388,9 +388,14 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     });
   }
 
-  Future<void> act(FeedPost post, {bool lessSimilar = false}) async {
+  Future<void> act(
+    FeedPost post, {
+    bool lessSimilar = false,
+    FeedPost? containingPost,
+  }) async {
     final delivery = post.delivery;
-    if (delivery == null) return;
+    bool allowed() => canShow(containingPost ?? post);
+    if (!allowed() || lessSimilar && delivery == null) return;
     await _run(post, post.id, throttle: !lessSimilar, (requestId) async {
       var current = reactionFor(post);
       var receipt = delivery;
@@ -399,10 +404,10 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
           : current.liked
           ? FeedPostAction.unlike
           : FeedPostAction.like;
-      if (!receipt.expiresAt.isAfter(DateTime.now())) {
+      if (receipt == null || !receipt.expiresAt.isAfter(DateTime.now())) {
         if (lessSimilar) throw StateError('Recommendation delivery expired');
         final refreshed = await repository.getPost(post.id, account);
-        if (!canShow(post)) return;
+        if (!allowed()) return;
         if (refreshed?.delivery == null) {
           _hidden.add(post.id);
           return;
@@ -414,18 +419,19 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
           return;
         }
       }
+      final validReceipt = receipt;
       try {
         final result = await _retry(
           () => repository.act(
-            receipt,
+            validReceipt,
             action,
             current.version,
             requestId,
             account,
           ),
-          canRetry: () => canShow(post),
+          canRetry: allowed,
         );
-        if (!canShow(post)) return;
+        if (!allowed()) return;
         final delta = result.liked == current.liked
             ? 0
             : result.liked
@@ -438,16 +444,15 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
         );
         if (lessSimilar) _hidden.add(post.id);
       } catch (error) {
-        if (active &&
-            !_blocked.contains(post.authorId) &&
-            _shouldReconcile(error)) {
+        if (allowed() && _shouldReconcile(error)) {
           try {
             final refreshed = await repository.getPost(post.id, account);
-            if (active && refreshed == null) _hidden.add(post.id);
-            if (active &&
-                !_blocked.contains(post.authorId) &&
-                refreshed != null) {
-              _reactions[post.id] = refreshed.reaction;
+            if (allowed()) {
+              if (refreshed == null) {
+                _hidden.add(post.id);
+              } else {
+                _reactions[post.id] = refreshed.reaction;
+              }
             }
           } catch (_) {
             // Keep the last acknowledged state.

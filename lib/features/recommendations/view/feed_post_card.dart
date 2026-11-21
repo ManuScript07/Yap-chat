@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/profile/view/view.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
@@ -13,6 +14,7 @@ import 'package:yap_chat/ui/ui.dart';
 import 'feed_post_body.dart';
 import 'feed_post_controls.dart';
 import 'feed_post_gallery.dart';
+import 'feed_post_text.dart';
 
 class FeedPostCard extends StatefulWidget {
   const FeedPostCard({
@@ -36,43 +38,19 @@ class FeedPostCard extends StatefulWidget {
   State<FeedPostCard> createState() => _FeedPostCardState();
 }
 
-class _FeedPostCardState extends State<FeedPostCard> {
-  bool _openingProfile = false;
-
-  Future<void> _openProfile() async {
-    final timeline = widget.timeline;
-    final actions = timeline.actions;
-    if (_openingProfile ||
-        ModalRoute.isCurrentOf(context) == false ||
-        !timeline.isCurrentAccount() ||
-        actions?.canShow(widget.post) == false ||
-        actions?.beginProfile() == false) {
-      return;
-    }
-    final authorId = widget.post.authorId;
-    setState(() => _openingProfile = true);
-    try {
-      // Register just the tapped avatar with the navigator before the push.
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted ||
-          !timeline.isCurrentAccount() ||
-          ModalRoute.isCurrentOf(context) == false ||
-          actions?.canShow(widget.post) == false ||
-          widget.post.authorId != authorId) {
-        return;
-      }
-      await openViewedProfile(context, userId: authorId, waitForClose: true);
-      await WidgetsBinding.instance.endOfFrame;
-    } finally {
-      actions?.endProfile();
-      if (mounted) setState(() => _openingProfile = false);
-    }
-  }
-
+class _FeedPostCardState extends State<FeedPostCard>
+    with _FeedAuthorNavigation<FeedPostCard> {
   @override
   Widget build(BuildContext context) {
     final post = widget.post;
     final timeline = widget.timeline;
+    final openProfile = post.authorId == timeline.account.userId
+        ? null
+        : () => _openAuthor(
+            timeline,
+            post.authorId,
+            () => widget.post.authorId == post.authorId ? widget.post : null,
+          );
     final details = widget.details;
     final safe = MediaQuery.paddingOf(context);
     const gutter = PrimaryHeaderGeometry.horizontalPadding;
@@ -104,9 +82,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
       visible: widget.visible,
       size: avatarSize,
       heroEnabled: _openingProfile,
-      onOpenProfile: post.authorId == timeline.account.userId
-          ? null
-          : _openProfile,
+      onOpenProfile: openProfile,
     );
     void openPost() {
       if (timeline.actions?.canShow(post) != false) widget.onOpenPost(post.id);
@@ -117,9 +93,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
       timeline: timeline,
       details: details,
       avatar: avatar,
-      onOpenProfile: post.authorId == timeline.account.userId
-          ? null
-          : _openProfile,
+      onOpenProfile: openProfile,
     );
 
     const separatorSpacing = FeedDivider.spacing;
@@ -167,12 +141,14 @@ class _FeedPostCardState extends State<FeedPostCard> {
                       FeedQuotePreview(
                         post: post.original,
                         timeline: timeline,
+                        containingPost: post,
+                        visible: widget.visible,
                         onOpenPost: widget.onOpenPost,
                       ),
                     if (details) _DetailsTimestamp(post: post),
                     FeedPostFooter(
                       post: post,
-                      timeline: timeline,
+                      actions: timeline.actions,
                       details: details,
                       bottomSpacing: separatorSpacing,
                       onOpenPost: widget.onOpenPost,
@@ -187,6 +163,183 @@ class _FeedPostCardState extends State<FeedPostCard> {
         ),
       ),
     );
+  }
+}
+
+/// A single compact level, also usable as a read-only composer preview.
+class FeedQuotePreview extends StatefulWidget {
+  const FeedQuotePreview({
+    super.key,
+    required this.post,
+    required this.timeline,
+    this.containingPost,
+    this.visible = true,
+    this.onOpenPost,
+  });
+
+  final FeedPost? post;
+  final FeedCubit timeline;
+  final FeedPost? containingPost;
+  final bool visible;
+  final ValueChanged<String>? onOpenPost;
+
+  @override
+  State<FeedQuotePreview> createState() => _FeedQuotePreviewState();
+}
+
+class _FeedQuotePreviewState extends State<FeedQuotePreview>
+    with _FeedAuthorNavigation<FeedQuotePreview> {
+  @override
+  Widget build(BuildContext context) {
+    final post = widget.post;
+    final actions = widget.timeline.actions;
+    if (post == null || actions == null) return _preview(context, post);
+    return BlocSelector<FeedActionsCubit, FeedActionsState, bool>(
+      bloc: actions,
+      selector: (_) => actions.canShow(widget.containingPost ?? post),
+      builder: (context, allowed) => _preview(context, allowed ? post : null),
+    );
+  }
+
+  Widget _preview(BuildContext context, FeedPost? post) {
+    final timeline = widget.timeline;
+    final onOpenPost = widget.onOpenPost;
+    final openProfile =
+        post == null ||
+            onOpenPost == null ||
+            post.authorId == timeline.account.userId
+        ? null
+        : () => _openAuthor(
+            timeline,
+            post.authorId,
+            () => widget.post?.authorId == post.authorId
+                ? widget.containingPost ?? widget.post
+                : null,
+          );
+    void openPost(String id) {
+      if (post != null &&
+          timeline.isCurrentAccount() &&
+          timeline.actions?.canShow(widget.containingPost ?? post) != false) {
+        onOpenPost?.call(id);
+      }
+    }
+
+    return Card.outlined(
+      margin: const EdgeInsets.only(top: 10),
+      color: context.scaffoldBackgroundColor,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: context.colorScheme.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: post != null && onOpenPost != null
+            ? () => openPost(post.id)
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+          child: post == null
+              ? Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(context.l10n.feedPostUnavailable),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        FeedPostAuthorAvatar(
+                          post: post,
+                          timeline: timeline,
+                          visible: widget.visible,
+                          size: 28,
+                          heroEnabled: _openingProfile,
+                          onOpenProfile: openProfile,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FeedPostAuthorName(
+                            name: post.authorName,
+                            onOpenProfile: openProfile,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (post.text.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text.rich(
+                        feedPostText(
+                          post,
+                          context.textTheme.bodyMedium ?? const TextStyle(),
+                        ),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                    if (post.photos.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _FeedPhotos(
+                        post: post,
+                        timeline: timeline,
+                        visible: widget.visible,
+                        padding: EdgeInsets.zero,
+                        leadingInset: 0,
+                        compact: true,
+                        containingPost: widget.containingPost,
+                        interactive: onOpenPost != null,
+                      ),
+                    ],
+                    FeedPostFooter(
+                      post: post,
+                      actions: onOpenPost == null ? null : timeline.actions,
+                      containingPost: widget.containingPost,
+                      onOpenPost: onOpenPost == null ? null : openPost,
+                      details: false,
+                      compact: true,
+                      bottomSpacing: 0,
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+mixin _FeedAuthorNavigation<T extends StatefulWidget> on State<T> {
+  bool _openingProfile = false;
+
+  Future<void> _openAuthor(
+    FeedCubit timeline,
+    String authorId,
+    FeedPost? Function() accessPost,
+  ) async {
+    final actions = timeline.actions;
+    bool canOpen() {
+      final post = accessPost();
+      return post != null &&
+          timeline.isCurrentAccount() &&
+          ModalRoute.isCurrentOf(context) != false &&
+          actions?.canShow(post) != false;
+    }
+
+    if (_openingProfile || !canOpen() || actions?.beginProfile() == false) {
+      return;
+    }
+    setState(() => _openingProfile = true);
+    try {
+      // Register just the tapped avatar with the navigator before the push.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !canOpen()) return;
+      await openViewedProfile(context, userId: authorId, waitForClose: true);
+      await WidgetsBinding.instance.endOfFrame;
+    } finally {
+      actions?.endProfile();
+      if (mounted) setState(() => _openingProfile = false);
+    }
   }
 }
 
@@ -223,6 +376,9 @@ class _FeedPhotos extends StatefulWidget {
     required this.visible,
     required this.padding,
     required this.leadingInset,
+    this.compact = false,
+    this.containingPost,
+    this.interactive = true,
   });
 
   final FeedPost post;
@@ -230,6 +386,8 @@ class _FeedPhotos extends StatefulWidget {
   final bool visible;
   final EdgeInsets padding;
   final double leadingInset;
+  final bool compact, interactive;
+  final FeedPost? containingPost;
 
   @override
   State<_FeedPhotos> createState() => _FeedPhotosState();
@@ -240,13 +398,14 @@ class _FeedPhotosState extends State<_FeedPhotos> {
   bool _opening = false;
 
   Future<void> _open(int index, Object tag, ui.Image image) async {
-    if (_opening) return;
+    if (_opening || !widget.interactive) return;
     _opening = true;
     try {
       await openFeedGallery(
         context,
         timeline: widget.timeline,
         post: widget.post,
+        containingPost: widget.containingPost,
         index: index,
         heroTag: tag,
         heroTags: [
@@ -269,7 +428,9 @@ class _FeedPhotosState extends State<_FeedPhotos> {
         1.0,
         constraints.maxWidth - widget.padding.horizontal - widget.leadingInset,
       );
-      final height = landscape
+      final height = widget.compact
+          ? (available * .44).clamp(64.0, landscape ? 88.0 : 120.0)
+          : landscape
           ? (media.size.height * .40).clamp(88.0, 164.0)
           : (available * .66).clamp(144.0, 208.0);
       final maxWidth = math.min(available, landscape ? 300.0 : 460.0);
@@ -277,7 +438,13 @@ class _FeedPhotosState extends State<_FeedPhotos> {
       return SizedBox(
         height: height,
         child: ListView.separated(
-          key: PageStorageKey(('feed-photos', widget.post.id)),
+          key: widget.compact
+              ? PageStorageKey((
+                  'feed-quote-photos',
+                  widget.containingPost?.id,
+                  widget.post.id,
+                ))
+              : PageStorageKey(('feed-photos', widget.post.id)),
           primary: false,
           scrollDirection: Axis.horizontal,
           padding: widget.padding.add(
@@ -298,13 +465,16 @@ class _FeedPhotosState extends State<_FeedPhotos> {
                 key: ValueKey(photo.id),
                 timeline: widget.timeline,
                 post: widget.post,
+                containingPost: widget.containingPost,
                 photo: photo,
                 visible: widget.visible,
                 decodeSize: (math.max(width, height) * media.devicePixelRatio)
                     .ceil()
                     .clamp(1, 900),
                 heroTag: tag,
-                onOpen: (image) => _open(index, tag, image),
+                onOpen: widget.interactive
+                    ? (image) => _open(index, tag, image)
+                    : null,
               ),
             );
           },
@@ -324,14 +494,16 @@ class _FeedThumbnail extends StatefulWidget {
     required this.heroTag,
     required this.onOpen,
     required this.visible,
+    this.containingPost,
   });
 
   final FeedCubit timeline;
   final FeedPost post;
+  final FeedPost? containingPost;
   final FeedPhoto photo;
   final int decodeSize;
   final Object heroTag;
-  final ValueChanged<ui.Image> onOpen;
+  final ValueChanged<ui.Image>? onOpen;
   final bool visible;
 
   @override
@@ -389,7 +561,7 @@ class _FeedThumbnailState extends State<_FeedThumbnail> {
         mounted &&
         generation == _generation &&
         timeline.isCurrentAccount() &&
-        timeline.actions?.canShow(post) != false;
+        timeline.actions?.canShow(widget.containingPost ?? post) != false;
     try {
       if (!isCurrent()) return;
       var frame = frames?.find(post, photo.thumbnailPath, decodeSize);
@@ -455,7 +627,7 @@ class _FeedThumbnailState extends State<_FeedThumbnail> {
       button: true,
       label: context.l10n.feedOpenPhoto,
       child: GestureDetector(
-        onTap: () => widget.onOpen(image),
+        onTap: widget.onOpen == null ? null : () => widget.onOpen!(image),
         child: Hero(
           tag: widget.heroTag,
           child: ClipRRect(

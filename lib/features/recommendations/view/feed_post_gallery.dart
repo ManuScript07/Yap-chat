@@ -44,6 +44,7 @@ Future<void> openFeedGallery(
   BuildContext context, {
   required FeedCubit timeline,
   required FeedPost post,
+  FeedPost? containingPost,
   required int index,
   required Object heroTag,
   List<Object>? heroTags,
@@ -51,8 +52,9 @@ Future<void> openFeedGallery(
 }) async {
   final actions = timeline.actions;
   final repository = timeline.repository;
+  final accessPost = containingPost ?? post;
   if (actions == null ||
-      !actions.canShow(post) ||
+      !actions.canShow(accessPost) ||
       repository is! IFeedPublicationRepository ||
       ModalRoute.isCurrentOf(context) == false) {
     return;
@@ -76,7 +78,7 @@ Future<void> openFeedGallery(
   }
 
   void checkAccess() {
-    if (!allowed.value || actions.canShow(post)) return;
+    if (!allowed.value || actions.canShow(accessPost)) return;
     allowed.value = false;
     releasePreviews();
   }

@@ -12,8 +12,6 @@ import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/repositories.dart';
 import 'package:yap_chat/ui/ui.dart';
 
-import 'feed_post_text.dart';
-
 class FeedPostAuthorAvatar extends StatelessWidget {
   const FeedPostAuthorAvatar({
     super.key,
@@ -126,21 +124,11 @@ class FeedPostHeader extends StatelessWidget {
     final l10n = context.l10n;
     final actions = timeline.actions;
     final own = post.authorId == timeline.account.userId;
-    final name = post.authorName ?? l10n.feedUnknownAuthor;
     final time = feedRelativeTime(context, post.createdAt);
     final timestamp = post.edited ? '$time · ${l10n.feedEdited}' : time;
-    final authorName = GestureDetector(
-      onTap: onOpenProfile ?? () {},
-      excludeFromSemantics: onOpenProfile == null,
-      child: Text(
-        name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: AppTextStyles.chatName.copyWith(
-          fontSize: 16,
-          color: context.colorScheme.onSurface,
-        ),
-      ),
+    final authorName = FeedPostAuthorName(
+      name: post.authorName,
+      onOpenProfile: onOpenProfile,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -329,6 +317,34 @@ class FeedPostHeader extends StatelessWidget {
   }
 }
 
+class FeedPostAuthorName extends StatelessWidget {
+  const FeedPostAuthorName({
+    super.key,
+    required this.name,
+    required this.onOpenProfile,
+    this.fontSize = 16,
+  });
+
+  final String? name;
+  final VoidCallback? onOpenProfile;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: onOpenProfile ?? () {},
+    excludeFromSemantics: onOpenProfile == null,
+    child: Text(
+      name ?? context.l10n.feedUnknownAuthor,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: AppTextStyles.chatName.copyWith(
+        fontSize: fontSize,
+        color: context.colorScheme.onSurface,
+      ),
+    ),
+  );
+}
+
 class FeedTimestamp extends StatelessWidget {
   const FeedTimestamp({
     super.key,
@@ -465,88 +481,31 @@ class FeedPostLocation extends StatelessWidget {
   }
 }
 
-class FeedQuotePreview extends StatelessWidget {
-  const FeedQuotePreview({
-    super.key,
-    required this.post,
-    required this.timeline,
-    required this.onOpenPost,
-  });
-
-  final FeedPost? post;
-  final FeedCubit timeline;
-  final ValueChanged<String> onOpenPost;
-
-  @override
-  Widget build(BuildContext context) {
-    final original = post;
-    final actions = timeline.actions;
-    if (original != null && actions != null) {
-      return BlocSelector<FeedActionsCubit, FeedActionsState, bool>(
-        bloc: actions,
-        selector: (_) => actions.canShow(original),
-        builder: (context, visible) =>
-            _preview(context, visible ? original : null),
-      );
-    }
-    return _preview(context, original);
-  }
-
-  Widget _preview(BuildContext context, FeedPost? original) {
-    return Card.outlined(
-      margin: const EdgeInsets.only(top: 10),
-      color: context.scaffoldBackgroundColor,
-      child: InkWell(
-        onTap: original == null ? null : () => onOpenPost(original.id),
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: original == null
-              ? Text(context.l10n.feedPostUnavailable)
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      original.authorName ?? context.l10n.feedUnknownAuthor,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text.rich(
-                      feedPostText(
-                        original,
-                        context.textTheme.bodyMedium ?? const TextStyle(),
-                      ),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-        ),
-      ),
-    );
-  }
-}
-
 class FeedPostFooter extends StatelessWidget {
   const FeedPostFooter({
     super.key,
     required this.post,
-    required this.timeline,
+    required this.actions,
     required this.onOpenPost,
     required this.details,
     required this.bottomSpacing,
     this.onComments,
+    this.containingPost,
+    this.compact = false,
   });
 
   final FeedPost post;
-  final FeedCubit timeline;
-  final ValueChanged<String> onOpenPost;
+  final FeedActionsCubit? actions;
+  final ValueChanged<String>? onOpenPost;
   final bool details;
   final double bottomSpacing;
   final VoidCallback? onComments;
+  final FeedPost? containingPost;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final actions = timeline.actions;
+    final actions = this.actions;
     if (actions == null) {
       return _buttons(context, post.reaction, false, null, post.commentCount);
     }
@@ -575,9 +534,9 @@ class FeedPostFooter extends StatelessWidget {
     int commentCount,
   ) {
     final l10n = context.l10n;
-    final actions = timeline.actions;
+    final actions = this.actions;
     final locale = Localizations.localeOf(context).toString();
-    final compact = NumberFormat.compact(locale: locale);
+    final compactNumber = NumberFormat.compact(locale: locale);
     final complete = NumberFormat.decimalPattern(locale);
     const shareWidth = FeedActionButton.buttonHeight;
     const buttonHeight = FeedActionButton.buttonHeight;
@@ -599,7 +558,7 @@ class FeedPostFooter extends StatelessWidget {
         label: label,
         count: count,
         onPressed: onPressed,
-        compact: compact,
+        compact: compactNumber,
         complete: complete,
         stacked: stacked,
         active: active,
@@ -613,21 +572,33 @@ class FeedPostFooter extends StatelessWidget {
           context,
         ).scale(counterSize);
         final stacked =
-            (constraints.maxWidth - shareWidth) / 4 <
+            (constraints.maxWidth - (compact ? 0 : shareWidth)) / 4 <
             iconSize + counterGap + scaledCounterSize * 2;
+        final like = item(
+          reaction.liked ? Icons.favorite : Icons.favorite_border,
+          l10n.feedLike,
+          reaction.likes,
+          actions != null && !busy && (compact || post.delivery != null)
+              ? () => _perform(
+                  context,
+                  () => actions.act(post, containingPost: containingPost),
+                )
+              : null,
+          stacked: stacked,
+          active: reaction.liked,
+          readOnly: compact && actions == null,
+        );
         final row = Row(
           children: [
             Expanded(
-              child: item(
-                reaction.liked ? Icons.favorite : Icons.favorite_border,
-                l10n.feedLike,
-                reaction.likes,
-                actions != null && !busy && post.delivery != null
-                    ? () => _perform(context, () => actions.act(post))
-                    : null,
-                stacked: stacked,
-                active: reaction.liked,
-              ),
+              child: compact && busy
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      excludeFromSemantics: true,
+                      onTap: () {},
+                      child: like,
+                    )
+                  : like,
             ),
             Expanded(
               child: item(
@@ -636,10 +607,11 @@ class FeedPostFooter extends StatelessWidget {
                 commentCount,
                 details
                     ? onComments
-                    : actions != null
-                    ? () => onOpenPost(post.id)
+                    : onOpenPost != null && (compact || actions != null)
+                    ? () => onOpenPost!(post.id)
                     : null,
                 stacked: stacked,
+                readOnly: compact && onOpenPost == null,
               ),
             ),
             Expanded(
@@ -647,7 +619,8 @@ class FeedPostFooter extends StatelessWidget {
                 Icons.repeat,
                 l10n.feedRepost,
                 repostCount ?? post.repostCount,
-                actions != null &&
+                !compact &&
+                        actions != null &&
                         !busy &&
                         !post.reposted &&
                         repostCount == null
@@ -665,6 +638,7 @@ class FeedPostFooter extends StatelessWidget {
                       }
                     : null,
                 stacked: stacked,
+                readOnly: compact,
               ),
             ),
             Expanded(
@@ -677,26 +651,27 @@ class FeedPostFooter extends StatelessWidget {
                 readOnly: true,
               ),
             ),
-            SizedBox(
-              width: shareWidth,
-              child: item(
-                Icons.share_outlined,
-                l10n.feedShare,
-                null,
-                () => _perform(context, () async {
-                  final box = context.findRenderObject() as RenderBox?;
-                  await SharePlus.instance.share(
-                    ShareParams(
-                      uri: _postLink(post),
-                      sharePositionOrigin: box == null
-                          ? null
-                          : box.localToGlobal(Offset.zero) & box.size,
-                    ),
-                  );
-                }),
-                stacked: false,
+            if (!compact)
+              SizedBox(
+                width: shareWidth,
+                child: item(
+                  Icons.share_outlined,
+                  l10n.feedShare,
+                  null,
+                  () => _perform(context, () async {
+                    final box = context.findRenderObject() as RenderBox?;
+                    await SharePlus.instance.share(
+                      ShareParams(
+                        uri: _postLink(post),
+                        sharePositionOrigin: box == null
+                            ? null
+                            : box.localToGlobal(Offset.zero) & box.size,
+                      ),
+                    );
+                  }),
+                  stacked: false,
+                ),
               ),
-            ),
           ],
         );
         if (bottomSpacing == 0) return row;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
@@ -78,6 +79,122 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('quoted preview opens and reacts to the correct post', (
+    tester,
+  ) async {
+    const liked = (version: 2, liked: true, likes: 9);
+    final original = _post('original', text: 'original body', reaction: liked);
+    final quote = _post('quote', text: 'quote body', original: original);
+    final opened = <String>[];
+    await mount(tester, [quote], onOpen: opened.add);
+
+    final preview = find.byType(FeedQuotePreview);
+    final like = find.descendant(
+      of: preview,
+      matching: find.byIcon(Icons.favorite),
+    );
+    expect(repository.postReads, isEmpty);
+    expect(find.descendant(of: preview, matching: find.text('9')), findsOne);
+
+    await tester.tap(find.text('original body', findRichText: true));
+    await tester.tap(
+      find.descendant(
+        of: preview,
+        matching: find.byIcon(Icons.chat_bubble_outline),
+      ),
+    );
+    await tester.tap(find.text('quote body', findRichText: true));
+    expect(opened, [original.id, original.id, quote.id]);
+
+    await tester.tap(like);
+    await tester.pump();
+    await tester.tap(like);
+    expect(repository.postReads, [original.id]);
+    expect(repository.reactionWrites, isEmpty);
+    repository.postRead.complete(
+      _post(
+        'original',
+        reaction: liked,
+        delivery: (
+          id: 'original-delivery',
+          expiresAt: DateTime.now().add(const Duration(minutes: 1)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(repository.reactionWrites, [
+      ('original-delivery', FeedPostAction.unlike, 2),
+    ]);
+    expect(find.descendant(of: preview, matching: find.text('8')), findsOne);
+    expect(opened, hasLength(3));
+    expect(actions.reactionFor(quote), quote.reaction);
+  });
+
+  testWidgets('losing access to the quote stops a pending nested action', (
+    tester,
+  ) async {
+    final original = _post('original', text: 'original body');
+    final quote = _post('quote', original: original);
+    await mount(tester, [quote], onOpen: (_) {});
+    await tester.tap(
+      find.descendant(
+        of: find.byType(FeedQuotePreview),
+        matching: find.byIcon(Icons.favorite),
+      ),
+    );
+    expect(repository.postReads, [original.id]);
+
+    actions.peerBlocked(quote.authorId);
+    repository.postRead.complete(
+      _post(
+        'original',
+        reaction: (version: 1, liked: true, likes: 2),
+        delivery: (
+          id: 'original-delivery',
+          expiresAt: DateTime.now().add(const Duration(minutes: 1)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(repository.reactionWrites, isEmpty);
+    expect(find.text('original body', findRichText: true), findsNothing);
+  });
+
+  testWidgets('a quoted photo opens the shared gallery for the original', (
+    tester,
+  ) async {
+    const photo = FeedPhoto(id: 'photo', thumbnailPath: 'quote-preview');
+    final original = _post(
+      'original',
+      name: 'original author',
+      photos: [photo],
+    );
+    final quote = _post('quote', name: 'quote author', original: original);
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawPaint(ui.Paint()..color = Colors.blue);
+    final picture = recorder.endRecording();
+    final preview = picture.toImageSync(16, 16);
+    actions.thumbnailFrames.store(original, photo.thumbnailPath, 16, preview);
+    preview.dispose();
+    picture.dispose();
+
+    final opened = <String>[];
+    await mount(tester, [quote], onOpen: opened.add);
+    await tester.tap(find.bySemanticsLabel('open photo'));
+    await tester.pumpAndSettle();
+    final header = tester.widget<MediaGalleryHeader>(
+      find.byType(MediaGalleryHeader),
+    );
+    expect(header.name, original.authorName);
+    expect(repository.galleryPosts, [original.id]);
+    expect(opened, isEmpty);
+
+    actions.peerBlocked(quote.authorId);
+    await tester.pumpAndSettle();
+    expect(find.byType(MediaGalleryHeader), findsNothing);
+  });
 
   testWidgets('details reuse the location and action layout of the timeline', (
     tester,
@@ -481,25 +598,66 @@ FeedPost _post(
   String? avatarPath,
   String? repostedBy,
   List<FeedPhoto> photos = const [],
+  String text = 'short post',
+  FeedPost? original,
+  FeedReaction reaction = (version: 0, liked: true, likes: 12000),
+  FeedDelivery? delivery,
 }) => FeedPost(
   id: id ?? 'post-$author',
   authorId: author,
   authorName: name,
-  text: 'short post',
+  text: text,
   createdAt: DateTime.utc(2020, 7, 31),
   nearby: nearby,
   coordinates: coordinates,
   avatarPath: avatarPath,
   repostedBy: repostedBy,
   photos: photos,
-  reaction: (version: 0, liked: true, likes: 12000),
+  reaction: reaction,
+  isQuote: original != null,
+  original: original,
+  delivery: delivery,
   commentCount: 452100000,
   viewCount: 10000000000,
   follow: (version: 0, following: true, canFollow: true),
 );
 
-class _Posts extends MockFeedRepository implements IFeedPostRepository {
+class _Posts extends MockFeedRepository
+    implements IFeedPostRepository, IFeedPublicationRepository {
   final writes = <Completer<FeedFollowState>>[];
+  late final postRead = Completer<FeedPost?>();
+  final postReads = <String>[];
+  final reactionWrites = <(String, FeedPostAction, int)>[];
+  final galleryPosts = <String>[];
+
+  @override
+  Future<Uint8List> downloadPhoto(
+    FeedPhoto photo, {
+    required FeedPost post,
+    required AccountSessionSnapshot account,
+    required bool Function() stillNeeded,
+  }) async {
+    galleryPosts.add(post.id);
+    throw StateError('The test uses the cached preview');
+  }
+
+  @override
+  Future<FeedPost?> getPost(String id, AccountSessionSnapshot account) {
+    postReads.add(id);
+    return postRead.future;
+  }
+
+  @override
+  Future<({int version, bool liked})> act(
+    FeedDelivery delivery,
+    FeedPostAction action,
+    int version,
+    String requestId,
+    AccountSessionSnapshot account,
+  ) async {
+    reactionWrites.add((delivery.id, action, version));
+    return (version: version + 1, liked: action == FeedPostAction.like);
+  }
 
   @override
   Future<FeedFollowState> setFollow(
