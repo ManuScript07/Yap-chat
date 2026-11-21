@@ -150,6 +150,7 @@ begin
   replies := public.get_feed_comment_replies(post, root, null, -1, 20);
   if root_row #>> '{author,id}' is distinct from author::text
      or root_row #>> '{reply_preview,id}' is distinct from reply::text
+     or root_row -> 'has_more_replies' is distinct from 'false'::jsonb
      or root_row #>> '{reply_preview,author,avatar_storage_path}' is distinct from replier::text || '/feed-fixture.jpeg'
      or root_row -> 'reply_preview' is distinct from replies #> '{items,0}' then
     raise exception 'Root preview disagrees with the chronological replies page';
@@ -192,7 +193,8 @@ begin
     (first_page ->> 'session_id')::uuid, -1, 20);
   select item into root_row from jsonb_array_elements(first_page -> 'items') item
   where item ->> 'id' = root::text;
-  if root_row is null or root_row -> 'reply_preview' is distinct from 'null'::jsonb then
+  if root_row is null or root_row -> 'reply_preview' is distinct from 'null'::jsonb
+     or root_row -> 'has_more_replies' is distinct from 'false'::jsonb then
     raise exception 'A previously issued root page leaked the blocked reply';
   end if;
   reset role;
@@ -204,6 +206,36 @@ begin
   if current_post -> 'comment_count' is distinct from '1'::jsonb
      or current_post -> 'comment_count_revision' is distinct from '3'::jsonb then
     raise exception 'Deleting a reply did not yield a newer, smaller count: %', current_post;
+  end if;
+  reset role;
+  perform set_config('request.jwt.claim.sub', author::text, true);
+  set local role authenticated;
+  perform public.create_feed_comment(extensions.gen_random_uuid(), post, 'first visible reply', root);
+  perform public.create_feed_comment(extensions.gen_random_uuid(), post, 'second visible reply', root);
+  select item into root_row
+  from jsonb_array_elements(public.get_feed_comments(post) -> 'items') item
+  where item ->> 'id' = root::text;
+  if root_row -> 'has_more_replies' is distinct from 'true'::jsonb then
+    raise exception 'The second visible reply did not enable disclosure';
+  end if;
+  reset role;
+  perform set_config('request.jwt.claim.sub', replier::text, true);
+  set local role authenticated;
+  for i in 1..9 loop
+    perform public.create_feed_comment(
+      ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid,
+      post, 'hidden from this viewer', root
+    );
+  end loop;
+  reset role;
+  perform set_config('request.jwt.claim.sub', viewer::text, true);
+  set local role authenticated;
+  select item into root_row
+  from jsonb_array_elements(public.get_feed_comments(post) -> 'items') item
+  where item ->> 'id' = root::text;
+  if root_row is null or root_row -> 'reply_preview' is distinct from 'null'::jsonb
+    or root_row -> 'has_more_replies' is distinct from 'null'::jsonb then
+    raise exception 'A full hidden window must preserve the ability to look for later replies';
   end if;
   reset role;
 end;

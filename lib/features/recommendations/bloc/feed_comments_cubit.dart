@@ -10,6 +10,8 @@ import 'feed_actions_cubit.dart';
 typedef FeedCommentsState = ({
   List<FeedComment> rows,
   FeedCommentSort sort,
+  FeedCommentSort? pendingSort,
+  FeedCommentSort? failedSort,
   bool loading,
   bool failed,
   bool loaded,
@@ -66,6 +68,8 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   }) : super((
          rows: const [],
          sort: FeedCommentSort.popular,
+         pendingSort: null,
+         failedSort: null,
          loading: false,
          failed: false,
          loaded: false,
@@ -95,9 +99,11 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   bool _submitting = false;
   int _revision = 0;
   Map<String?, String> Function()? visibleAnchors;
-  Timer? _cacheExpiry;
   DateTime? _offlineUntil;
   FeedCommentSort _sort = FeedCommentSort.popular;
+  FeedCommentSort? _pendingSort;
+  FeedCommentSort? _failedSort;
+  int _sortSelection = 0;
 
   bool get _cachedPostWritable =>
       actions.outbox != null && _offlineUntil?.isAfter(DateTime.now()) == true;
@@ -107,6 +113,8 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   bool get canSubmit => _active && (_ready || _cachedPostWritable);
   bool get needsHeadRetry =>
       _root.failed && (!_root.started || _root.failedRefresh);
+  bool get needsAutomaticRefresh =>
+      !_root.started || _root.expiresAt?.isAfter(DateTime.now()) == false;
   bool get _active => canDisplay && !isClosed && actions.canShow(_post);
   _CommentPage get _root => _roots.putIfAbsent(_sort, () => _page(_sort, null));
 
@@ -137,7 +145,6 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     }
     if (_ready || !confirmed) return;
     _ready = true;
-    _cacheExpiry?.cancel();
     if (_autoLoad && !_restoring && !_root.started) unawaited(next());
   }
 
@@ -287,33 +294,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     }
     if (!_hasCachedPages) return;
     if (!_ready && !_root.started) _root.failed = true;
-    _scheduleExpiry();
     _publish();
-  }
-
-  void _scheduleExpiry() {
-    _cacheExpiry?.cancel();
-    if (_ready || !_hasCachedPages) return;
-    final now = DateTime.now();
-    DateTime? earliest;
-    for (final page in [..._roots.values, ..._threads.values]) {
-      final expiry = page.expiresAt;
-      if (expiry != null && (earliest == null || expiry.isBefore(earliest))) {
-        earliest = expiry;
-      }
-    }
-    if (earliest == null) return;
-    _cacheExpiry = Timer(earliest.difference(now), () {
-      if (!_active || _ready) return;
-      final current = DateTime.now();
-      bool expired(_, _CommentPage page) =>
-          page.expiresAt?.isAfter(current) == false;
-      _roots.removeWhere(expired);
-      _threads.removeWhere(expired);
-      if (!_root.started) _root.failed = true;
-      _scheduleExpiry();
-      _publish();
-    });
   }
 
   bool available(FeedComment comment) =>
@@ -333,17 +314,43 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   }
 
   void selectSort(FeedCommentSort sort) {
-    if (!_active || sort == _sort) return;
-    _sort = sort;
-    final page = _root;
-    if (page.started || page.loading) {
-      _publish();
+    if (!_active || sort == _pendingSort) return;
+    if (sort == _sort && _pendingSort == null && _failedSort == null) return;
+    final selection = ++_sortSelection;
+    _failedSort = null;
+    final page = _roots.putIfAbsent(sort, () => _page(sort, null));
+    if (sort == _sort || page.started) {
+      _showSort(page);
+      return;
+    }
+    _pendingSort = sort;
+    _publish();
+    unawaited(_finishSort(sort, selection));
+  }
+
+  Future<void> _finishSort(FeedCommentSort sort, int selection) async {
+    await _restoreRequest;
+    if (!_active || selection != _sortSelection) return;
+    final page = _roots.putIfAbsent(sort, () => _page(sort, null));
+    if (!page.started) await _load(page);
+    if (!_active || selection != _sortSelection) return;
+    _pendingSort = null;
+    if (page.started) {
+      _showSort(page);
     } else {
-      unawaited(_load(page));
+      _failedSort = sort;
+      _publish();
     }
   }
 
-  Future<void> next() => _active ? _load(_root) : Future.value();
+  void _showSort(_CommentPage page) {
+    _sort = page.sort;
+    _pendingSort = null;
+    _publish();
+  }
+
+  Future<void> next() =>
+      _active && _pendingSort == null ? _load(_root) : Future.value();
 
   List<FeedComment> replies(FeedComment root) {
     final page = _threads[root.id];
@@ -365,6 +372,22 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   }
 
   bool isExpanded(String root) => _threads.containsKey(root);
+
+  bool canOpenReplies(FeedComment root, List<FeedComment> displayed) {
+    if (root.hasMoreReplies == false || root.replyCount == 0) return false;
+    final headStartedAt = _root.replacedFrom;
+    var known = 0;
+    for (final reply in displayed) {
+      final confirmedAt = _queued[reply.id]?.confirmedAt;
+      if (reply.id == root.replyPreview?.id ||
+          (confirmedAt != null &&
+              headStartedAt != null &&
+              !confirmedAt.isAfter(headStartedAt))) {
+        known++;
+      }
+    }
+    return root.replyCount > known;
+  }
 
   ({bool loading, bool failed, bool loaded, bool hasNext}) threadStatus(
     String root,
@@ -413,7 +436,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     if (!canReadPages) {
       page.failed = true;
       page.failedRefresh = fromStart;
-      _publish();
+      if (page.root != null || page.sort == _sort) _publish();
       return Future.value();
     }
     final request = ++page.request;
@@ -438,7 +461,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     page.loading = true;
     page.failed = false;
     page.failedRefresh = false;
-    _publish();
+    if (page.root != null || page.sort == _sort) _publish();
     try {
       var replace = cursor == null;
       FeedCommentsPage? response;
@@ -512,7 +535,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       }
     } finally {
       if (page.request == request) page.loading = false;
-      if (current()) _publish();
+      if (current() && (page.root != null || page.sort == _sort)) _publish();
     }
   }
 
@@ -776,7 +799,6 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
 
   @override
   Future<void> close() {
-    _cacheExpiry?.cancel();
     unawaited(_outboxSubscription?.cancel());
     visibleAnchors = null;
     return super.close();
@@ -813,6 +835,8 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
         if (_sort == FeedCommentSort.old) ...sent,
       ]),
       sort: _sort,
+      pendingSort: _pendingSort,
+      failedSort: _failedSort,
       loading: root.loading && !root.silent,
       failed: root.failed,
       loaded: root.started,

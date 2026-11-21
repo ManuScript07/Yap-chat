@@ -81,6 +81,90 @@ void main() {
   });
 
   test(
+    'stale comments and replies survive a restart for every audience',
+    () async {
+      final savedAt = DateTime.now().toUtc().subtract(
+        const Duration(minutes: 10),
+      );
+      final expires = savedAt.add(const Duration(minutes: 5));
+      final store = FeedPostSnapshotStore(database, accounts);
+      final account = accounts.capture();
+      const root = FeedComment(
+        id: 'root',
+        authorId: 'other',
+        text: 'saved root',
+      );
+      const reply = FeedComment(
+        id: 'reply',
+        rootId: 'root',
+        authorId: 'other',
+        text: 'saved reply',
+      );
+      final public = _post('public');
+      final restricted = _post('restricted', friendsOnly: true);
+      final quote = _post('quoted-restricted', original: restricted);
+      for (final post in [public, restricted, quote]) {
+        await store.write(account, (
+          post: post,
+          expiresAt: expires,
+        ), allowed: () => true);
+        await store.writeCommentPage(
+          account,
+          (post.id, FeedCommentSort.popular, null),
+          (page: (comments: const [root], next: null), expiresAt: expires),
+          allowed: () => true,
+        );
+        await store.writeCommentPage(
+          account,
+          (post.id, FeedCommentSort.old, root.id),
+          (page: (comments: const [reply], next: null), expiresAt: expires),
+          allowed: () => true,
+        );
+      }
+      await database.close();
+      database = AppDatabase.forTesting(NativeDatabase(file));
+      final reopened = FeedPostSnapshotStore(database, accounts);
+      final another = _post('new-public');
+      await reopened.write(account, _snapshot(another), allowed: () => true);
+      await reopened.writeCommentPage(
+        account,
+        (another.id, FeedCommentSort.popular, null),
+        (
+          page: (comments: const [root], next: null),
+          expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+        ),
+        allowed: () => true,
+      );
+      for (final post in [public, restricted, quote]) {
+        final kept = await reopened.readComments(account, post.id);
+        expect(
+          kept[(post.id, FeedCommentSort.popular, null)]
+              ?.page
+              .comments
+              .single
+              .id,
+          root.id,
+        );
+        expect(
+          kept[(post.id, FeedCommentSort.old, root.id)]
+              ?.page
+              .comments
+              .single
+              .id,
+          reply.id,
+        );
+        expect((await reopened.read(account, post.id))?.expiresAt, expires);
+      }
+      await reopened.remove(account, restricted.id);
+      for (final post in [restricted, quote]) {
+        expect(await reopened.read(account, post.id), isNull);
+        expect(await reopened.readComments(account, post.id), isEmpty);
+      }
+      expect(await reopened.readComments(account, public.id), isNotEmpty);
+    },
+  );
+
+  test(
     'access denial evicts the post and any saved quote referencing it',
     () async {
       final store = FeedPostSnapshotStore(database, accounts);
@@ -140,13 +224,12 @@ void main() {
   );
 
   test(
-    'isolates accounts and expires snapshots at their original deadline',
+    'isolates accounts and preserves the original freshness timestamp',
     () async {
-      var now = DateTime.utc(2026, 11, 19, 5, 0, 0, 0, 1);
-      final store = FeedPostSnapshotStore(database, accounts, now: () => now);
+      final store = FeedPostSnapshotStore(database, accounts);
       final owner = accounts.capture();
-      final post = _post('post');
-      final expiresAt = now.add(const Duration(minutes: 5));
+      final post = _post('post', friendsOnly: true);
+      final expiresAt = DateTime.utc(2026, 11, 19, 5, 5, 0, 0, 1);
       final snapshot = (post: post, expiresAt: expiresAt);
       await store.write(owner, snapshot, allowed: () => true);
       accounts.setAuthenticatedUser('another');
@@ -158,10 +241,7 @@ void main() {
       );
       accounts.setAuthenticatedUser('owner');
       final reopened = accounts.capture();
-      now = expiresAt.subtract(const Duration(microseconds: 1));
       expect((await store.read(reopened, post.id))?.expiresAt, expiresAt);
-      now = expiresAt;
-      expect(await store.read(reopened, post.id), isNull);
       await store.clearUser(owner.userId);
       expect(
         await database.select(database.cachedFeedPostSnapshots).get(),
@@ -172,7 +252,7 @@ void main() {
 
   test('keeps only the newest confirmed snapshots for the account', () async {
     final now = DateTime.utc(2026, 11, 19, 5);
-    final store = FeedPostSnapshotStore(database, accounts, now: () => now);
+    final store = FeedPostSnapshotStore(database, accounts);
     final account = accounts.capture();
     for (var index = 0; index <= FeedPostSnapshotStore.maximumPosts; index++) {
       await store.write(account, (

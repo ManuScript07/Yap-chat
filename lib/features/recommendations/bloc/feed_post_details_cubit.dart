@@ -62,7 +62,6 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
   bool? _lastNetworkAvailability;
   DateTime? _snapshotExpiresAt;
   Future<void>? _request;
-  Timer? _expiry;
   int _readGeneration = 0;
 
   Future<void> load({Set<String>? visibleThreads, bool accessOnly = false}) {
@@ -95,7 +94,7 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
     final threadIds = Set<String>.of(_visibleThreads);
     final replies = comments;
     if (replies == null) return;
-    if (!accessOnly || refreshProgress.value || !replies.state.loaded) {
+    if (!accessOnly || refreshProgress.value || replies.needsAutomaticRefresh) {
       await replies.refresh(
         interactive: refreshProgress.value,
         visibleThreads: threadIds,
@@ -166,7 +165,6 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
     final requestedAt = actions.projectionVersion;
     final generation = ++_readGeneration;
     final restoring = state.post == null ? _restore(generation) : null;
-    _scheduleExpiry();
     if (_networkAvailability?.value == false) {
       await restoring;
       if (_active) _finishUnavailable(denied: false);
@@ -177,8 +175,6 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
       if (!_active) return false;
       if (post != null) actions.recordProjection(post, requestedAt);
       final allowed = post != null && actions.canShow(post);
-      _expiry?.cancel();
-      _expiry = null;
       if (allowed) {
         actions.publicationCache.writePost(
           post,
@@ -202,8 +198,6 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
           error is PostgrestException &&
           const {'PT401', 'PT403', 'PT404', '42501'}.contains(error.code);
       if (denied) {
-        _expiry?.cancel();
-        _expiry = null;
         actions.publicationCache.removePost(id);
         _discardComments();
       } else {
@@ -240,30 +234,11 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
     actions.publicationCache.rememberPost(snapshot);
     _updateComments(snapshot.post, confirmed: false);
     emit((post: snapshot.post, loading: true, confirmed: false, failed: false));
-    _scheduleExpiry();
-  }
-
-  void _scheduleExpiry() {
-    final expires = _snapshotExpiresAt;
-    if (state.confirmed || state.post == null || expires == null) return;
-    _expiry ??= Timer(expires.difference(DateTime.now()), () {
-      _expiry = null;
-      if (_active && !state.confirmed) {
-        _discardComments();
-        emit((
-          post: null,
-          loading: state.loading,
-          confirmed: false,
-          failed: state.failed,
-        ));
-      }
-    });
   }
 
   @override
   Future<void> close() {
     _networkAvailability?.removeListener(_networkChanged);
-    _expiry?.cancel();
     _discardComments();
     refreshProgress.dispose();
     return super.close();

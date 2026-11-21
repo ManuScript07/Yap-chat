@@ -25,6 +25,7 @@ Map<String, Object?> encodeFeedComment(
       includePreview: false,
     ),
   'reply_count': comment.replyCount,
+  'has_more_replies': ?comment.hasMoreReplies,
   'version': comment.commentVersion,
   'post_version': comment.postVersion,
   'action_version': comment.reaction.version,
@@ -54,6 +55,7 @@ FeedComment decodeFeedComment(
         ? null
         : decodeFeedComment(preview, includePreview: false),
     replyCount: row['reply_count'] as int? ?? 0,
+    hasMoreReplies: row['has_more_replies'] as bool?,
     commentVersion: row['version'] as int? ?? 0,
     postVersion: row['post_version'] as int? ?? 0,
     reaction: (

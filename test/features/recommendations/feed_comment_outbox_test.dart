@@ -35,7 +35,7 @@ void main() {
 
   void openDb() {
     db = AppDatabase.forTesting(NativeDatabase(file));
-    snapshots = FeedPostSnapshotStore(db, accounts, now: () => now);
+    snapshots = FeedPostSnapshotStore(db, accounts);
     outbox = FeedCommentOutbox(
       db,
       accounts,

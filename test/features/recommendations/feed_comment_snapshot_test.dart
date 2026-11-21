@@ -117,9 +117,14 @@ void main() {
 
       comments.selectSort(FeedCommentSort.newFirst);
       expect(comments.state.rows.map((row) => row.id), ['other', 'root']);
+      final unavailableSort = comments.stream.firstWhere(
+        (state) => state.failedSort == FeedCommentSort.old,
+      );
       comments.selectSort(FeedCommentSort.old);
-      expect(comments.state.loaded, isFalse);
-      expect(comments.state.failed, isTrue);
+      final retained = await unavailableSort;
+      expect(retained.loaded, isTrue);
+      expect(retained.sort, FeedCommentSort.newFirst);
+      expect(retained.rows.map((row) => row.id), ['other', 'root']);
       expect(repository.reads, isEmpty);
     },
   );

@@ -124,6 +124,116 @@ void main() {
   });
 
   testWidgets(
+    'a stale friends-only page stays visible until the automatic reconnect refresh',
+    (tester) async {
+      repository.post = _postWithLocation(friendsOnly: true);
+      final cache = scope.actionsFor(accounts.capture())!.publicationCache;
+      final expiry = DateTime.now().subtract(const Duration(minutes: 1));
+      cache.rememberPost((post: repository.post!, expiresAt: expiry));
+      cache.rememberComments(
+        (_postId, FeedCommentSort.popular, null),
+        (
+          page: (
+            comments: const [
+              FeedComment(
+                id: 'cached',
+                authorId: 'a',
+                text: 'stale cached comment',
+              ),
+            ],
+            next: null,
+          ),
+          expiresAt: expiry,
+        ),
+      );
+      final status = connection = AppConnectionStatus(
+        accountSessionController: accounts,
+      );
+      status.reportNetworkAvailability(false);
+      await show(tester);
+      expect(find.text('stale cached comment'), findsOneWidget);
+      expect(repository.postReads, 0);
+      expect(repository.commentReads, 0);
+      final fresh = Completer<FeedCommentsPage>();
+      repository.commentPage = (_, _) => fresh.future;
+      status.reportNetworkAvailability(true);
+      await tester.pump();
+      expect(repository.postReads, 1);
+      expect(repository.commentReads, 1);
+      expect(find.text('stale cached comment'), findsOneWidget);
+      fresh.complete((
+        comments: const [
+          FeedComment(
+            id: 'cached',
+            authorId: 'a',
+            text: 'updated cached comment',
+          ),
+        ],
+        next: null,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('updated cached comment'), findsOneWidget);
+      expect(find.text('stale cached comment'), findsNothing);
+      expect(repository.commentReads, 1);
+    },
+  );
+
+  testWidgets('switching to a stale cached sort does not fetch it again', (
+    tester,
+  ) async {
+    final cache = scope.actionsFor(accounts.capture())!.publicationCache;
+    cache.rememberComments(
+      (_postId, FeedCommentSort.old, null),
+      (
+        page: (
+          comments: const [
+            FeedComment(id: 'old', authorId: 'a', text: 'cached oldest'),
+          ],
+          next: null,
+        ),
+        expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+      ),
+    );
+    await show(tester);
+    final comments = tester
+        .widget<FeedCommentsSliver>(find.byType(FeedCommentsSliver))
+        .comments;
+    comments.selectSort(FeedCommentSort.old);
+    await tester.pumpAndSettle();
+    expect(find.text('cached oldest'), findsOneWidget);
+    expect(repository.commentQueries, [(FeedCommentSort.popular, null)]);
+  });
+
+  testWidgets(
+    'a hidden reply counted globally does not show a disclosure action',
+    (tester) async {
+      repository.commentPage = (_, _) async => (
+        comments: const [
+          FeedComment(
+            id: 'root',
+            authorId: 'a',
+            text: 'thread',
+            replyCount: 2,
+            hasMoreReplies: false,
+            replyPreview: FeedComment(
+              id: 'preview',
+              rootId: 'root',
+              authorId: 'b',
+              text: 'visible reply',
+            ),
+          ),
+        ],
+        next: null,
+      );
+      await show(tester);
+      expect(find.text('visible reply'), findsOneWidget);
+      expect(find.text('show replies'), findsNothing);
+      expect(find.text('load more'), findsNothing);
+      expect(repository.commentReads, 1);
+    },
+  );
+
+  testWidgets(
     'publication title centers in the safe area and shares its gutter',
     (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -223,7 +333,7 @@ void main() {
       final retry = find.byType(RetryPillButton);
       expect(
         tester.getTopLeft(cached).dy,
-        lessThan(tester.getTopLeft(retry).dy),
+        greaterThan(tester.getTopLeft(retry).dy),
       );
       final before = tester.element(cached);
       expect(repository.postReads, 0);
@@ -1011,6 +1121,7 @@ void main() {
       );
       await tester.tap(find.widgetWithText(MenuItemButton, 'newest'));
       await tester.pump();
+      expect(find.text('first reply'), findsOneWidget);
       expect(tester.widget<AnimatedRotation>(arrow).turns, 0);
       await tester.pump(const Duration(milliseconds: 50));
       expect(panel, findsOneWidget);
@@ -1204,8 +1315,8 @@ void main() {
     expect(repository.commentReads, reads);
     await tester.pump(const Duration(minutes: 5));
     await tester.pumpAndSettle();
-    expect(find.text('cached text'), findsNothing);
-    expect(find.text('cached reply 2'), findsNothing);
+    expect(find.text('cached text'), findsOneWidget);
+    expect(find.text('cached reply 2'), findsOneWidget);
   });
 
   testWidgets('authoritative denial clears the warm publication and replies', (

@@ -56,6 +56,7 @@ class FeedComment {
     this.replyTo,
     this.replyPreview,
     this.replyCount = 0,
+    this.hasMoreReplies,
     this.commentVersion = 0,
     this.postVersion = 0,
     this.reaction = (version: 0, liked: false, likes: 0),
@@ -74,6 +75,7 @@ class FeedComment {
   final FeedCommentReplyTarget? replyTo;
   final FeedComment? replyPreview;
   final int replyCount;
+  final bool? hasMoreReplies;
   final int commentVersion;
   final int postVersion;
   final FeedReaction reaction;
@@ -102,6 +104,7 @@ class FeedComment {
     replyTo: redactContent || redactMention ? null : replyTo,
     replyPreview: clearPreview ? null : replyPreview ?? this.replyPreview,
     replyCount: replyCount ?? this.replyCount,
+    hasMoreReplies: hasMoreReplies,
     commentVersion: commentVersion,
     postVersion: postVersion,
     reaction: redactContent

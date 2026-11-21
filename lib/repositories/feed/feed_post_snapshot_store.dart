@@ -17,12 +17,7 @@ typedef FeedCommentPageUpdate =
 
 /// Stores confirmed details in the application's environment-specific database.
 class FeedPostSnapshotStore {
-  FeedPostSnapshotStore(
-    this._database,
-    this._accounts, {
-    this._blocklist,
-    DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  FeedPostSnapshotStore(this._database, this._accounts, {this._blocklist});
 
   static const maximumPosts = 16;
   static const maximumCommentPages = 24;
@@ -30,7 +25,6 @@ class FeedPostSnapshotStore {
   final AppDatabase _database;
   final AccountSessionController _accounts;
   final BlocklistCacheDataSource? _blocklist;
-  final DateTime Function() _now;
 
   Future<FeedPostSnapshot?> read(
     AccountSessionSnapshot account,
@@ -42,16 +36,7 @@ class FeedPostSnapshotStore {
     String id,
   ) async {
     if (!_accounts.isCurrent(account)) return null;
-    final row =
-        await (_database.select(_database.cachedFeedPostSnapshots)..where(
-              (row) =>
-                  row.ownerUserId.equals(account.userId) &
-                  row.postId.equals(id) &
-                  row.expiresAtMicros.isBiggerThanValue(
-                    _now().microsecondsSinceEpoch,
-                  ),
-            ))
-            .getSingleOrNull();
+    final row = await _postRow(account.userId, id);
     if (row == null || !_accounts.isCurrent(account)) return null;
     final post = _decode(row);
     if (post == null) return null;
@@ -60,9 +45,7 @@ class FeedPostSnapshotStore {
       row.expiresAtMicros,
       isUtc: true,
     );
-    if (!_accounts.isCurrent(account) || !_now().isBefore(expiresAt)) {
-      return null;
-    }
+    if (!_accounts.isCurrent(account)) return null;
     final blockedIds =
         blocked?.users.map((user) => user.id).toSet() ?? const <String>{};
     if (blockedIds.isNotEmpty) {
@@ -78,23 +61,9 @@ class FeedPostSnapshotStore {
     FeedPostSnapshot snapshot, {
     required bool Function() allowed,
   }) => _accounts.commit(account, () async {
-    final now = _now();
-    if (!allowed() || !now.isBefore(snapshot.expiresAt)) return;
+    if (!allowed()) return;
     final table = _database.cachedFeedPostSnapshots;
     await _database.transaction(() async {
-      final expired =
-          await (_database.selectOnly(table)
-                ..addColumns([table.postId])
-                ..where(
-                  table.ownerUserId.equals(account.userId) &
-                      table.postId.equals(snapshot.post.id).not() &
-                      table.expiresAtMicros.isSmallerOrEqualValue(
-                        now.microsecondsSinceEpoch,
-                      ),
-                ))
-              .map((row) => row.read(table.postId)!)
-              .get();
-      await _remove(account.userId, expired);
       final previous = await _postRow(account.userId, snapshot.post.id);
       final saved = previous == null ? null : _postPayload(previous);
       final payload = encodeFeedPostSnapshot(snapshot.post);
@@ -137,16 +106,13 @@ class FeedPostSnapshotStore {
   ) async {
     final access = await _readAccessible(account, id);
     if (access == null) return {};
-    final (post, blockedIds) = access;
+    final (_, blockedIds) = access;
     final rows = await _commentRows(account.userId, id);
-    final now = _now();
-    if (!_accounts.isCurrent(account) || !now.isBefore(post.expiresAt)) {
-      return {};
-    }
+    if (!_accounts.isCurrent(account)) return {};
     final result = <FeedCommentCacheKey, CachedFeedComments>{};
     for (final row in rows) {
       final entry = _decodeCommentPage(row);
-      if (entry == null || !now.isBefore(entry.expiresAt)) continue;
+      if (entry == null) continue;
       final page = blockedIds.isEmpty
           ? entry.page
           : redactFeedCommentPage(entry.page, authors: blockedIds);
@@ -161,26 +127,12 @@ class FeedPostSnapshotStore {
     CachedFeedComments snapshot, {
     required bool Function() allowed,
   }) => _accounts.commit(account, () async {
-    final now = _now();
-    if (!allowed() ||
-        !now.isBefore(snapshot.expiresAt) ||
-        snapshot.page.comments.length > maximumComments) {
+    if (!allowed() || snapshot.page.comments.length > maximumComments) {
       return;
     }
     final (postId, sort, root) = key;
     await _database.transaction(() async {
-      final parent =
-          await (_database.selectOnly(_database.cachedFeedPostSnapshots)
-                ..addColumns([_database.cachedFeedPostSnapshots.postId])
-                ..where(
-                  _database.cachedFeedPostSnapshots.ownerUserId.equals(
-                        account.userId,
-                      ) &
-                      _database.cachedFeedPostSnapshots.postId.equals(postId) &
-                      _database.cachedFeedPostSnapshots.expiresAtMicros
-                          .isBiggerThanValue(now.microsecondsSinceEpoch),
-                ))
-              .getSingleOrNull();
+      final parent = await _postRow(account.userId, postId);
       if (parent == null || !allowed()) return;
       final table = _database.cachedFeedCommentSnapshots;
       await _database
@@ -196,7 +148,7 @@ class FeedPostSnapshotStore {
               expiresAtMicros: snapshot.expiresAt.microsecondsSinceEpoch,
             ),
           );
-      await _pruneCommentPages(account.userId, now);
+      await _pruneCommentPages(account.userId);
     });
   });
 
@@ -234,7 +186,7 @@ class FeedPostSnapshotStore {
               ),
             );
       }
-      if (grew) await _pruneCommentPages(account.userId, _now());
+      if (grew) await _pruneCommentPages(account.userId);
     });
   });
 
@@ -297,7 +249,7 @@ class FeedPostSnapshotStore {
         .get();
   }
 
-  Future<void> _pruneCommentPages(String userId, DateTime now) async {
+  Future<void> _pruneCommentPages(String userId) async {
     final table = _database.cachedFeedCommentSnapshots;
     final rows =
         await (_database.selectOnly(table)
@@ -318,13 +270,11 @@ class FeedPostSnapshotStore {
             .get();
     var pageCount = 0;
     var rowCount = 0;
-    final minimum = now.microsecondsSinceEpoch;
     await _database.batch((batch) {
       for (final row in rows) {
         final count = row.read(table.rowCount)!;
         if (pageCount < maximumCommentPages &&
-            rowCount + count <= maximumComments &&
-            row.read(table.expiresAtMicros)! > minimum) {
+            rowCount + count <= maximumComments) {
           pageCount++;
           rowCount += count;
           continue;

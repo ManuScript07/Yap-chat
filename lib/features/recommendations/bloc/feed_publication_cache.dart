@@ -5,7 +5,7 @@ class FeedPublicationCache {
   FeedPublicationCache({this.store, this.account, DateTime Function()? now})
     : _now = now ?? DateTime.now;
 
-  static const _ttl = Duration(minutes: 5);
+  static const _freshFor = Duration(minutes: 5);
   final FeedPostSnapshotStore? store;
   final AccountSessionSnapshot? account;
   final DateTime Function() _now;
@@ -14,11 +14,11 @@ class FeedPublicationCache {
   Future<void>? _diskChanges;
   int _rowCount = 0;
 
-  DateTime expiresFromNow() => _now().add(_ttl);
+  DateTime expiresFromNow() => _now().add(_freshFor);
 
   FeedPostSnapshot? readPost(String id) {
     final entry = _posts.remove(id);
-    if (entry == null || !_now().isBefore(entry.expiresAt)) return null;
+    if (entry == null) return null;
     _posts[id] = entry;
     return entry;
   }
@@ -68,7 +68,7 @@ class FeedPublicationCache {
 
   CachedFeedComments? read(FeedCommentCacheKey key) {
     final entry = _remove(key);
-    if (entry == null || !_now().isBefore(entry.expiresAt)) return null;
+    if (entry == null) return null;
     _entries[key] = entry;
     _rowCount += entry.page.comments.length;
     return entry;
@@ -115,8 +115,7 @@ class FeedPublicationCache {
 
   void rememberComments(FeedCommentCacheKey key, CachedFeedComments snapshot) {
     _remove(key);
-    if (snapshot.page.comments.length > FeedPostSnapshotStore.maximumComments ||
-        !_now().isBefore(snapshot.expiresAt)) {
+    if (snapshot.page.comments.length > FeedPostSnapshotStore.maximumComments) {
       return;
     }
     _entries[key] = snapshot;

@@ -202,8 +202,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
           add(reply, before: true, after: reply != replies.last);
         }
         final canExpand =
-            !status.loaded &&
-            root.replyCount > (root.replyPreview == null ? 0 : 1);
+            !status.loaded && comments.canOpenReplies(root, replies);
         if (canExpand || expanded) {
           rows.add((
             key: ValueKey(('thread', root.id)),
@@ -292,12 +291,55 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
                   right:
                       padding.right + PrimaryHeaderGeometry.horizontalPadding,
                 ),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: _CommentSortMenu(
-                    selected: state.sort,
-                    onSelected: comments.selectSort,
-                  ),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: _CommentSortMenu(
+                        selected: state.sort,
+                        onSelected: comments.selectSort,
+                      ),
+                    ),
+                    if (state.pendingSort != null)
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 8),
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0, end: 1),
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          curve: const Interval(.65, 1, curve: Curves.easeOut),
+                          child: const _CommentProgress(),
+                          builder: (_, opacity, child) =>
+                              Opacity(opacity: opacity, child: child),
+                        ),
+                      ),
+                    if (state.failedSort case final sort?) ...[
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 8),
+                          child: Text(
+                            l10n.feedCommentsLoadFailed,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.textTheme.bodySmall,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: l10n.feedRetry,
+                        onPressed: () => comments.selectSort(sort),
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        constraints: const BoxConstraints.tightFor(
+                          width: 36,
+                          height: 36,
+                        ),
+                        padding: EdgeInsets.zero,
+                        style: const ButtonStyle(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
