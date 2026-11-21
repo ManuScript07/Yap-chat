@@ -132,6 +132,23 @@ void main() {
     expect(actions.reactionFor(quote), quote.reaction);
   });
 
+  testWidgets('a plain repost opens its own post outside the shared preview', (
+    tester,
+  ) async {
+    final original = _post('original', text: 'original body');
+    final repost = _post('reposter', text: '', original: original);
+    final opened = <String>[];
+    await mount(tester, [repost], onOpen: opened.add);
+
+    final preview = find.byType(FeedQuotePreview);
+    expect(preview, findsOneWidget);
+    await tester.tap(find.text('original body', findRichText: true));
+    final outsidePreview = tester.getTopLeft(preview) + const Offset(-8, 20);
+    await tester.tapAt(outsidePreview);
+    expect(opened, [original.id, repost.id]);
+    expect(repository.postReads, isEmpty);
+  });
+
   testWidgets('losing access to the quote stops a pending nested action', (
     tester,
   ) async {
@@ -614,7 +631,7 @@ FeedPost _post(
   repostedBy: repostedBy,
   photos: photos,
   reaction: reaction,
-  isQuote: original != null,
+  isRepost: original != null,
   original: original,
   delivery: delivery,
   commentCount: 452100000,

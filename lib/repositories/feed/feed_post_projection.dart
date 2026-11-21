@@ -38,7 +38,7 @@ Map<String, Object?> encodeFeedPostSnapshot(FeedPost post) => {
     },
   if (post.nearby) 'location': {'nearby': true},
   'audience': post.friendsOnly ? 'friends' : 'public',
-  'is_repost': post.isQuote,
+  'is_repost': post.isRepost,
   if (post.original case final original?)
     'original': encodeFeedPostSnapshot(original),
   if (post.repostedBy case final username?)
@@ -108,7 +108,7 @@ FeedPost decodeFeedPost(
         : (latitude: latitude, longitude: longitude),
     nearby: location?['nearby'] == true,
     friendsOnly: row['audience'] == 'friends',
-    isQuote: row['is_repost'] == true,
+    isRepost: row['is_repost'] == true,
     original: original == null || depth >= 4
         ? null
         : decodeFeedPost(original, depth: depth + 1),

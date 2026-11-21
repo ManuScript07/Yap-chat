@@ -357,7 +357,7 @@ FeedPost _post(
   text: 'text for $id',
   createdAt: DateTime.utc(2026),
   original: original,
-  isQuote: original != null,
+  isRepost: original != null,
   friendsOnly: friendsOnly,
   nearby: true,
   coordinates: (latitude: 54, longitude: 37),

@@ -507,12 +507,19 @@ class FeedPostFooter extends StatelessWidget {
   Widget build(BuildContext context) {
     final actions = this.actions;
     if (actions == null) {
-      return _buttons(context, post.reaction, false, null, post.commentCount);
+      return _buttons(
+        context,
+        post.reaction,
+        false,
+        null,
+        post.commentCount,
+        false,
+      );
     }
     return BlocSelector<
       FeedActionsCubit,
       FeedActionsState,
-      (FeedReaction, bool, int?, int)
+      (FeedReaction, bool, int?, int, bool)
     >(
       bloc: actions,
       selector: (state) => (
@@ -520,9 +527,10 @@ class FeedPostFooter extends StatelessWidget {
         state.busy.contains(post.id),
         state.reposts[post.id],
         actions.commentCountFor(post),
+        !compact && actions.canRepost(post),
       ),
       builder: (context, value) =>
-          _buttons(context, value.$1, value.$2, value.$3, value.$4),
+          _buttons(context, value.$1, value.$2, value.$3, value.$4, value.$5),
     );
   }
 
@@ -532,6 +540,7 @@ class FeedPostFooter extends StatelessWidget {
     bool busy,
     int? repostCount,
     int commentCount,
+    bool canRepost,
   ) {
     final l10n = context.l10n;
     final actions = this.actions;
@@ -619,11 +628,7 @@ class FeedPostFooter extends StatelessWidget {
                 Icons.repeat,
                 l10n.feedRepost,
                 repostCount ?? post.repostCount,
-                !compact &&
-                        actions != null &&
-                        !busy &&
-                        !post.reposted &&
-                        repostCount == null
+                canRepost && actions != null
                     ? () async {
                         final confirmed = await showConfirmationDialog(
                           context,

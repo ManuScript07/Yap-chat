@@ -137,7 +137,7 @@ class _FeedPostCardState extends State<FeedPostCard>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (post.isQuote)
+                    if (post.isRepost)
                       FeedQuotePreview(
                         post: post.original,
                         timeline: timeline,

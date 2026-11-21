@@ -1662,7 +1662,7 @@ void main() {
       authorName: 'quoting author',
       text: 'test quote',
       createdAt: DateTime.utc(2026),
-      isQuote: true,
+      isRepost: true,
       original: _postWithLocation(id: 'original', friendsOnly: true),
     );
     await show(tester);

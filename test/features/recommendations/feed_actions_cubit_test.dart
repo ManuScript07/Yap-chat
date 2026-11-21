@@ -92,6 +92,32 @@ void main() {
     expect(repository.actions.last.$3, 1);
   });
 
+  test(
+    'plain repost aliases share a write and update only the target',
+    () async {
+      final original = _post('original');
+      final repost = FeedPost(
+        id: 'repost',
+        authorId: 'reposter',
+        authorName: 'reposter',
+        text: '',
+        createdAt: DateTime.utc(2026),
+        isRepost: true,
+        original: original,
+      );
+      final sending = cubit.repost(repost);
+      await cubit.repost(original);
+      expect(repository.repostRequests, [repost.id]);
+      expect(cubit.canRepost(original), isFalse);
+      expect(cubit.canRepost(repost), isFalse);
+      repository.repostWrite.complete();
+      await sending;
+      expect(cubit.state.reposts, {original.id: original.repostCount + 1});
+      await cubit.repost(original);
+      expect(repository.repostRequests, [repost.id]);
+    },
+  );
+
   test('a block discards a delayed follow response', () async {
     final post = _post('one');
     final pending = cubit.toggleFollow(post);
@@ -289,6 +315,8 @@ FeedPost _post(String id) => FeedPost(
 
 class _Repository extends MockFeedRepository implements IFeedPostRepository {
   final follow = Completer<FeedFollowState>();
+  final repostWrite = Completer<void>();
+  final repostRequests = <String>[];
   final actions = <(FeedDelivery, FeedPostAction, int, String)>[];
   int followCalls = 0;
   int reportCalls = 0;
@@ -342,5 +370,8 @@ class _Repository extends MockFeedRepository implements IFeedPostRepository {
     String id,
     String requestId,
     AccountSessionSnapshot account,
-  ) => throw UnimplementedError();
+  ) {
+    repostRequests.add(id);
+    return repostWrite.future;
+  }
 }

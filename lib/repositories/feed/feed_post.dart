@@ -181,7 +181,7 @@ class FeedPost {
     this.coordinates,
     this.nearby = false,
     this.friendsOnly = false,
-    this.isQuote = false,
+    this.isRepost = false,
     this.original,
     this.repostedBy,
     this.reposted = false,
@@ -209,10 +209,12 @@ class FeedPost {
   final FeedCoordinates? coordinates;
   final bool nearby;
   final bool friendsOnly;
-  final bool isQuote;
+  final bool isRepost;
   final FeedPost? original;
   final String? repostedBy;
   final bool reposted;
+
+  FeedPost? get repostTarget => isRepost && text.isEmpty ? original : this;
 
   bool containsPost(String postId) {
     for (FeedPost? post = this; post != null; post = post.original) {

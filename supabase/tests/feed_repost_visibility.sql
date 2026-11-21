@@ -19,7 +19,7 @@ declare
   third_quote constant uuid := '77000000-0000-4000-8000-000000000010';
   fourth_quote constant uuid := '77000000-0000-4000-8000-000000000011';
   fifth_quote constant uuid := '77000000-0000-4000-8000-000000000012';
-  protected_posts constant text[] := array[original::text, quote::text, nested_quote::text];
+  protected_posts constant text[] := array[original::text, repost::text, quote::text, nested_quote::text];
   post_id uuid;
   page jsonb;
   authorized_session uuid;
@@ -48,8 +48,9 @@ begin
   perform set_config('request.jwt.claim.sub', viewer::text, true);
   page := public.get_friends_feed(null, -1, 20);
   if not exists (select 1 from jsonb_array_elements(page->'items') as item
-      where item#>>'{post,id}' = public_post::text) then
-    raise exception 'The friends feed did not include the public repost control';
+      where item#>>'{post,id}' = public_repost::text
+        and item#>>'{post,original,id}' = public_post::text) then
+    raise exception 'The friends feed did not include the public repost under its own ID';
   end if;
   if exists (select 1 from jsonb_array_elements(page->'items') as item
       where item#>>'{post,id}' = any(protected_posts)) then
@@ -77,6 +78,7 @@ begin
   insert into public.friendships(user_one_id, user_two_id) values (author, viewer);
   set local role authenticated;
   if public.get_feed_post(original)->>'id' is distinct from original::text
+     or public.get_feed_post(repost)#>>'{original,id}' is distinct from original::text
      or public.get_feed_post(quote)->>'id' is distinct from quote::text
      or public.get_feed_post(nested_quote)->>'id' is distinct from nested_quote::text then
     raise exception 'A viewer with access to the original could not read the quote chain';
@@ -113,7 +115,8 @@ begin
   reset role;
   delete from public.friendships where user_one_id = author and user_two_id = viewer;
   set local role authenticated;
-  if public.get_feed_post(quote) is not null or public.get_feed_post(nested_quote) is not null then
+  if public.get_feed_post(repost) is not null
+     or public.get_feed_post(quote) is not null or public.get_feed_post(nested_quote) is not null then
     raise exception 'A quote stayed accessible after the viewer lost access to the original';
   end if;
   begin

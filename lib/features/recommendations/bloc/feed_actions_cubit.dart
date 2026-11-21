@@ -471,11 +471,32 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
         if (active) _hidden.add(post.id);
       });
 
-  Future<void> repost(FeedPost post) => _run(post, post.id, (requestId) async {
-    if (post.reposted || _reposts.containsKey(post.id)) return;
-    await _retry(() => repository.repost(post.id, requestId, account));
-    if (active) _reposts[post.id] = post.repostCount + 1;
-  });
+  bool canRepost(FeedPost post) => _availableRepostTarget(post) != null;
+
+  FeedPost? _availableRepostTarget(FeedPost post) {
+    final target = post.repostTarget;
+    if (target == null ||
+        post.reposted ||
+        target.reposted ||
+        !canShow(post) ||
+        _busy.contains(target.id) ||
+        _reposts.containsKey(target.id)) {
+      return null;
+    }
+    return target;
+  }
+
+  Future<void> repost(FeedPost post) async {
+    final target = _availableRepostTarget(post);
+    if (target == null) return;
+    await _run(target, target.id, (requestId) async {
+      await _retry(
+        () => repository.repost(post.id, requestId, account),
+        canRetry: () => canShow(post),
+      );
+      if (canShow(target)) _reposts[target.id] = target.repostCount + 1;
+    });
+  }
 
   Future<void> _run(
     FeedPost post,
