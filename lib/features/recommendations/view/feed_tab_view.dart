@@ -234,54 +234,62 @@ class _FeedTabViewState extends State<FeedTabView>
           strokeWidth: 3,
         ),
       );
+    } else if (!state.refreshing &&
+        !empty &&
+        !state.canContinue &&
+        failure == FeedFailure.sessionExpired) {
+      content = EmptyChatState(
+        key: const ValueKey('feed_footer_continuation_expired'),
+        message: l10n.feedContinuationExpired,
+        showImage: false,
+      );
     } else if (!state.refreshing && (failure != null || retryingAppend)) {
       content = Column(
         key: const ValueKey('feed_footer_error'),
         mainAxisSize: MainAxisSize.min,
         children: [
           EmptyChatState(message: l10n.feedLoadFailed, showImage: false),
-          const SizedBox(height: 8),
-          Stack(
-            alignment: Alignment.center,
-            children: [
-              IgnorePointer(
-                ignoring: retryingAppend,
-                child: ExcludeFocus(
-                  excluding: retryingAppend,
-                  child: AnimatedOpacity(
-                    opacity: retryingAppend ? 0 : 1,
-                    duration: duration,
-                    child: RetryPillButton(
-                      onPressed: empty ? _refreshHead : timeline.retry,
-                      label: l10n.feedRetry,
+          if (empty || state.canContinue || retryingAppend) ...[
+            const SizedBox(height: 8),
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                IgnorePointer(
+                  ignoring: retryingAppend,
+                  child: ExcludeFocus(
+                    excluding: retryingAppend,
+                    child: AnimatedOpacity(
+                      opacity: retryingAppend ? 0 : 1,
+                      duration: duration,
+                      child: RetryPillButton(
+                        onPressed: timeline.retry,
+                        label: l10n.feedRetry,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              if (!empty)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: PullRefreshIndicator(
-                      key: const ValueKey('feed_footer_retry_indicator'),
-                      opacity: retryingAppend ? 1 : 0,
-                      progress: 1,
-                      spinning: retryingAppend,
-                      size: 24,
-                      strokeWidth: 3,
+                if (!empty)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: PullRefreshIndicator(
+                        key: const ValueKey('feed_footer_retry_indicator'),
+                        opacity: retryingAppend ? 1 : 0,
+                        progress: 1,
+                        spinning: retryingAppend,
+                        size: 24,
+                        strokeWidth: 3,
+                      ),
                     ),
                   ),
-                ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ],
       );
-    } else if (!state.refreshing && state.canContinue) {
-      content = TextButton(
-        key: const ValueKey('feed_footer_more'),
-        onPressed: timeline.loadMore,
-        child: Text(l10n.feedLoadMore),
-      );
-    } else if (!state.refreshing && empty && state.loaded) {
+    } else if (!state.refreshing &&
+        empty &&
+        state.loaded &&
+        !state.canContinue) {
       content = EmptyChatState(
         key: const ValueKey('feed_footer_empty'),
         message: l10n.feedEmpty,

@@ -200,6 +200,12 @@ abstract class AppLocalizations {
   /// **'повторить'**
   String get feedRetry;
 
+  /// No description provided for @feedContinuationExpired.
+  ///
+  /// In ru, this message translates to:
+  /// **'обновите ленту, чтобы продолжить'**
+  String get feedContinuationExpired;
+
   /// No description provided for @feedLoadMore.
   ///
   /// In ru, this message translates to:

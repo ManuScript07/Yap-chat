@@ -214,19 +214,16 @@ void main() {
   );
 
   test(
-    'retry after a failed head refresh starts without waiting for cooldown',
+    'retry in an empty feed reloads the head without waiting for cooldown',
     () async {
-      feed.respond(null, _page(['cached']));
-      await timeline.activate(atTop: true);
-      now = now.add(const Duration(seconds: 2));
       feed.responses[null] = () async =>
           throw StateError('network unavailable');
-      await timeline.refresh();
-      expect(ids(), ['cached']);
+      await timeline.activate(atTop: true);
+      expect(ids(), isEmpty);
       expect(timeline.state.failure, isA<StateError>());
       feed.respond(null, _page(['recovered']));
       await timeline.retry();
-      expect(feed.calls, [null, null, null]);
+      expect(feed.calls, [null, null]);
       expect(ids(), ['recovered']);
       expect(timeline.state.failure, isNull);
     },
@@ -268,30 +265,36 @@ void main() {
   );
 
   test(
-    'reopens expired sessions without moving the displayed anchor',
+    'stops an expired continuation and keeps the rows until explicit refresh',
     () async {
       feed.respond(null, _page(['a', 'b'], next: 'old', expiresAt: now));
       await timeline.activate(atTop: true);
-      feed.respond(null, _page(['b', 'c']));
       await timeline.loadMore();
+      await timeline.retry();
+      expect(feed.calls, [null]);
+      expect(timeline.state.canContinue, isFalse);
+      expect(timeline.state.failure, FeedFailure.sessionExpired);
+      expect(ids(), ['a', 'b']);
+      feed.respond(null, _page(['new']));
+      await timeline.refresh(force: true);
       expect(feed.calls, [null, null]);
-      expect(ids(), ['a', 'b', 'c']);
+      expect(ids(), ['new']);
     },
   );
 
   test(
-    'clears rows invalidated by server access changes before reloading',
+    'clears an invalidated session and waits for an explicit empty retry',
     () async {
       feed.respond(null, _page(['a'], next: '1'));
       await timeline.activate(atTop: true);
-      final head = Completer<FeedPageResult>();
       feed.responses['1'] = () async => throw FeedFailure.sessionInvalidated;
-      feed.responses[null] = () => head.future;
-      final load = timeline.loadMore();
-      await Future<void>.delayed(Duration.zero);
+      await timeline.loadMore();
       expect(ids(), isEmpty);
-      head.complete(_page(['b']));
-      await load;
+      expect(feed.calls, [null, '1']);
+      expect(timeline.state.failure, FeedFailure.sessionInvalidated);
+      feed.respond(null, _page(['b']));
+      await timeline.retry();
+      expect(feed.calls, [null, '1', null]);
       expect(ids(), ['b']);
     },
   );
@@ -329,17 +332,45 @@ void main() {
   });
 
   test(
-    'retry after a failed refresh reloads the head with existing rows visible',
+    'a failed head scan keeps the visible cursor for a subsequent retry',
     () async {
       feed.respond(null, _page(['a'], next: '1'));
       await timeline.activate(atTop: true);
-      feed.responses[null] = () async => throw TimeoutException('test');
+      feed.respond(null, _page([], next: 'replacement'));
+      feed.responses['replacement'] = () async =>
+          throw TimeoutException('test');
       await timeline.refresh(force: true);
       expect(ids(), ['a']);
-      feed.respond(null, _page(['b']));
+      feed.respond('1', _page(['b']));
       await timeline.retry();
-      expect(feed.calls, [null, null, null]);
-      expect(ids(), ['b']);
+      expect(feed.calls, [null, null, 'replacement', '1']);
+      expect(ids(), ['a', 'b']);
+      expect(timeline.state.failure, isNull);
+    },
+  );
+
+  test('populated retry never reloads a feed without a cursor', () async {
+    feed.respond(null, _page(['last']));
+    await timeline.activate(atTop: true);
+    feed.responses[null] = () async => throw TimeoutException('test');
+    await timeline.refresh(force: true);
+    await timeline.retry();
+    expect(feed.calls, [null, null]);
+    expect(ids(), ['last']);
+  });
+
+  test(
+    'a server-expired cursor stops pagination without fetching the head',
+    () async {
+      feed.respond(null, _page(['cached'], next: '1'));
+      await timeline.activate(atTop: true);
+      feed.responses['1'] = () async => throw FeedFailure.sessionExpired;
+      await timeline.loadMore();
+      await timeline.retry();
+      expect(feed.calls, [null, '1']);
+      expect(ids(), ['cached']);
+      expect(timeline.state.canContinue, isFalse);
+      expect(timeline.state.failure, FeedFailure.sessionExpired);
     },
   );
 

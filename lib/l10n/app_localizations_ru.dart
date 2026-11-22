@@ -62,6 +62,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedRetry => 'повторить';
 
   @override
+  String get feedContinuationExpired => 'обновите ленту, чтобы продолжить';
+
+  @override
   String get feedLoadMore => 'загрузить ещё';
 
   @override

@@ -119,7 +119,7 @@ void main() {
   );
 
   test(
-    'expired continuations reopen at the head and keep the old anchor',
+    'expired continuations keep cached rows and retire the saved cursor',
     () async {
       final account = accounts.capture();
       await store.write(account, key, (
@@ -131,17 +131,49 @@ void main() {
       final requests = <FeedCursor?>[];
       final cubit = timeline((after) async {
         requests.add(after);
-        if (requests.length == 1) throw const SocketException('offline');
-        return FeedPageResult(posts: [_post('next')]);
+        throw const SocketException('offline');
       }, cached: await saved());
       await cubit.activate(atTop: false);
-      // Retry the continuation once the transport is reachable. The on-disk
-      // copy never mixes ordered pages from different server sessions.
-      await cubit.loadMore(retry: true);
+      await cubit.retry();
       await accounts.drainCommits();
-      expect(requests, [null, null]);
-      expect(cubit.state.rows.posts.map((post) => post.id), ['anchor', 'next']);
+      expect(requests, [null]);
+      expect(cubit.state.rows.posts.single.id, 'anchor');
+      expect(cubit.state.failure, FeedFailure.sessionExpired);
       expect((await saved())!.posts.single.id, 'anchor');
+      expect((await saved())!.cursor, isNull);
+    },
+  );
+
+  test(
+    'retry after an empty page persists the resumed tail at the correct cursor',
+    () async {
+      const afterEmpty = (
+        sessionId: 'session',
+        token: 'page-3',
+        position: null,
+      );
+      final requests = <FeedCursor?>[];
+      final cubit = timeline((after) async {
+        requests.add(after);
+        if (after == null) {
+          return FeedPageResult(posts: [_post('anchor')], nextCursor: cursor);
+        }
+        if (after == cursor) {
+          return const FeedPageResult(posts: [], nextCursor: afterEmpty);
+        }
+        if (requests.length == 3) throw const SocketException('offline');
+        return FeedPageResult(posts: [_post('tail')]);
+      });
+      await cubit.activate(atTop: true);
+      await cubit.loadMore();
+      await accounts.drainCommits();
+      expect((await saved())!.cursor, afterEmpty);
+
+      await cubit.retry();
+      await accounts.drainCommits();
+      expect(requests, [null, cursor, afterEmpty, afterEmpty]);
+      expect((await saved())!.posts.map((post) => post.id), ['anchor', 'tail']);
+      expect((await saved())!.cursor, isNull);
     },
   );
 

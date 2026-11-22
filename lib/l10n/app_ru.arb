@@ -18,6 +18,7 @@
   "feedEmpty": "пока нет публикаций",
   "feedLoadFailed": "не удалось загрузить публикации",
   "feedRetry": "повторить",
+  "feedContinuationExpired": "обновите ленту, чтобы продолжить",
   "feedLoadMore": "загрузить ещё",
   "feedLocationRequired": "обновите геопозицию, чтобы увидеть публикации поблизости.",
   "feedLocationUnavailable": "не удалось получить геопозицию. попробуйте ещё раз.",

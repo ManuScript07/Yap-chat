@@ -739,8 +739,14 @@ void main() {
     await _mount(tester, feed);
     final failed = Completer<FeedPageResult>();
     feed.next = failed.future;
-    await tester.tap(find.text('load more'));
+    expect(find.text('load more'), findsNothing);
+    await tester.timedDragFrom(
+      const Offset(180, 340),
+      const Offset(0, -90),
+      const Duration(milliseconds: 300),
+    );
     await tester.pump();
+    expect(feed.cursors, [null, cursor]);
     failed.completeError(StateError('offline'));
     await tester.pumpAndSettle();
 
@@ -773,6 +779,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     final ring = find.byKey(const ValueKey('feed_footer_retry_indicator'));
     expect(tester.widget<PullRefreshIndicator>(ring).spinning, isTrue);
+    expect(
+      tester.widget<PullRefresh>(find.byType(PullRefresh)).refreshing,
+      isFalse,
+    );
     expect(tester.getCenter(ring), buttonLocation);
     expect(tester.getTopLeft(anchor), anchorLocation);
     expect(controller.offset, offset);

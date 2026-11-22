@@ -62,6 +62,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedRetry => 'try again';
 
   @override
+  String get feedContinuationExpired => 'refresh the feed to continue';
+
+  @override
   String get feedLoadMore => 'load more';
 
   @override

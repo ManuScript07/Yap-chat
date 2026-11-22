@@ -90,18 +90,13 @@ class FeedCubit extends Cubit<FeedState> {
   DateTime? _restoredUntil;
   Set<String> _restoredIds = const {};
   Object? _failure;
-  bool _failedRefresh = false;
   bool _retryingAppend = false;
   bool _active = false;
   bool _loaded = false;
   bool _restricted = false;
   bool _serverRequiresLocation = false;
-  bool _restart = false;
   bool _refreshOnReturn = false;
-  bool _persistContinuation = true;
   int _generation = 0;
-
-  bool get _canContinue => _cursor != null || _restart;
 
   void hidePosts(Set<String> ids) => _updateVisiblePosts(
     (post) => ids.contains(post.id) ? null : _visiblePost(post),
@@ -190,37 +185,36 @@ class FeedCubit extends Cubit<FeedState> {
     _endLoadFeedback();
     _append = null;
     final generation = ++_generation;
-    return _run(generation, replacing: true, startsAtHead: true);
+    return _run(generation);
   }
 
   Future<void> loadMore({bool retry = false}) {
-    if (!_canStart ||
-        _refresh != null ||
-        !_canContinue ||
-        _failure != null && !retry) {
-      return Future.value();
-    }
+    if (!_canStart || _refresh != null) return Future.value();
     final pending = _append;
     if (pending != null) return pending;
+    final cursor = _cursor;
+    if (cursor == null || _failure != null && !retry) return Future.value();
     final expiry = _expiresAt;
-    final startsAtHead = _restart || expiry != null && !_now().isBefore(expiry);
-    return _run(_generation, replacing: false, startsAtHead: startsAtHead);
+    if (expiry != null && !_now().isBefore(expiry)) {
+      _retireCursor();
+      _failure = FeedFailure.sessionExpired;
+      _saveSnapshot(_generation, const [], after: cursor);
+      _publish();
+      return Future.value();
+    }
+    return _run(_generation, after: cursor);
   }
 
-  Future<void> retry() => _failedRefresh || !_canContinue
-      ? refresh(force: true)
-      : loadMore(retry: true);
+  Future<void> retry() =>
+      _posts.isEmpty ? refresh(force: true) : loadMore(retry: true);
 
   bool get _canStart =>
       !isClosed && _active && !_restricted && isCurrentAccount();
   bool _isCurrent(int generation) =>
       !isClosed && generation == _generation && isCurrentAccount();
 
-  Future<void> _run(
-    int generation, {
-    required bool replacing,
-    required bool startsAtHead,
-  }) {
+  Future<void> _run(int generation, {FeedCursor? after}) {
+    final replacing = after == null;
     // A fast response still lets the refresh gap or retry indicator appear
     // before the result changes the list. Requests start immediately.
     _retryingAppend = !replacing && _failure != null;
@@ -230,16 +224,10 @@ class FeedCubit extends Cubit<FeedState> {
         ? _startLoadFeedback()
         : null;
     _failure = null;
-    _failedRefresh = false;
     final operation = Future<void>.microtask(() async {
       try {
         if (_isCurrent(generation) && _active) {
-          await _fetchPages(
-            generation,
-            replacing: replacing,
-            startsAtHead: startsAtHead,
-            feedback: feedback,
-          );
+          await _fetchPages(generation, after: after, feedback: feedback);
         }
       } finally {
         if (feedback != null) await feedback;
@@ -283,15 +271,15 @@ class FeedCubit extends Cubit<FeedState> {
 
   Future<void> _fetchPages(
     int generation, {
-    required bool replacing,
-    required bool startsAtHead,
+    required FeedCursor? after,
     required Future<void>? feedback,
   }) async {
-    var cursor = startsAtHead ? null : _cursor;
-    final previousCursor = cursor;
-    var replaceRows = replacing;
-    var restarted = startsAtHead;
-    if (startsAtHead && !replacing) _persistContinuation = false;
+    final replacing = after == null;
+    var cursor = after;
+    // Stage the head cursor until the replacement can be shown. If scanning
+    // past an empty head fails, the visible rows still own their old cursor.
+    final seenCursors = replacing ? <FeedCursor>{} : _seenCursors;
+    DateTime? headLoadedAt;
     for (var request = 0; request < _emptyPageBudget; request++) {
       final FeedPageResult page;
       final accessVersion = actions?.projectionVersion;
@@ -301,32 +289,27 @@ class FeedCubit extends Cubit<FeedState> {
         if (!_isCurrent(generation)) return;
         if (error == FeedFailure.sessionInvalidated ||
             error == FeedFailure.accessDenied) {
+          _retireCursor();
           _clearRows();
           _removeSnapshot();
         }
-        if ((error == FeedFailure.sessionExpired ||
-                error == FeedFailure.sessionInvalidated) &&
-            !restarted) {
-          restarted = true;
-          cursor = null;
-          _restart = true;
-          _persistContinuation = false;
-          if (_active) continue;
-        }
-        if (error is StaleAccountSessionException ||
-            error == FeedFailure.accessDenied) {
+        if (error is StaleAccountSessionException) {
+          _retireCursor();
           _clearRows();
-          _cursor = null;
-          _restart = false;
         }
         if (error == FeedFailure.locationRequired && locationBound) {
           _serverRequiresLocation = true;
           _restricted = true;
-          _cursor = null;
-          _restart = false;
+          _retireCursor();
+        } else if (after != null && error == FeedFailure.sessionExpired) {
+          _retireCursor();
         }
         _failure = error;
-        _failedRefresh = replacing;
+        if (after != null &&
+            (_cursor != null && _cursor != after ||
+                error == FeedFailure.sessionExpired)) {
+          _saveSnapshot(generation, const [], after: after);
+        }
         return;
       }
       if (!_isCurrent(generation)) return;
@@ -334,24 +317,16 @@ class FeedCubit extends Cubit<FeedState> {
         actions!.recordProjections(page.posts, accessVersion);
       }
 
-      final atHead = cursor == null;
-      if (atHead) {
-        _seenCursors.clear();
-        _headLoadedAt = _now();
-      }
+      if (cursor == null) headLoadedAt = _now();
       final next = page.nextCursor;
-      _cursor = next != null && next != cursor && _seenCursors.add(next)
-          ? next
-          : null;
-      _expiresAt = page.expiresAt;
-      _restart = false;
-      _loaded = true;
-      if (replaceRows &&
-          _cursor != null &&
+      final continuation =
+          next != null && next != cursor && seenCursors.add(next) ? next : null;
+      if (replacing &&
+          continuation != null &&
           _active &&
           request + 1 < _emptyPageBudget &&
           !page.posts.any(_canShow)) {
-        cursor = _cursor;
+        cursor = continuation;
         continue;
       }
       if (feedback != null) {
@@ -359,27 +334,37 @@ class FeedCubit extends Cubit<FeedState> {
         if (!_isCurrent(generation)) return;
       }
       final previousLength = _posts.length;
-      final changed = _apply(page.posts, replace: replaceRows);
-      if (replaceRows) {
+      _cursor = continuation;
+      _expiresAt = page.expiresAt;
+      _loaded = true;
+      final changed = _apply(page.posts, replace: replacing);
+      if (replacing) {
+        _headLoadedAt = headLoadedAt;
+        _seenCursors
+          ..clear()
+          ..addAll(seenCursors);
         _clearRestoreExpiry();
-        _persistContinuation = true;
         _saveSnapshot(generation, _rows.posts);
-      } else if (_persistContinuation &&
-          previousCursor != null &&
-          (changed ||
-              _cursor == null ||
-              !_active ||
-              request + 1 == _emptyPageBudget)) {
+        return;
+      }
+      if (changed ||
+          continuation == null ||
+          !_active ||
+          request + 1 == _emptyPageBudget) {
         _saveSnapshot(
           generation,
           _rows.posts.skip(previousLength),
-          after: previousCursor,
+          after: after,
         );
+        return;
       }
-      replaceRows = false;
-      if (changed || _cursor == null || !_active) return;
-      cursor = _cursor;
+      cursor = continuation;
     }
+  }
+
+  void _retireCursor() {
+    _cursor = null;
+    _expiresAt = null;
   }
 
   void _restore(FeedTimelineSnapshot? snapshot) {
@@ -484,8 +469,7 @@ class FeedCubit extends Cubit<FeedState> {
     _refresh = null;
     _append = null;
     _retryingAppend = false;
-    _cursor = null;
-    _restart = false;
+    _retireCursor();
     _loaded = false;
     _lastRefresh = null;
     _refreshOnReturn = true;
@@ -547,7 +531,7 @@ class FeedCubit extends Cubit<FeedState> {
       appending: _append != null,
       retryingAppend: _retryingAppend,
       loaded: _loaded,
-      canContinue: _canContinue,
+      canContinue: _cursor != null,
       failure: _failure,
     ),
   );

@@ -18,6 +18,7 @@
   "feedEmpty": "no posts yet",
   "feedLoadFailed": "couldn’t load posts",
   "feedRetry": "try again",
+  "feedContinuationExpired": "refresh the feed to continue",
   "feedLoadMore": "load more",
   "feedLocationRequired": "update your location to see nearby posts.",
   "feedLocationUnavailable": "couldn’t get your location. try again.",
