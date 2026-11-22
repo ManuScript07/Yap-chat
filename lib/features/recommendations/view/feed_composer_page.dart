@@ -447,12 +447,24 @@ class _FeedComposerPageState extends State<FeedComposerPage>
 
   Widget _toolbar(BuildContext context, EditableTextState state) {
     final l10n = context.l10n;
-    final labels = {
-      FeedTextStyle.bold: l10n.feedComposerBold,
-      FeedTextStyle.italic: l10n.feedComposerItalic,
-      FeedTextStyle.underline: l10n.feedComposerUnderline,
-      FeedTextStyle.strikethrough: l10n.feedComposerStrike,
-      FeedTextStyle.monospace: l10n.feedComposerMono,
+    final formats = {
+      FeedTextStyle.bold: (l10n.feedComposerBold, SelectionMenuLabelStyle.bold),
+      FeedTextStyle.italic: (
+        l10n.feedComposerItalic,
+        SelectionMenuLabelStyle.italic,
+      ),
+      FeedTextStyle.underline: (
+        l10n.feedComposerUnderline,
+        SelectionMenuLabelStyle.underline,
+      ),
+      FeedTextStyle.strikethrough: (
+        l10n.feedComposerStrike,
+        SelectionMenuLabelStyle.strikethrough,
+      ),
+      FeedTextStyle.monospace: (
+        l10n.feedComposerMono,
+        SelectionMenuLabelStyle.monospace,
+      ),
     };
     final selected = _text.selectedCodePoints;
     final savedLink = _text.explicitLinkAtSelection;
@@ -462,64 +474,41 @@ class _FeedComposerPageState extends State<FeedComposerPage>
             ? null
             : (start: savedLink.start, end: savedLink.end));
     final url = _text.linkAt(_text.selection.start);
-    var showStyles = false;
-    return StatefulBuilder(
-      builder: (context, setToolbarState) => KeyedSubtree(
-        key: ValueKey(showStyles),
-        child: buildAppTextSelectionToolbar(
-          context,
-          state,
-          buttonItems: showStyles
-              ? [
-                  ContextMenuButtonItem(
-                    label: MaterialLocalizations.of(
-                      context,
-                    ).backButtonTooltip.toLowerCase(),
-                    onPressed: () => setToolbarState(() => showStyles = false),
-                  ),
-                  for (final entry in labels.entries)
-                    ContextMenuButtonItem(
-                      label: entry.value,
-                      onPressed: () {
-                        state.hideToolbar();
-                        if (!_text.toggle(entry.key)) {
-                          _notice(l10n.feedComposerTooManyStyles);
-                        }
-                      },
-                    ),
-                ]
-              : [
-                  if (linkRange != null)
-                    ContextMenuButtonItem(
-                      label: l10n.feedComposerLink,
-                      onPressed: () {
-                        state.hideToolbar();
-                        unawaited(
-                          _showLinkDialog(
-                            linkRange,
-                            url,
-                            removable: savedLink != null,
-                          ),
-                        );
-                      },
-                    ),
-                  if (selected != null)
-                    ContextMenuButtonItem(
-                      label: l10n.feedComposerFormat,
-                      onPressed: () => setToolbarState(() => showStyles = true),
-                    ),
-                  ...state.contextMenuButtonItems,
-                  if (url != null)
-                    ContextMenuButtonItem(
-                      label: l10n.feedComposerOpenLink,
-                      onPressed: () {
-                        state.hideToolbar();
-                        unawaited(_openLink(url));
-                      },
-                    ),
-                ],
-        ),
-      ),
+    return buildAppTextSelectionToolbar(
+      context,
+      state,
+      actions: [
+        if (linkRange != null)
+          ContextMenuButtonItem(
+            label: l10n.feedComposerLink,
+            onPressed: () {
+              state.hideToolbar();
+              unawaited(
+                _showLinkDialog(linkRange, url, removable: savedLink != null),
+              );
+            },
+          ),
+        if (url != null)
+          ContextMenuButtonItem(
+            label: l10n.feedComposerOpenLink,
+            onPressed: () {
+              state.hideToolbar();
+              unawaited(_openLink(url));
+            },
+          ),
+        if (selected != null)
+          for (final entry in formats.entries)
+            StyledSelectionMenuItem(
+              label: entry.value.$1,
+              labelStyle: entry.value.$2,
+              onPressed: () {
+                state.hideToolbar();
+                if (!_text.toggle(entry.key)) {
+                  _notice(l10n.feedComposerTooManyStyles);
+                }
+              },
+            ),
+      ],
     );
   }
 

@@ -11,6 +11,7 @@ class MainActivity : FlutterActivity() {
     private val branding = AppBrandingBridge(this)
     private var resumed = false
     private var keyboardChannel: MethodChannel? = null
+    private var styledSelectionMenu: StyledSelectionMenu? = null
     private val insetsRecovery = ResumeInsetsRecovery(
         post = { delay, callback ->
             if (delay == 0L) window.decorView.postOnAnimation(callback)
@@ -28,6 +29,9 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.plugins.add(NetworkStatusBridge())
         flutterEngine.plugins.add(branding)
+        styledSelectionMenu = StyledSelectionMenu(flutterEngine.dartExecutor.binaryMessenger) {
+            findViewById<FlutterView>(FLUTTER_VIEW_ID)
+        }
         keyboardChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.yapchat.app/keyboard_resume",
@@ -35,6 +39,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        styledSelectionMenu?.dispose()
+        styledSelectionMenu = null
         flutterEngine.plugins.remove(NetworkStatusBridge::class.java)
         flutterEngine.plugins.remove(AppBrandingBridge::class.java)
         keyboardChannel = null

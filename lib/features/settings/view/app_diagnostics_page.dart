@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:yap_chat/app/app_config.dart';
 import 'package:yap_chat/core/services/app_diagnostics.dart';
+import 'package:yap_chat/ui/ui.dart';
 
 /// Developer-only page. It is reachable only from a debug build that was
 /// explicitly started with ENABLE_DIAGNOSTICS=true.
@@ -79,6 +80,7 @@ class _AppDiagnosticsPageState extends State<AppDiagnosticsPage> {
           padding: const EdgeInsets.fromLTRB(16, 112, 16, 24),
           child: SelectableText(
             json,
+            contextMenuBuilder: buildAppTextSelectionToolbar,
             style: TextStyle(
               color: Theme.of(context).colorScheme.onSurface,
               fontFamily: 'monospace',

@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -80,16 +81,13 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedComposerBold => 'жирный';
 
   @override
-  String get feedComposerFormat => 'формат';
-
-  @override
   String get feedComposerItalic => 'курсив';
 
   @override
-  String get feedComposerUnderline => 'подчеркнуть';
+  String get feedComposerUnderline => 'подчёркнутый';
 
   @override
-  String get feedComposerStrike => 'зачеркнуть';
+  String get feedComposerStrike => 'зачёркнутый';
 
   @override
   String get feedComposerMono => 'моноширный';

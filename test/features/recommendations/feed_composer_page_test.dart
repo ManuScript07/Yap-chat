@@ -100,6 +100,16 @@ void main() {
         final audience = toggles.at(1);
         final publish = find.widgetWithText(FilledButton, 'publish');
         if (completion == 'immediate') {
+          final messenger = tester.binding.defaultBinaryMessenger;
+          for (final channel in const [
+            MethodChannel('native_adaptive_toolbox/menu'),
+            MethodChannel('com.yapchat.app/selection_menu'),
+          ]) {
+            messenger.setMockMethodCallHandler(channel, (_) async => false);
+            addTearDown(
+              () => messenger.setMockMethodCallHandler(channel, null),
+            );
+          }
           final editable = tester.state<EditableTextState>(
             find.byType(EditableText),
           );
@@ -116,12 +126,28 @@ void main() {
             await tester.pump();
             editable.showToolbar();
             await tester.pumpAndSettle();
-            expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
+            final more = find.byTooltip('more');
+            expect(more, findsOneWidget);
+            await tester.tap(more);
+            await tester.pumpAndSettle();
           }
 
           await showMenu();
-          await tester.tap(find.text('format'));
-          await tester.pumpAndSettle();
+          final labels = {
+            'bold': const TextStyle(fontWeight: FontWeight.bold),
+            'italic': const TextStyle(fontStyle: FontStyle.italic),
+            'underline': const TextStyle(decoration: TextDecoration.underline),
+            'strikethrough': const TextStyle(
+              decoration: TextDecoration.lineThrough,
+            ),
+            'monospace': const TextStyle(fontFamily: 'monospace'),
+          };
+          for (final entry in labels.entries) {
+            expect(
+              tester.widget<Text>(find.text(entry.key)).style,
+              entry.value,
+            );
+          }
           await tester.tap(find.text('bold'));
           await tester.pumpAndSettle();
           expect(controller.styles.single.style, FeedTextStyle.bold);

@@ -8,6 +8,8 @@ export 'animated_unread_badge.dart';
 export 'bottom_ambient_glow.dart';
 export 'glass_search_bar.dart';
 export 'selection_toolbar.dart';
+export 'app_text_selection_toolbar.dart';
+export 'selection_menu_label.dart';
 export 'primary_app_bar.dart';
 export 'pull_refresh.dart';
 export 'chat_app_bar.dart';

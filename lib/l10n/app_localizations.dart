@@ -236,12 +236,6 @@ abstract class AppLocalizations {
   /// **'жирный'**
   String get feedComposerBold;
 
-  /// No description provided for @feedComposerFormat.
-  ///
-  /// In ru, this message translates to:
-  /// **'формат'**
-  String get feedComposerFormat;
-
   /// No description provided for @feedComposerItalic.
   ///
   /// In ru, this message translates to:
@@ -251,13 +245,13 @@ abstract class AppLocalizations {
   /// No description provided for @feedComposerUnderline.
   ///
   /// In ru, this message translates to:
-  /// **'подчеркнуть'**
+  /// **'подчёркнутый'**
   String get feedComposerUnderline;
 
   /// No description provided for @feedComposerStrike.
   ///
   /// In ru, this message translates to:
-  /// **'зачеркнуть'**
+  /// **'зачёркнутый'**
   String get feedComposerStrike;
 
   /// No description provided for @feedComposerMono.

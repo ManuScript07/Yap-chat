@@ -8,6 +8,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   firebase_core
   flutter_secure_storage_windows
   geolocator_windows
+  native_adaptive_toolbox
   permission_handler_windows
   record_windows
   share_plus

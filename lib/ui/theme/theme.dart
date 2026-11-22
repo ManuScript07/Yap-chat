@@ -28,36 +28,6 @@ abstract class AppColors {
   ); // Время входящего сообщения
 }
 
-/// Keeps the adaptive toolbar's platform layout and gives it a contrasting
-/// surface in the app theme.
-Widget buildAppTextSelectionToolbar(
-  BuildContext context,
-  EditableTextState editableTextState, {
-  List<ContextMenuButtonItem>? buttonItems,
-}) {
-  final appTheme = Theme.of(context);
-  final colorScheme = appTheme.colorScheme;
-
-  return Theme(
-    data: appTheme.copyWith(
-      colorScheme: colorScheme.copyWith(
-        surface: Color.alphaBlend(
-          colorScheme.onSurface.withValues(alpha: .22),
-          appTheme.scaffoldBackgroundColor,
-        ),
-      ),
-    ),
-    child: buttonItems == null
-        ? AdaptiveTextSelectionToolbar.editableText(
-            editableTextState: editableTextState,
-          )
-        : AdaptiveTextSelectionToolbar.buttonItems(
-            anchors: editableTextState.contextMenuAnchors,
-            buttonItems: buttonItems,
-          ),
-  );
-}
-
 /// 2. ThemeData с конфигурацией под чат
 final ThemeData theme = ThemeData(
   useMaterial3: true,
