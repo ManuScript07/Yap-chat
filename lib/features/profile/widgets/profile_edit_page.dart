@@ -60,11 +60,8 @@ class _ProfileEditPageState extends State<_ProfileEditPage> {
   bool _isPickingPhoto = false;
   String? _removingPhotoIdentity;
   bool _routeIsClosing = false;
-  bool _isDraggingPhoto = false;
-  double _dragDistanceSinceHaptic = 0;
+  final _photoFeedback = PhotoReorderFeedback();
   late UserProfile _baselineProfile;
-
-  static const _dragHapticDistance = 28.0;
 
   @override
   void initState() {
@@ -319,8 +316,8 @@ class _ProfileEditPageState extends State<_ProfileEditPage> {
         scrollDirection: Axis.horizontal,
         buildDefaultDragHandles: false,
         autoScrollerVelocityScalar: 70,
-        onReorderStart: (_) => _startPhotoDrag(),
-        onReorderEnd: (_) => _finishPhotoDrag(),
+        onReorderStart: (_) => _photoFeedback.start(),
+        onReorderEnd: (_) => _photoFeedback.finish(),
         padding: padding,
         footer: Align(child: _addPhotoTile()),
         itemCount: _photos.length,
@@ -356,9 +353,9 @@ class _ProfileEditPageState extends State<_ProfileEditPage> {
                 padding: const EdgeInsets.only(right: 12),
                 child: Listener(
                   behavior: HitTestBehavior.translucent,
-                  onPointerMove: _onPhotoDragMove,
-                  onPointerUp: (_) => _finishPhotoDrag(),
-                  onPointerCancel: (_) => _finishPhotoDrag(),
+                  onPointerMove: _photoFeedback.move,
+                  onPointerUp: (_) => _photoFeedback.finish(),
+                  onPointerCancel: (_) => _photoFeedback.finish(),
                   child: ReorderableDelayedDragStartListener(
                     index: index,
                     child: _photoTile(photo, index),
@@ -535,25 +532,6 @@ class _ProfileEditPageState extends State<_ProfileEditPage> {
       _photos.insert(newIndex, photo);
       _normalizePhotoPositions();
     });
-  }
-
-  void _startPhotoDrag() {
-    _isDraggingPhoto = true;
-    _dragDistanceSinceHaptic = 0;
-    HapticFeedback.mediumImpact();
-  }
-
-  void _onPhotoDragMove(PointerMoveEvent event) {
-    if (!_isDraggingPhoto || event.delta.dx == 0) return;
-    _dragDistanceSinceHaptic += event.delta.dx.abs();
-    if (_dragDistanceSinceHaptic < _dragHapticDistance) return;
-    _dragDistanceSinceHaptic %= _dragHapticDistance;
-    HapticFeedback.selectionClick();
-  }
-
-  void _finishPhotoDrag() {
-    _isDraggingPhoto = false;
-    _dragDistanceSinceHaptic = 0;
   }
 
   Future<void> _removePhoto(int index) async {

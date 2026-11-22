@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/chat/data/message_text_entity.dart';
 import 'package:yap_chat/features/chat/view/message_text_actions.dart';
@@ -21,11 +22,13 @@ class FeedPostBody extends StatefulWidget {
     required this.timeline,
     required this.details,
     required this.onOpen,
+    this.compact = false,
   });
 
   final FeedPost post;
   final FeedCubit timeline;
   final bool details;
+  final bool compact;
   final VoidCallback onOpen;
 
   @override
@@ -53,7 +56,10 @@ class _FeedPostBodyState extends State<FeedPostBody> {
   @override
   void didUpdateWidget(FeedPostBody oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.post.text != widget.post.text) _parse();
+    if (oldWidget.post.text != widget.post.text ||
+        !listEquals(oldWidget.post.links, widget.post.links)) {
+      _parse();
+    }
     if (!identical(oldWidget.post, widget.post)) _body = null;
   }
 
@@ -63,17 +69,19 @@ class _FeedPostBodyState extends State<FeedPostBody> {
     }
     _recognizers.clear();
     _links = [
-      for (final entity in MessageTextParser.parse(widget.post.text))
-        if (entity.type != MessageTextEntityType.phone)
-          (
-            start: entity.start,
-            end: entity.end,
-            recognizer: TapGestureRecognizer()
-              ..onTap = () => unawaited(_open(entity)),
-          ),
+      for (final entity in feedTextEntities(
+        widget.post.text,
+        widget.post.links,
+      ))
+        (
+          start: entity.start,
+          end: entity.end,
+          recognizer: TapGestureRecognizer()
+            ..onTap = () => unawaited(_open(entity)),
+        ),
     ];
     _recognizers.addAll(
-      _links.map((link) => link.recognizer as TapGestureRecognizer),
+      _links.map((link) => link.recognizer! as TapGestureRecognizer),
     );
   }
 
@@ -81,6 +89,24 @@ class _FeedPostBodyState extends State<FeedPostBody> {
     final timeline = widget.timeline;
     bool active() => mounted && timeline.isCurrentAccount();
     if (!active()) return;
+    if (entity.type == MessageTextEntityType.link) {
+      final uri = parseFeedLink(entity.target);
+      if (uri != null &&
+          await openFeedAwareLink(
+            context,
+            uri,
+          ).catchError((Object _) => false)) {
+        return;
+      }
+      if (mounted && active()) {
+        showAppSnackBar(
+          context,
+          message: context.l10n.feedActionFailed,
+          type: SnackBarType.error,
+        );
+      }
+      return;
+    }
     final friends = context.read<IFriendsRepository?>();
     final profiles = context.read<IProfileRepository?>();
     if (friends == null || profiles == null) return;
@@ -108,8 +134,13 @@ class _FeedPostBodyState extends State<FeedPostBody> {
 
   @override
   Widget build(BuildContext context) {
-    const body = AppTextStyles.feedPostBody;
-    final style = context.textTheme.bodyLarge?.merge(body) ?? body;
+    final body = widget.compact
+        ? AppTextStyles.feedQuoteBody
+        : AppTextStyles.feedPostBody;
+    final base = widget.compact
+        ? context.textTheme.bodyMedium
+        : context.textTheme.bodyLarge;
+    final style = base?.merge(body) ?? body;
     final color = context.colorScheme.primary;
     if (_body == null || _style != style || _linkColor != color) {
       _style = style;
@@ -117,6 +148,9 @@ class _FeedPostBodyState extends State<FeedPostBody> {
       _body = feedPostText(widget.post, style, links: _links, linkColor: color);
     }
     final text = _body!;
+    if (widget.compact) {
+      return Text.rich(text, maxLines: 3, overflow: TextOverflow.ellipsis);
+    }
     if (widget.details) return Text.rich(text);
     return BlocSelector<FeedCubit, FeedState, bool>(
       bloc: widget.timeline,

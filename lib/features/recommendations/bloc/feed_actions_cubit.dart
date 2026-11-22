@@ -87,6 +87,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
   final _busy = <String>{};
   final _hidden = <String>{};
   final _reposts = <String, int>{};
+  final _ownReposts = <String, bool>{};
   final _commentCounts = <String, FeedCommentCount>{};
   final _followWrites = <String, Object>{};
   final _recentToggles = <String, Duration>{};
@@ -520,6 +521,36 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
 
   bool canRepost(FeedPost post) => _availableRepostTarget(post) != null;
 
+  bool alreadyReposted(FeedPost post) =>
+      _ownReposts[post.repostTarget?.id] ??
+      (post.reposted ||
+          (post.repostTarget?.reposted ?? false) ||
+          _reposts.containsKey(post.repostTarget?.id));
+
+  void recordPlainRepost(FeedPost post) {
+    final original = post.original;
+    if (!active || post.authorId != account.userId || original == null) return;
+    _ownReposts[original.id] = true;
+    _reposts[original.id] = original.repostCount;
+    _publish();
+  }
+
+  Future<void> deleteOwnPost(FeedPost post, FeedPostPublisher publisher) async {
+    if (post.authorId != account.userId) return;
+    await _run(post, 'delete:${post.id}', (_) async {
+      await publisher.deletePost(account, post.id);
+      if (!active) return;
+      if (post.original case final target?
+          when post.isRepost && post.text.isEmpty) {
+        _ownReposts[target.id] = false;
+        final previous = _reposts[target.id] ?? target.repostCount;
+        _reposts[target.id] = previous > 0 ? previous - 1 : 0;
+      }
+      publicationCache.removePost(post.id);
+      hidePost(post.id);
+    });
+  }
+
   FeedPost? _availableRepostTarget(FeedPost post) {
     final target = post.repostTarget;
     if (target == null ||
@@ -610,6 +641,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     _trim(_follows);
     _trim(_reactions);
     _trim(_reposts);
+    _trim(_ownReposts);
     _trim(_commentCounts);
     emit((
       follows: Map.unmodifiable(_follows),

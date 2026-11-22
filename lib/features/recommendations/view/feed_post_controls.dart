@@ -13,6 +13,8 @@ import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/repositories.dart';
 import 'package:yap_chat/ui/ui.dart';
 
+import 'feed_composer_navigation.dart';
+
 class FeedPostAuthorAvatar extends StatelessWidget {
   const FeedPostAuthorAvatar({
     super.key,
@@ -241,9 +243,14 @@ class FeedPostHeader extends StatelessWidget {
     final l10n = context.l10n;
     final actions = timeline.actions;
     final blocks = context.read<IBlocklistRepository?>();
+    final publisher = context.read<FeedPostPublisher?>();
     final own = post.authorId == timeline.account.userId;
     final selected = await _options(context, [
       (Icons.link_rounded, l10n.feedCopyLink, 'copy'),
+      if (own && publisher != null && (!post.isRepost || post.text.isNotEmpty))
+        (Icons.edit_rounded, l10n.feedComposerEdit, 'edit'),
+      if (own && publisher != null && actions != null)
+        (Icons.delete_outline_rounded, l10n.feedComposerDelete, 'delete'),
       if (actions != null && !own)
         (Icons.flag_rounded, l10n.feedReport, 'report'),
       if (actions != null &&
@@ -261,6 +268,28 @@ class FeedPostHeader extends StatelessWidget {
       return;
     }
     switch (selected) {
+      case 'edit':
+        await _perform(context, () async {
+          final current = post.version != null
+              ? post
+              : await actions?.repository.getPost(post.id, timeline.account);
+          if (!context.mounted || current?.version == null) return;
+          await openFeedComposer(context, edit: current);
+        });
+      case 'delete':
+        final confirmed = await showConfirmationDialog(
+          context,
+          title: l10n.feedComposerDelete,
+          content: l10n.feedComposerConfirmDelete,
+          confirmLabel: l10n.feedComposerDelete,
+          cancelLabel: l10n.cancel.toLowerCase(),
+        );
+        if (confirmed == true && context.mounted) {
+          await _perform(
+            context,
+            () => actions!.deleteOwnPost(post, publisher!),
+          );
+        }
       case 'copy':
         await _perform(
           context,
@@ -640,6 +669,9 @@ class FeedPostFooter extends StatelessWidget {
   ) {
     final l10n = context.l10n;
     final actions = this.actions;
+    final supportedComposer = context.read<FeedPostPublisher?>() != null;
+    final openComposer =
+        supportedComposer && actions != null && post.repostTarget != null;
     final locale = Localizations.localeOf(context).toString();
     final compactNumber = NumberFormat.compact(locale: locale);
     final complete = NumberFormat.decimalPattern(locale);
@@ -733,7 +765,9 @@ class FeedPostFooter extends StatelessWidget {
                 Icons.repeat,
                 l10n.feedRepost,
                 repostCount ?? post.repostCount,
-                canRepost && actions != null
+                openComposer
+                    ? () => openFeedComposer(context, repost: post)
+                    : canRepost && actions != null
                     ? () async {
                         final confirmed = await showConfirmationDialog(
                           context,
@@ -748,7 +782,7 @@ class FeedPostFooter extends StatelessWidget {
                       }
                     : null,
                 stacked: stacked,
-                readOnly: compact,
+                readOnly: compact && !openComposer,
               ),
             ),
             Expanded(

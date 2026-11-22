@@ -14,7 +14,6 @@ import 'package:yap_chat/ui/ui.dart';
 import 'feed_post_body.dart';
 import 'feed_post_controls.dart';
 import 'feed_post_gallery.dart';
-import 'feed_post_text.dart';
 
 class FeedPostCard extends StatefulWidget {
   const FeedPostCard({
@@ -187,6 +186,7 @@ class FeedQuotePreview extends StatefulWidget {
     this.containingPost,
     this.visible = true,
     this.onOpenPost,
+    this.enableActions = true,
   });
 
   final FeedPost? post;
@@ -194,6 +194,7 @@ class FeedQuotePreview extends StatefulWidget {
   final FeedPost? containingPost;
   final bool visible;
   final ValueChanged<String>? onOpenPost;
+  final bool enableActions;
 
   @override
   State<FeedQuotePreview> createState() => _FeedQuotePreviewState();
@@ -295,16 +296,12 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
                       const SizedBox(height: 6),
                       Padding(
                         padding: _contentInsets,
-                        child: Text.rich(
-                          feedPostText(
-                            post,
-                            context.textTheme.bodyMedium?.merge(
-                                  AppTextStyles.feedQuoteBody,
-                                ) ??
-                                AppTextStyles.feedQuoteBody,
-                          ),
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
+                        child: FeedPostBody(
+                          post: post,
+                          timeline: timeline,
+                          details: false,
+                          compact: true,
+                          onOpen: () => openPost(post.id),
                         ),
                       ),
                     ],
@@ -325,7 +322,9 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
                       padding: _contentInsets,
                       child: FeedPostFooter(
                         post: post,
-                        actions: onOpenPost == null ? null : timeline.actions,
+                        actions: onOpenPost == null || !widget.enableActions
+                            ? null
+                            : timeline.actions,
                         containingPost: widget.containingPost,
                         onOpenPost: onOpenPost == null ? null : openPost,
                         details: false,

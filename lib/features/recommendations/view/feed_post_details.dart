@@ -13,6 +13,7 @@ import 'package:yap_chat/router/router.gr.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 import 'feed_post_card.dart';
+import 'feed_screen_header.dart';
 import 'feed_attention_region.dart';
 import 'feed_comments_sliver.dart';
 import 'feed_comment_delivery_status.dart';
@@ -74,6 +75,7 @@ class _FeedPostDetailsPageState extends State<FeedPostDetailsPage> {
   FeedCubit? _timeline;
   late final AccountSessionController? _accounts;
   FeedPostDetailsCubit? _details;
+  StreamSubscription<FeedPostDelivery>? _publicationChanges;
   final _publication = GlobalKey<_PublicationState>();
 
   Future<void> _refresh() => _details!.load(
@@ -123,6 +125,15 @@ class _FeedPostDetailsPageState extends State<FeedPostDetailsPage> {
           .read<AppConnectionStatus?>()
           ?.networkAvailability,
     );
+    _publicationChanges = context.read<FeedPostPublisher?>()?.deliveries.listen(
+      (event) {
+        if (accounts.isCurrent(account) &&
+            event.submission.isEditable &&
+            event.post != null) {
+          details.applyEditedPost(event.post!);
+        }
+      },
+    );
     unawaited(details.load());
   }
 
@@ -130,9 +141,8 @@ class _FeedPostDetailsPageState extends State<FeedPostDetailsPage> {
   Widget build(BuildContext context) {
     final accounts = _accounts;
     final padding = MediaQuery.paddingOf(context);
-    const toolbar = 64.0;
     const gutter = PrimaryHeaderGeometry.horizontalPadding;
-    final top = padding.top + toolbar;
+    final top = padding.top + FeedScreenHeader.height;
     return Scaffold(
       resizeToAvoidBottomInset: false,
       body: Stack(
@@ -167,35 +177,9 @@ class _FeedPostDetailsPageState extends State<FeedPostDetailsPage> {
                   padding.right + gutter,
                   0,
                 ),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: MediaGalleryHeader.buttonSize + 12,
-                      ),
-                      child: Text(
-                        context.l10n.feedPublication,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: context.textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    PositionedDirectional(
-                      start: 0,
-                      child: Tooltip(
-                        message: MaterialLocalizations.of(
-                          context,
-                        ).backButtonTooltip.toLowerCase(),
-                        child: MediaGalleryHeader.backButton(
-                          () => Navigator.of(context).maybePop(),
-                        ),
-                      ),
-                    ),
-                  ],
+                child: FeedScreenHeader(
+                  title: context.l10n.feedPublication,
+                  onBack: () => Navigator.of(context).maybePop(),
                 ),
               ),
             ),
@@ -304,6 +288,7 @@ class _FeedPostDetailsPageState extends State<FeedPostDetailsPage> {
 
   @override
   void dispose() {
+    unawaited(_publicationChanges?.cancel());
     unawaited(_timeline?.close());
     unawaited(_details?.close());
     super.dispose();

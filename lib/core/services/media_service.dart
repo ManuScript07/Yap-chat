@@ -41,6 +41,20 @@ abstract class MediaService {
     return image?.path;
   }
 
+  static Future<List<String>> pickPhotosFromGallery(int limit) async {
+    if (limit == 1) {
+      final single = await pickFromGallery();
+      return single == null ? const [] : [single];
+    }
+    final photos = await _picker.pickMultiImage(
+      limit: limit,
+      maxWidth: _chatImageMaxDimension,
+      maxHeight: _chatImageMaxDimension,
+      imageQuality: _imageQuality,
+    );
+    return photos.take(limit).map((photo) => photo.path).toList();
+  }
+
   /// Открывает галерею и возвращает выбранное изображение для локального предпросмотра.
   static Future<Uint8List?> pickImageBytesFromGallery() async {
     final XFile? image = await _picker.pickImage(

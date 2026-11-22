@@ -134,6 +134,13 @@ class AppRouter extends RootStackRouter {
           reverseDuration: const Duration(milliseconds: 180),
         ),
         CustomRoute(
+          path: 'post-composer',
+          page: FeedComposerRoute.page,
+          transitionsBuilder: TransitionsBuilders.slideBottom,
+          duration: const Duration(milliseconds: 240),
+          reverseDuration: const Duration(milliseconds: 180),
+        ),
+        CustomRoute(
           path: 'user-profile',
           page: ViewedProfileRoute.page,
           transitionsBuilder: _slideRightWithFade,

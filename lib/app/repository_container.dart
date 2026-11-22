@@ -1,3 +1,4 @@
+import 'package:path_provider/path_provider.dart';
 import 'package:yap_chat/app/app_config.dart';
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/repositories/repositories.dart';
@@ -29,6 +30,7 @@ class RepositoryContainer {
     this.feedPostSnapshots,
     this.feedTimelines,
     this.feedCommentOutbox,
+    this.feedPostPublisher,
   });
 
   factory RepositoryContainer.prod({
@@ -275,6 +277,15 @@ class RepositoryContainer {
         connectionStatus?.networkAvailability,
         feedPostSnapshots,
       ),
+      feedPostPublisher: config.feedEnabled
+          ? FeedPostPublisher(
+              accounts: config.accountSessionController,
+              repository: feedRepository,
+              supportDirectory: getApplicationSupportDirectory,
+              environment: config.environment.name,
+              online: connectionStatus?.networkAvailability,
+            )
+          : null,
     );
   }
 
@@ -339,11 +350,13 @@ class RepositoryContainer {
   final FeedPostSnapshotStore? feedPostSnapshots;
   final FeedTimelineStore? feedTimelines;
   final FeedCommentOutbox? feedCommentOutbox;
+  final FeedPostPublisher? feedPostPublisher;
 
   Future<void> dispose() async {
     mediaCache.dispose();
     await Future.wait([
       if (feedCommentOutbox case final outbox?) outbox.dispose(),
+      if (feedPostPublisher case final publisher?) publisher.dispose(),
       chatsRepository.pauseRealtime(),
       chatRepository.pauseNetwork(),
       presenceRepository.disconnect(),

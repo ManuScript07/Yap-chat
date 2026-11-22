@@ -37,3 +37,6 @@ export 'primary_segmented_control.dart';
 export 'swipe_tab_view.dart';
 export 'navigation_scroll_to_top.dart';
 export 'glass_button.dart';
+
+export 'settings_toggle_row.dart';
+export 'photo_reorder_feedback.dart';

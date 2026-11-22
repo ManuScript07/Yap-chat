@@ -164,6 +164,24 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
 
   bool get _active => !isClosed && actions.active;
 
+  void applyEditedPost(FeedPost edit) {
+    final previous = state.post;
+    if (!_active || previous == null) return;
+    final post = previous.withEditedContent(edit);
+    if (identical(previous, post)) return;
+    _readGeneration++;
+    actions.publicationCache.writePost(
+      post,
+      allowed: () => actions.canShow(post),
+    );
+    emit((
+      post: post,
+      loading: false,
+      confirmed: state.confirmed,
+      failed: false,
+    ));
+  }
+
   void _networkChanged() {
     final previouslyUnavailable = _lastNetworkAvailability == false;
     _lastNetworkAvailability = _networkAvailability?.value;
@@ -200,7 +218,7 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
     }
     try {
       final received = await actions.repository.getPost(id, actions.account);
-      if (!_active) return false;
+      if (!_active || generation != _readGeneration) return false;
       if (received != null) actions.recordProjection(received, requestedAt);
       final post = received == null ? null : actions.visiblePost(received);
       if (post != null) {
@@ -221,7 +239,7 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
       ));
       return post != null;
     } catch (error) {
-      if (!_active) return false;
+      if (!_active || generation != _readGeneration) return false;
       final denied =
           error is PostgrestException &&
           const {'PT401', 'PT403', 'PT404', '42501'}.contains(error.code);

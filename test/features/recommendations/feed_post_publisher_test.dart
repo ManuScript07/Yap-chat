@@ -1,0 +1,143 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yap_chat/core/services/services.dart';
+import 'package:yap_chat/repositories/feed/feed.dart';
+
+void main() {
+  test(
+    'a queued post and its photo survive restarting with no duplicate send',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'feed-publisher-test',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final online = ValueNotifier<bool?>(false);
+      addTearDown(online.dispose);
+      final accounts = AccountSessionController(initialUserId: 'viewer');
+      final account = accounts.capture();
+      final remote = _SubmissionRepository();
+      FeedPostPublisher open() => FeedPostPublisher(
+        accounts: accounts,
+        repository: remote,
+        environment: 'local',
+        online: online,
+        supportDirectory: () async => directory,
+      );
+
+      final first = open();
+      final jpg = await File(
+        '${directory.path}/selected.jpg',
+      ).writeAsBytes([255, 216, 255, 0, 0, 0, 0, 0, 0]);
+      final photo = await first.stagePhoto(account, jpg);
+      final draft = FeedSubmission(
+        id: 'test-post',
+        text: 'hello',
+        language: 'en',
+        friendsOnly: true,
+        photos: [photo],
+        links: [(start: 0, end: 5, url: Uri.parse('https://example.com'))],
+      );
+      await first.saveDraft(account, draft);
+      expect((await first.loadDraft(account, 'new'))!.links, draft.links);
+      await jpg.delete();
+      await first.enqueue(account, draft);
+      await first.enqueue(account, draft);
+      await first.dispose();
+      expect(remote.sent, isEmpty);
+
+      final second = open();
+      addTearDown(second.dispose);
+      final delivered = second.deliveries.first.timeout(
+        const Duration(seconds: 5),
+      );
+      online.value = true;
+      final result = await delivered;
+      expect(result.post!.id, draft.id);
+      expect(remote.sent.map((item) => item.id), [draft.id]);
+      expect(remote.sent.single.friendsOnly, isTrue);
+      expect(remote.photoBytes, [255, 216, 255, 0, 0, 0, 0, 0, 0]);
+      expect(await second.loadDraft(account, 'new'), isNull);
+      final savedDirectory = await second.directoryFor(account);
+      expect(
+        await FeedPostPublisher.photoFile(savedDirectory, photo).exists(),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'a permanent location failure restores the draft and does not retry',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('feed-publisher-test');
+      addTearDown(() => dir.delete(recursive: true));
+      final accounts = AccountSessionController(initialUserId: 'viewer');
+      final remote = _SubmissionRepository(fail: 'post_location_expired');
+      final publisher = FeedPostPublisher(
+        accounts: accounts,
+        repository: remote,
+        environment: 'local',
+        supportDirectory: () async => dir,
+      );
+      addTearDown(publisher.dispose);
+      final received = publisher.deliveries.first.timeout(
+        const Duration(seconds: 5),
+      );
+      final account = accounts.capture();
+      final capture = DateTime.utc(2026, 11, 22, 15);
+      final draft = FeedSubmission(
+        id: 'test-location',
+        text: 'location',
+        language: 'en',
+        location: (latitude: 10, longitude: 20),
+        locationCapturedAt: capture,
+      );
+      expect(
+        draft.hasFreshLocation(capture.add(const Duration(minutes: 30))),
+        isTrue,
+      );
+      expect(
+        draft.hasFreshLocation(
+          capture.add(const Duration(minutes: 30, milliseconds: 1)),
+        ),
+        isFalse,
+      );
+      await publisher.enqueue(account, draft);
+      expect((await received).failure, 'post_location_expired');
+      final restored = await publisher.loadDraft(account, 'new');
+      expect(restored!.locationCapturedAt, capture);
+      expect(remote.sent, hasLength(1));
+    },
+  );
+}
+
+class _SubmissionRepository implements IFeedSubmissionRepository {
+  _SubmissionRepository({this.fail});
+  final String? fail;
+  final sent = <FeedSubmission>[];
+  final photoBytes = <int>[];
+
+  @override
+  Future<FeedPost> submitPost(
+    FeedSubmission submission,
+    File Function(FeedDraftPhoto) photoFile,
+    AccountSessionSnapshot account,
+  ) async {
+    sent.add(submission);
+    if (fail case final code?) throw FeedSubmissionRejected(code);
+    for (final photo in submission.photos) {
+      photoBytes.addAll(await photoFile(photo).readAsBytes());
+    }
+    return FeedPost(
+      id: submission.id,
+      authorId: account.userId,
+      authorName: 'viewer',
+      text: submission.text,
+      createdAt: DateTime.utc(2026, 11, 22),
+    );
+  }
+
+  @override
+  Future<void> deletePost(String id, AccountSessionSnapshot account) async {}
+}

@@ -53,6 +53,111 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedNewPosts => 'новые посты';
 
   @override
+  String get feedComposerPrompt => 'что у вас на уме?';
+
+  @override
+  String get feedComposerEdit => 'редактировать пост';
+
+  @override
+  String get feedComposerPublish => 'опубликовать';
+
+  @override
+  String get feedComposerSave => 'сохранить';
+
+  @override
+  String get feedComposerAttachLocation => 'прикрепить геолокацию';
+
+  @override
+  String get feedComposerFriendsOnly => 'показывать только друзьям';
+
+  @override
+  String get feedComposerPhoto => 'добавить фото';
+
+  @override
+  String get feedComposerRemovePhoto => 'удалить фото';
+
+  @override
+  String get feedComposerBold => 'жирный';
+
+  @override
+  String get feedComposerItalic => 'курсив';
+
+  @override
+  String get feedComposerUnderline => 'подчеркнуть';
+
+  @override
+  String get feedComposerStrike => 'зачеркнуть';
+
+  @override
+  String get feedComposerMono => 'моноширный';
+
+  @override
+  String get feedComposerLink => 'ссылка';
+
+  @override
+  String get feedComposerOpenLink => 'открыть ссылку';
+
+  @override
+  String get feedComposerRemoveLink => 'удалить ссылку';
+
+  @override
+  String get feedComposerLinkAddress => 'адрес ссылки';
+
+  @override
+  String get feedComposerBadLink => 'введите корректный адрес сайта';
+
+  @override
+  String get feedComposerPublished => 'пост опубликован';
+
+  @override
+  String get feedComposerSaved => 'пост обновлён';
+
+  @override
+  String get feedComposerQueued => 'пост в очереди на отправку';
+
+  @override
+  String get feedComposerFailed => 'не удалось отправить пост';
+
+  @override
+  String get feedComposerOpen => 'открыть';
+
+  @override
+  String get feedComposerDuplicate =>
+      'обычный репост уже есть. добавьте текст, чтобы создать цитату';
+
+  @override
+  String get feedComposerLocationExpired =>
+      'геометка устарела. откройте черновик и обновите точку';
+
+  @override
+  String get feedComposerLocationFailed =>
+      'не удалось получить актуальную геопозицию';
+
+  @override
+  String get feedComposerPhotoInvalid => 'нужно фото jpeg или png до 5 мб';
+
+  @override
+  String get feedComposerPhotoRejected =>
+      'не удалось подготовить фото. откройте черновик и замените его';
+
+  @override
+  String get feedComposerConflict =>
+      'пост уже изменился. откройте его и проверьте сохранённый черновик';
+
+  @override
+  String get feedComposerTooManyStyles =>
+      'слишком много отдельных стилей и ссылок';
+
+  @override
+  String get feedComposerDelete => 'удалить пост';
+
+  @override
+  String get feedComposerConfirmDelete => 'пост будет удалён';
+
+  @override
+  String get feedComposerDeleted => 'пост удалён';
+
+  @override
   String get feedComingSoon => 'скоро появится';
 
   @override

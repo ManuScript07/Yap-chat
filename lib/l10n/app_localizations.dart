@@ -182,6 +182,204 @@ abstract class AppLocalizations {
   /// **'новые посты'**
   String get feedNewPosts;
 
+  /// No description provided for @feedComposerPrompt.
+  ///
+  /// In ru, this message translates to:
+  /// **'что у вас на уме?'**
+  String get feedComposerPrompt;
+
+  /// No description provided for @feedComposerEdit.
+  ///
+  /// In ru, this message translates to:
+  /// **'редактировать пост'**
+  String get feedComposerEdit;
+
+  /// No description provided for @feedComposerPublish.
+  ///
+  /// In ru, this message translates to:
+  /// **'опубликовать'**
+  String get feedComposerPublish;
+
+  /// No description provided for @feedComposerSave.
+  ///
+  /// In ru, this message translates to:
+  /// **'сохранить'**
+  String get feedComposerSave;
+
+  /// No description provided for @feedComposerAttachLocation.
+  ///
+  /// In ru, this message translates to:
+  /// **'прикрепить геолокацию'**
+  String get feedComposerAttachLocation;
+
+  /// No description provided for @feedComposerFriendsOnly.
+  ///
+  /// In ru, this message translates to:
+  /// **'показывать только друзьям'**
+  String get feedComposerFriendsOnly;
+
+  /// No description provided for @feedComposerPhoto.
+  ///
+  /// In ru, this message translates to:
+  /// **'добавить фото'**
+  String get feedComposerPhoto;
+
+  /// No description provided for @feedComposerRemovePhoto.
+  ///
+  /// In ru, this message translates to:
+  /// **'удалить фото'**
+  String get feedComposerRemovePhoto;
+
+  /// No description provided for @feedComposerBold.
+  ///
+  /// In ru, this message translates to:
+  /// **'жирный'**
+  String get feedComposerBold;
+
+  /// No description provided for @feedComposerItalic.
+  ///
+  /// In ru, this message translates to:
+  /// **'курсив'**
+  String get feedComposerItalic;
+
+  /// No description provided for @feedComposerUnderline.
+  ///
+  /// In ru, this message translates to:
+  /// **'подчеркнуть'**
+  String get feedComposerUnderline;
+
+  /// No description provided for @feedComposerStrike.
+  ///
+  /// In ru, this message translates to:
+  /// **'зачеркнуть'**
+  String get feedComposerStrike;
+
+  /// No description provided for @feedComposerMono.
+  ///
+  /// In ru, this message translates to:
+  /// **'моноширный'**
+  String get feedComposerMono;
+
+  /// No description provided for @feedComposerLink.
+  ///
+  /// In ru, this message translates to:
+  /// **'ссылка'**
+  String get feedComposerLink;
+
+  /// No description provided for @feedComposerOpenLink.
+  ///
+  /// In ru, this message translates to:
+  /// **'открыть ссылку'**
+  String get feedComposerOpenLink;
+
+  /// No description provided for @feedComposerRemoveLink.
+  ///
+  /// In ru, this message translates to:
+  /// **'удалить ссылку'**
+  String get feedComposerRemoveLink;
+
+  /// No description provided for @feedComposerLinkAddress.
+  ///
+  /// In ru, this message translates to:
+  /// **'адрес ссылки'**
+  String get feedComposerLinkAddress;
+
+  /// No description provided for @feedComposerBadLink.
+  ///
+  /// In ru, this message translates to:
+  /// **'введите корректный адрес сайта'**
+  String get feedComposerBadLink;
+
+  /// No description provided for @feedComposerPublished.
+  ///
+  /// In ru, this message translates to:
+  /// **'пост опубликован'**
+  String get feedComposerPublished;
+
+  /// No description provided for @feedComposerSaved.
+  ///
+  /// In ru, this message translates to:
+  /// **'пост обновлён'**
+  String get feedComposerSaved;
+
+  /// No description provided for @feedComposerQueued.
+  ///
+  /// In ru, this message translates to:
+  /// **'пост в очереди на отправку'**
+  String get feedComposerQueued;
+
+  /// No description provided for @feedComposerFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'не удалось отправить пост'**
+  String get feedComposerFailed;
+
+  /// No description provided for @feedComposerOpen.
+  ///
+  /// In ru, this message translates to:
+  /// **'открыть'**
+  String get feedComposerOpen;
+
+  /// No description provided for @feedComposerDuplicate.
+  ///
+  /// In ru, this message translates to:
+  /// **'обычный репост уже есть. добавьте текст, чтобы создать цитату'**
+  String get feedComposerDuplicate;
+
+  /// No description provided for @feedComposerLocationExpired.
+  ///
+  /// In ru, this message translates to:
+  /// **'геометка устарела. откройте черновик и обновите точку'**
+  String get feedComposerLocationExpired;
+
+  /// No description provided for @feedComposerLocationFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'не удалось получить актуальную геопозицию'**
+  String get feedComposerLocationFailed;
+
+  /// No description provided for @feedComposerPhotoInvalid.
+  ///
+  /// In ru, this message translates to:
+  /// **'нужно фото jpeg или png до 5 мб'**
+  String get feedComposerPhotoInvalid;
+
+  /// No description provided for @feedComposerPhotoRejected.
+  ///
+  /// In ru, this message translates to:
+  /// **'не удалось подготовить фото. откройте черновик и замените его'**
+  String get feedComposerPhotoRejected;
+
+  /// No description provided for @feedComposerConflict.
+  ///
+  /// In ru, this message translates to:
+  /// **'пост уже изменился. откройте его и проверьте сохранённый черновик'**
+  String get feedComposerConflict;
+
+  /// No description provided for @feedComposerTooManyStyles.
+  ///
+  /// In ru, this message translates to:
+  /// **'слишком много отдельных стилей и ссылок'**
+  String get feedComposerTooManyStyles;
+
+  /// No description provided for @feedComposerDelete.
+  ///
+  /// In ru, this message translates to:
+  /// **'удалить пост'**
+  String get feedComposerDelete;
+
+  /// No description provided for @feedComposerConfirmDelete.
+  ///
+  /// In ru, this message translates to:
+  /// **'пост будет удалён'**
+  String get feedComposerConfirmDelete;
+
+  /// No description provided for @feedComposerDeleted.
+  ///
+  /// In ru, this message translates to:
+  /// **'пост удалён'**
+  String get feedComposerDeleted;
+
   /// No description provided for @feedComingSoon.
   ///
   /// In ru, this message translates to:

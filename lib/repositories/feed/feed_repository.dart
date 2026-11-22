@@ -10,8 +10,10 @@ import 'package:yap_chat/core/services/services.dart';
 
 import 'feed_attention_event.dart';
 import 'feed_comment_projection.dart';
+import 'feed_formatting.dart';
 import 'feed_post.dart';
 import 'feed_post_projection.dart';
+import 'feed_submission.dart';
 
 enum FeedTab {
   forYou('get_for_you_feed_v2'),
@@ -129,12 +131,23 @@ abstract interface class IFeedPublicationRepository {
   });
 }
 
+abstract interface class IFeedSubmissionRepository {
+  Future<FeedPost> submitPost(
+    FeedSubmission submission,
+    File Function(FeedDraftPhoto) photoFile,
+    AccountSessionSnapshot account,
+  );
+
+  Future<void> deletePost(String id, AccountSessionSnapshot account);
+}
+
 class FeedRepository
     implements
         IFeedRepository,
         IFeedPostRepository,
         IFeedAttentionRepository,
-        IFeedPublicationRepository {
+        IFeedPublicationRepository,
+        IFeedSubmissionRepository {
   FeedRepository({
     required this._client,
     required this._accounts,
@@ -145,6 +158,7 @@ class FeedRepository
 
   static const _timeout = Duration(seconds: 10);
   static const _mediaBucket = 'feed-media';
+  static const _uploadBucket = 'feed-uploads';
   static const _maxThumbnailDownloads = 4;
   final SupabaseClient _client;
   final AccountSessionController _accounts;
@@ -421,6 +435,259 @@ class FeedRepository
       'requested_id': requestId,
       'requested_original': id,
     }, account);
+  }
+
+  @override
+  Future<FeedPost> submitPost(
+    FeedSubmission submission,
+    File Function(FeedDraftPhoto) photoFile,
+    AccountSessionSnapshot account,
+  ) async {
+    final text = submission.text;
+    final formatting = encodeFeedFormatting(
+      submission.formatting,
+      submission.links,
+    );
+    if (submission.editId case final id?) {
+      try {
+        return decodeFeedPost(
+          await _postRpc<Map<String, dynamic>>(
+            'edit_feed_post',
+            {
+              'requested_id': id,
+              'expected_version': submission.expectedVersion,
+              'requested_text': text,
+              'requested_formatting': formatting,
+            },
+            account,
+            bindSession: true,
+          ),
+        );
+      } on PostgrestException catch (error) {
+        if (error.code != '40001') rethrow;
+        final current = await getPost(id, account);
+        if (current != null &&
+            current.text == text &&
+            current.formatting.length == submission.formatting.length &&
+            current.formatting.toSet().containsAll(submission.formatting) &&
+            current.links.length == submission.links.length &&
+            current.links.toSet().containsAll(submission.links)) {
+          return current;
+        }
+        throw const FeedSubmissionRejected('post_version_conflict');
+      }
+    }
+
+    if (await _previousIfLocationExpired(submission, account)
+        case final previous?) {
+      return previous;
+    }
+    final fields = <String, dynamic>{
+      'requested_id': submission.id,
+      'requested_text': text,
+      'requested_audience': submission.friendsOnly ? 'friends' : 'public',
+      'requested_language': submission.language,
+      'requested_formatting': formatting,
+      'requested_location': submission.locationJson == null
+          ? null
+          : {
+              ...submission.locationJson!,
+              'captured_at': submission.locationCapturedAt!
+                  .toUtc()
+                  .toIso8601String(),
+            },
+    };
+    if (submission.originalId case final original?) {
+      await _postRpc<Object?>(
+        'create_feed_repost',
+        {...fields, 'requested_original': original},
+        account,
+        bindSession: true,
+      );
+      return _readSubmittedPost(submission.id, account);
+    }
+    if (submission.photos.isNotEmpty) {
+      final published = await _preparePostPhotos(
+        submission,
+        photoFile,
+        account,
+      );
+      if (published) return _readSubmittedPost(submission.id, account);
+      if (await _previousIfLocationExpired(submission, account)
+          case final previous?) {
+        return previous;
+      }
+    }
+    final row = await _postRpc<Map<String, dynamic>>(
+      'publish_feed_post',
+      {
+        ...fields,
+        'requested_photos': submission.photos
+            .map((photo) => _remotePhotoId(submission, photo))
+            .toList(),
+      },
+      account,
+      bindSession: true,
+    );
+    return decodeFeedPost(row);
+  }
+
+  Future<FeedPost?> _previousIfLocationExpired(
+    FeedSubmission submission,
+    AccountSessionSnapshot account,
+  ) async {
+    if (submission.location == null ||
+        submission.hasFreshLocation(DateTime.now())) {
+      return null;
+    }
+    final previous = await _postRpc<Map<String, dynamic>?>(
+      'get_feed_post',
+      {'requested_id': submission.id},
+      account,
+      bindSession: true,
+    );
+    if (previous != null && previous['author_id'] == account.userId) {
+      return decodeFeedPost(previous);
+    }
+    throw const FeedSubmissionRejected('post_location_expired');
+  }
+
+  Future<FeedPost> _readSubmittedPost(
+    String id,
+    AccountSessionSnapshot account,
+  ) async =>
+      await getPost(id, account) ??
+      (throw const FeedSubmissionRejected('post_not_found'));
+
+  Future<bool> _preparePostPhotos(
+    FeedSubmission submission,
+    File Function(FeedDraftPhoto) photoFile,
+    AccountSessionSnapshot account,
+  ) async {
+    final draft = await _postPhotoStatus(submission.id, account);
+    if (draft?['state'] == 'published') return true;
+    if (draft?['state'] == 'expired' || draft?['state'] == 'cancelled') {
+      throw const FeedSubmissionRejected('photo_reservation_expired');
+    }
+    final states = <String, String>{
+      for (final photo in draft?['photos'] as List<dynamic>? ?? const [])
+        photo['id'] as String: photo['state'] as String,
+    };
+    for (final photo in submission.photos) {
+      final id = _remotePhotoId(submission, photo);
+      final state = states[id];
+      if (state == 'rejected' || state == 'failed') {
+        throw const FeedSubmissionRejected('photo_rejected');
+      }
+      if (state != null && state != 'waiting') continue;
+      final reservation = await _postRpc<Map<String, dynamic>>(
+        'reserve_feed_photo',
+        {
+          'requested_post': submission.id,
+          'requested_photo': id,
+          'requested_bytes': photo.bytes,
+          'requested_mime': photo.mime,
+        },
+        account,
+        bindSession: true,
+      );
+      if (reservation['state'] != 'waiting') continue;
+      final file = photoFile(photo);
+      if (!await file.exists()) {
+        throw const FeedSubmissionRejected('photo_missing');
+      }
+      await _uploadPostPhoto(
+        reservation['path'] as String,
+        file,
+        photo.mime,
+        account,
+      );
+      await _postRpc<Object?>(
+        'confirm_feed_photo',
+        {'requested_photo': id},
+        account,
+        bindSession: true,
+      );
+    }
+    if (submission.photos.any(
+      (photo) => states[_remotePhotoId(submission, photo)] != 'ready',
+    )) {
+      throw const FeedPhotosProcessing();
+    }
+    return false;
+  }
+
+  static String _remotePhotoId(
+    FeedSubmission submission,
+    FeedDraftPhoto photo,
+  ) => const Uuid().v5(submission.id, photo.id);
+
+  Future<Map<String, dynamic>?> _postPhotoStatus(
+    String id,
+    AccountSessionSnapshot account,
+  ) async {
+    try {
+      return await _postRpc<Map<String, dynamic>>(
+        'get_feed_photo_status',
+        {'requested_post': id},
+        account,
+        bindSession: true,
+      );
+    } on PostgrestException catch (error) {
+      if (error.code == 'PT404' && error.message == 'draft_not_found') {
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _uploadPostPhoto(
+    String path,
+    File file,
+    String mime,
+    AccountSessionSnapshot account,
+  ) async {
+    final session = await _client.auth.getSession().timeout(_timeout);
+    _ensureAccount(account);
+    if (session?.user.id != account.userId ||
+        !path.startsWith('${account.userId}/')) {
+      throw const StaleAccountSessionException();
+    }
+    try {
+      await measureRpc(
+        _diagnostics,
+        'upload_feed_photo',
+        () => _client.storage
+            .from(_uploadBucket)
+            .upload(
+              path,
+              file,
+              retryAttempts: 0,
+              fileOptions: FileOptions(
+                upsert: false,
+                contentType: mime,
+                headers: {'Authorization': 'Bearer ${session!.accessToken}'},
+              ),
+            )
+            .timeout(const Duration(seconds: 30)),
+      );
+    } on StorageException catch (error) {
+      // An earlier attempt might have uploaded the same immutable object.
+      // Confirmation checks the owner, size and media type before accepting it.
+      if (error.statusCode != '409' && error.error != 'Duplicate') rethrow;
+    }
+    _ensureAccount(account);
+  }
+
+  @override
+  Future<void> deletePost(String id, AccountSessionSnapshot account) async {
+    await _postRpc<Object?>(
+      'delete_feed_post',
+      {'requested_id': id},
+      account,
+      bindSession: true,
+    );
+    unawaited(evictMedia(account, postId: id));
   }
 
   @override

@@ -167,6 +167,8 @@ class FeedPost {
     required this.createdAt,
     this.photos = const [],
     this.formatting = const [],
+    this.links = const [],
+    this.version,
     this.username,
     this.avatarUrl,
     this.avatarPath,
@@ -199,6 +201,8 @@ class FeedPost {
   final DateTime createdAt;
   final List<FeedPhoto> photos;
   final List<FeedTextRange> formatting;
+  final List<FeedLinkRange> links;
+  final int? version;
   final bool edited;
   final int viewCount;
   final int commentCount;
@@ -217,6 +221,16 @@ class FeedPost {
 
   FeedPost? get repostTarget => isRepost && text.isEmpty ? original : this;
 
+  FeedPost withEditedContent(FeedPost edit) {
+    if (edit.id == id &&
+        edit.authorId == authorId &&
+        (edit.version ?? 0) >= (version ?? 0)) {
+      return _copy(original, repostedBy, edit: edit);
+    }
+    final nested = original?.withEditedContent(edit);
+    return identical(original, nested) ? this : _copy(nested, repostedBy);
+  }
+
   FeedPost? retainVisible(
     bool Function(FeedPost) canShow, {
     bool Function(String)? canShowReposter,
@@ -234,35 +248,43 @@ class FeedPost {
         ? null
         : repostedBy;
     if (identical(original, nested) && attribution == repostedBy) return this;
-    final redacted = FeedPost(
-      id: id,
-      authorId: authorId,
-      authorName: authorName,
-      username: username,
-      avatarUrl: avatarUrl,
-      avatarPath: avatarPath,
-      avatarRevision: avatarRevision,
-      text: text,
-      createdAt: createdAt,
-      photos: photos,
-      formatting: formatting,
-      edited: edited,
-      viewCount: viewCount,
-      commentCount: commentCount,
-      commentCountRevision: commentCountRevision,
-      repostCount: repostCount,
-      reaction: reaction,
-      follow: follow,
-      delivery: delivery,
-      coordinates: coordinates,
-      nearby: nearby,
-      friendsOnly: friendsOnly,
-      isRepost: isRepost,
-      original: nested,
-      repostedBy: attribution,
-      reposted: reposted,
-    );
+    final redacted = _copy(nested, attribution);
     onRedacted?.call(this, redacted);
     return redacted;
   }
+
+  FeedPost _copy(
+    FeedPost? nested,
+    FeedRepostAttribution? attribution, {
+    FeedPost? edit,
+  }) => FeedPost(
+    id: id,
+    authorId: authorId,
+    authorName: authorName,
+    username: username,
+    avatarUrl: avatarUrl,
+    avatarPath: avatarPath,
+    avatarRevision: avatarRevision,
+    text: edit?.text ?? text,
+    createdAt: createdAt,
+    photos: photos,
+    formatting: edit?.formatting ?? formatting,
+    links: edit?.links ?? links,
+    version: edit?.version ?? version,
+    edited: edit?.edited ?? edited,
+    viewCount: viewCount,
+    commentCount: commentCount,
+    commentCountRevision: commentCountRevision,
+    repostCount: repostCount,
+    reaction: reaction,
+    follow: follow,
+    delivery: delivery,
+    coordinates: coordinates,
+    nearby: nearby,
+    friendsOnly: friendsOnly,
+    isRepost: isRepost,
+    original: nested,
+    repostedBy: attribution,
+    reposted: reposted,
+  );
 }

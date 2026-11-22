@@ -10,6 +10,7 @@ import 'package:yap_chat/repositories/repositories.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 import 'feed_tab_view.dart';
+import 'feed_composer_navigation.dart';
 
 @RoutePage()
 class RecommendationsPage extends StatefulWidget {
@@ -52,6 +53,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
   Map<FeedTab, FeedCubit> _timelines = {};
   FeedActionsCubit? _actions;
   StreamSubscription<FeedActionsState>? _actionChanges;
+  StreamSubscription<FeedPostDelivery>? _publicationChanges;
   FeedAccountScope? _localFeedScope;
   FeedTab _selected = FeedTab.forYou;
   bool _activeRoute = false;
@@ -122,6 +124,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
 
   void _replaceTimelines() {
     unawaited(_actionChanges?.cancel());
+    unawaited(_publicationChanges?.cancel());
     _actions = null;
     for (final timeline in _timelines.values) {
       unawaited(timeline.close());
@@ -150,6 +153,20 @@ class _RecommendationsPageState extends State<RecommendationsPage>
 
     final account = accounts.capture();
     _account = account;
+    _publicationChanges = context.read<FeedPostPublisher?>()?.deliveries.listen(
+      (event) {
+        final post = event.post;
+        if (!mounted ||
+            !accounts.isCurrent(account) ||
+            !event.submission.isEditable ||
+            post == null) {
+          return;
+        }
+        for (final timeline in _timelines.values) {
+          timeline.applyEditedPost(post);
+        }
+      },
+    );
     final friends = context.read<IFriendsRepository?>();
     final scope =
         context.read<FeedAccountScope?>() ??
@@ -802,7 +819,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
                 shape: const CircleBorder(),
                 backgroundColor: context.colorScheme.primary,
                 foregroundColor: context.colorScheme.onSurface,
-                onPressed: () => _showPlaceholder(l10n.feedNewPost),
+                onPressed: () => openFeedComposer(context),
                 child: const Icon(Icons.add, size: 36),
               ),
             ),
@@ -811,6 +828,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
 
   @override
   void dispose() {
+    unawaited(_publicationChanges?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     _accounts?.generationChanges.removeListener(_accountChanged);
     _localFeedScope?.dispose();

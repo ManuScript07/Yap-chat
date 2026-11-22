@@ -103,6 +103,12 @@ class FeedCubit extends Cubit<FeedState> {
 
   void removeInaccessiblePosts() => _updateVisiblePosts(_visiblePost);
 
+  void applyEditedPost(FeedPost edit) {
+    final previous = _rows;
+    _updateVisiblePosts((post) => _visiblePost(post.withEditedContent(edit)));
+    if (!identical(previous, _rows)) _saveSnapshot(_generation, _rows.posts);
+  }
+
   bool _canShow(FeedPost post) =>
       !_blockedAuthors.contains(post.authorId) &&
       (actions?.canShow(post) ?? true);

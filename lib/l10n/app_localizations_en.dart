@@ -53,6 +53,110 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedNewPosts => 'new posts';
 
   @override
+  String get feedComposerPrompt => 'what’s on your mind?';
+
+  @override
+  String get feedComposerEdit => 'edit post';
+
+  @override
+  String get feedComposerPublish => 'publish';
+
+  @override
+  String get feedComposerSave => 'save';
+
+  @override
+  String get feedComposerAttachLocation => 'attach location';
+
+  @override
+  String get feedComposerFriendsOnly => 'friends only';
+
+  @override
+  String get feedComposerPhoto => 'add photo';
+
+  @override
+  String get feedComposerRemovePhoto => 'remove photo';
+
+  @override
+  String get feedComposerBold => 'bold';
+
+  @override
+  String get feedComposerItalic => 'italic';
+
+  @override
+  String get feedComposerUnderline => 'underline';
+
+  @override
+  String get feedComposerStrike => 'strikethrough';
+
+  @override
+  String get feedComposerMono => 'monospace';
+
+  @override
+  String get feedComposerLink => 'link';
+
+  @override
+  String get feedComposerOpenLink => 'open link';
+
+  @override
+  String get feedComposerRemoveLink => 'remove link';
+
+  @override
+  String get feedComposerLinkAddress => 'link address';
+
+  @override
+  String get feedComposerBadLink => 'enter a valid web address';
+
+  @override
+  String get feedComposerPublished => 'post published';
+
+  @override
+  String get feedComposerSaved => 'post updated';
+
+  @override
+  String get feedComposerQueued => 'post queued';
+
+  @override
+  String get feedComposerFailed => 'couldn’t send the post';
+
+  @override
+  String get feedComposerOpen => 'open';
+
+  @override
+  String get feedComposerDuplicate =>
+      'you’ve already reposted this. add text to quote it';
+
+  @override
+  String get feedComposerLocationExpired =>
+      'location expired. reopen the draft and update it';
+
+  @override
+  String get feedComposerLocationFailed => 'couldn’t get a fresh location';
+
+  @override
+  String get feedComposerPhotoInvalid =>
+      'choose a jpeg or png photo up to 5 mb';
+
+  @override
+  String get feedComposerPhotoRejected =>
+      'couldn’t prepare a photo. reopen the draft and replace it';
+
+  @override
+  String get feedComposerConflict =>
+      'the post has changed. open it and review your saved draft';
+
+  @override
+  String get feedComposerTooManyStyles => 'too many separate styles and links';
+
+  @override
+  String get feedComposerDelete => 'delete post';
+
+  @override
+  String get feedComposerConfirmDelete => 'the post will be deleted';
+
+  @override
+  String get feedComposerDeleted => 'post deleted';
+
+  @override
   String get feedComingSoon => 'coming soon';
 
   @override

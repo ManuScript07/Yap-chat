@@ -37,8 +37,9 @@ abstract class AppColors {
 /// unless its local theme is adjusted.
 Widget buildAppTextSelectionToolbar(
   BuildContext context,
-  EditableTextState editableTextState,
-) {
+  EditableTextState editableTextState, {
+  List<ContextMenuButtonItem>? buttonItems,
+}) {
   final appTheme = Theme.of(context);
   final colorScheme = appTheme.colorScheme;
 
@@ -49,9 +50,14 @@ Widget buildAppTextSelectionToolbar(
         onSurface: colorScheme.onSurface,
       ),
     ),
-    child: AdaptiveTextSelectionToolbar.editableText(
-      editableTextState: editableTextState,
-    ),
+    child: buttonItems == null
+        ? AdaptiveTextSelectionToolbar.editableText(
+            editableTextState: editableTextState,
+          )
+        : AdaptiveTextSelectionToolbar.buttonItems(
+            anchors: editableTextState.contextMenuAnchors,
+            buttonItems: buttonItems,
+          ),
   );
 }
 

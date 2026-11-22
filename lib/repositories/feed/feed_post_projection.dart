@@ -14,13 +14,12 @@ Map<String, Object?> encodeFeedPostSnapshot(FeedPost post) => {
     'avatar_updated_at': post.avatarRevision,
   },
   'text': post.text,
-  'formatting': {
-    'version': 1,
-    'spans': [
-      for (final span in post.formatting)
-        {'start': span.start, 'end': span.end, 'style': span.style.name},
-    ],
-  },
+  'formatting': encodeFeedFormatting(
+    post.formatting.where((span) => span.style != FeedTextStyle.monospace),
+    const [],
+  ),
+  'rich_formatting': encodeFeedFormatting(post.formatting, post.links),
+  'version': post.version,
   'created_at': post.createdAt.toIso8601String(),
   'edited': post.edited,
   'view_count': post.viewCount,
@@ -83,6 +82,7 @@ FeedPost decodeFeedPost(
   final reposts = row['reposted_by'] as List<dynamic>?;
   final reposter = reposts?.firstOrNull;
   final reposterUsername = reposter?['username'] as String?;
+  final formatting = row['rich_formatting'] ?? row['formatting'];
   return FeedPost(
     id: row['id'] as String,
     authorId: row['author_id'] as String,
@@ -94,7 +94,9 @@ FeedPost decodeFeedPost(
     avatarPath: author?['avatar_storage_path'] as String?,
     avatarRevision: author?['avatar_updated_at'] as String?,
     text: text,
-    formatting: decodeFeedFormatting(text, row['formatting']),
+    formatting: decodeFeedFormatting(text, formatting),
+    links: decodeFeedLinks(text, formatting),
+    version: row['version'] as int?,
     createdAt: DateTime.parse(row['created_at'] as String),
     edited: row['edited'] == true,
     viewCount: row['view_count'] as int? ?? 0,

@@ -26,6 +26,7 @@ class UserDataCleanupCoordinator {
     this._feedPostSnapshots,
     this._feedTimelines,
     this._feedCommentOutbox,
+    this._feedPostPublisher,
     required Talker talker,
   }) : _preferences = preferences,
        _pendingKey = 'auth.cleanup.pending.$environment',
@@ -50,6 +51,7 @@ class UserDataCleanupCoordinator {
   final FeedPostSnapshotStore? _feedPostSnapshots;
   final FeedTimelineStore? _feedTimelines;
   final FeedCommentOutbox? _feedCommentOutbox;
+  final FeedPostPublisher? _feedPostPublisher;
   final Talker _talker;
 
   Future<void> _operation = Future<void>.value();
@@ -95,6 +97,8 @@ class UserDataCleanupCoordinator {
           snapshots.clearUser(userId),
         if (_feedTimelines case final timelines?) timelines.clearUser(userId),
         if (_feedCommentOutbox case final outbox?) outbox.clearUser(userId),
+        if (_feedPostPublisher case final publisher?)
+          publisher.clearUser(userId),
         _clearPreferences(userId),
       ]);
       final pending = _pendingUsers()..remove(userId);

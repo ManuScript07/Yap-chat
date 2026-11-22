@@ -118,6 +118,7 @@ class _AppInitializerState extends State<AppInitializer>
       feedPostSnapshots: _repositories.feedPostSnapshots,
       feedTimelines: _repositories.feedTimelines,
       feedCommentOutbox: _repositories.feedCommentOutbox,
+      feedPostPublisher: _repositories.feedPostPublisher,
       talker: widget.config.talker,
     );
     if (widget.config.feedEnabled && _repositories.feedTimelines != null) {
@@ -221,6 +222,8 @@ class _AppInitializerState extends State<AppInitializer>
           RepositoryProvider<IFeedRepository>.value(
             value: _repositories.feedRepository,
           ),
+        if (_repositories.feedPostPublisher case final publisher?)
+          RepositoryProvider<FeedPostPublisher>.value(value: publisher),
         if (widget.config.feedEnabled)
           RepositoryProvider<FeedAccountScope>(
             create: (_) {

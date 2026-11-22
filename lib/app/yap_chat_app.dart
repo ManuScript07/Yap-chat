@@ -23,6 +23,7 @@ import 'package:yap_chat/features/auth/auth.dart';
 import 'package:yap_chat/features/blocks/blocks.dart';
 import 'package:yap_chat/features/notifications/notifications.dart';
 import 'package:yap_chat/features/profile/profile.dart';
+import 'package:yap_chat/features/recommendations/recommendations.dart';
 import 'package:yap_chat/features/settings/bloc/bloc.dart';
 import 'package:yap_chat/repositories/repositories.dart';
 import 'package:yap_chat/ui/ui.dart';
@@ -658,8 +659,12 @@ class _AppContentState extends State<_AppContent> with WidgetsBindingObserver {
           buildWhen: (previous, current) =>
               previous.language != current.language,
           builder: (context, languageState) => MaterialApp.router(
-            builder: (context, child) =>
-                KeyboardResumeScope(child: child ?? const SizedBox.shrink()),
+            builder: (context, child) => KeyboardResumeScope(
+              child: FeedPublishingFeedback(
+                openPost: (id) => unawaited(_openSharedPost(id)),
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
             title: 'Yap chat',
             theme: theme,
             locale: languageState.language.locale,
