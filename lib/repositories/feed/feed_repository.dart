@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:yap_chat/core/services/services.dart';
 
+import 'feed_attention_event.dart';
 import 'feed_comment_projection.dart';
 import 'feed_post.dart';
 import 'feed_post_projection.dart';
@@ -86,6 +87,13 @@ abstract interface class IFeedRepository {
   });
 }
 
+abstract interface class IFeedAttentionRepository {
+  Future<Map<String, int>> recordAttention(
+    List<FeedAttentionEvent> events,
+    AccountSessionSnapshot account,
+  );
+}
+
 abstract interface class IFeedPublicationRepository {
   Future<FeedCommentsPage> getComments(
     String id,
@@ -125,6 +133,7 @@ class FeedRepository
     implements
         IFeedRepository,
         IFeedPostRepository,
+        IFeedAttentionRepository,
         IFeedPublicationRepository {
   FeedRepository({
     required this._client,
@@ -285,6 +294,26 @@ class FeedRepository
     );
     _ensureAccount(account);
     return result;
+  }
+
+  @override
+  Future<Map<String, int>> recordAttention(
+    List<FeedAttentionEvent> events,
+    AccountSessionSnapshot account,
+  ) async {
+    final response = await _postRpc<Map<String, dynamic>>(
+      'record_feed_events',
+      {'requested_events': events.map((event) => event.toJson()).toList()},
+      account,
+      bindSession: true,
+    );
+    final counts = response['view_counts'] as Map<String, dynamic>?;
+    return {
+      if (counts != null)
+        for (final entry in counts.entries)
+          if (entry.value case final int count when count >= 0)
+            entry.key: count,
+    };
   }
 
   @override

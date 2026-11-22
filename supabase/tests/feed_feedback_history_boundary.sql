@@ -19,7 +19,9 @@ insert into auth.users(id,is_sso_user,is_anonymous,raw_user_meta_data)values
 insert into feed.posts(id,author_id,text,audience,language,creation_request)values
  ('68000000-0000-4000-8000-000000000003','68000000-0000-4000-8000-000000000001','Test content','public','en','[]');
 insert into recsys.deliveries(id,user_id,post_id,post_version,epoch,surface,model,embedding_model,delivered_at)values
- ('68000000-0000-4000-8000-000000000004','68000000-0000-4000-8000-000000000002','68000000-0000-4000-8000-000000000003',1,1,'direct','synthetic-test','synthetic-test',statement_timestamp()-interval '10 seconds');
+ ('68000000-0000-4000-8000-000000000004','68000000-0000-4000-8000-000000000002','68000000-0000-4000-8000-000000000003',1,1,'direct','synthetic-test','synthetic-test',statement_timestamp()-interval '10 seconds'),
+ ('68000000-0000-4000-8000-000000000008','68000000-0000-4000-8000-000000000002','68000000-0000-4000-8000-000000000003',1,1,'direct','synthetic-test','synthetic-test',statement_timestamp()-interval '10 seconds'),
+ ('68000000-0000-4000-8000-000000000009','68000000-0000-4000-8000-000000000001','68000000-0000-4000-8000-000000000003',1,1,'direct','synthetic-test','synthetic-test',statement_timestamp()-interval '10 seconds');
 
 select set_config('request.jwt.claim.sub','68000000-0000-4000-8000-000000000002',true);
 set local role authenticated;
@@ -38,11 +40,44 @@ do $$begin
 end $$;
 
 set local role authenticated;
-select public.record_feed_events('[{"event_id":"68000000-0000-4000-8000-000000000007","delivery_id":"68000000-0000-4000-8000-000000000004","kind":"impression","visible_ms":1000,"visible_fraction":0.75}]');
-select public.record_feed_events('[{"event_id":"68000000-0000-4000-8000-000000000007","delivery_id":"68000000-0000-4000-8000-000000000004","kind":"impression","visible_ms":1000,"visible_fraction":0.75}]');
+do $$
+declare
+  post constant text := '68000000-0000-4000-8000-000000000003';
+  batch constant jsonb := '[
+    {"event_id":"68000000-0000-4000-8000-000000000007","delivery_id":"68000000-0000-4000-8000-000000000004","kind":"impression","visible_ms":1000,"visible_fraction":0.75},
+    {"event_id":"68000000-0000-4000-8000-000000000010","delivery_id":"68000000-0000-4000-8000-000000000004","kind":"open_post"},
+    {"event_id":"68000000-0000-4000-8000-000000000011","delivery_id":"68000000-0000-4000-8000-000000000004","kind":"dwell","active_ms":1000}
+  ]';
+  result jsonb;
+begin
+  result := public.record_feed_events(batch);
+  if result->'accepted' is distinct from '3'::jsonb
+     or result->'view_counts'->post is distinct from '1'::jsonb then
+    raise exception 'The qualified batch did not count the view or accept attention';
+  end if;
+  result := public.record_feed_events(batch);
+  if result->'duplicates' is distinct from '3'::jsonb
+     or result->'view_counts'->post is distinct from '1'::jsonb then
+    raise exception 'An idempotent retry did not acknowledge the same view';
+  end if;
+  result := public.record_feed_events('[
+    {"event_id":"68000000-0000-4000-8000-000000000012","delivery_id":"68000000-0000-4000-8000-000000000008","kind":"impression","visible_ms":1000,"visible_fraction":0.75}
+  ]');
+  if result->'view_counts'->post is distinct from '1'::jsonb then
+    raise exception 'A new delivery counted the same account twice on the same UTC day';
+  end if;
+  perform set_config('request.jwt.claim.sub','68000000-0000-4000-8000-000000000001',true);
+  result := public.record_feed_events('[
+    {"event_id":"68000000-0000-4000-8000-000000000013","delivery_id":"68000000-0000-4000-8000-000000000009","kind":"impression","visible_ms":1000,"visible_fraction":0.75}
+  ]');
+  if result->'view_counts'->post is distinct from '1'::jsonb
+     or public.get_feed_post(post::uuid)->'view_count' is distinct from '1'::jsonb then
+    raise exception 'Viewing an owned post inflated the public counter';
+  end if;
+end $$;
 reset role;
 do $$begin
-    if(select count(*)from recsys.feedback_facts where user_id='68000000-0000-4000-8000-000000000002'and kind='impression')<>1 then
+    if(select count(*)from recsys.feedback_facts where user_id='68000000-0000-4000-8000-000000000002'and kind='impression')<>2 then
         raise exception 'Confirmed impression missing or repeated';end if;
     if exists(select 1 from recsys.feedback_facts where post_id='68000000-0000-4000-8000-000000000003'
         and context::text like '%Test content%')then raise exception 'Raw content retained in feedback journal';end if;

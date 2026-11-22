@@ -13,6 +13,7 @@ import 'package:yap_chat/router/router.gr.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 import 'feed_post_card.dart';
+import 'feed_attention_region.dart';
 import 'feed_comments_sliver.dart';
 import 'feed_comment_delivery_status.dart';
 
@@ -568,133 +569,148 @@ class _PublicationState extends State<_Publication> {
           setState(() => _replyTo = null);
         }
       },
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          CustomScrollView(
-            controller: _controller,
-            physics: PullRefresh.physics,
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            slivers: [
-              SliverToBoxAdapter(child: SizedBox(height: widget.headerHeight)),
-              const SliverPullRefreshGap(preserveOffscreenPosition: true),
-              SliverToBoxAdapter(child: card),
-              if (widget.failed)
+      child: FeedAttentionRegion(
+        actions: widget.actions,
+        visible: true,
+        visibleBounds: (_) => _commentBounds(),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            CustomScrollView(
+              controller: _controller,
+              physics: PullRefresh.physics,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
                 SliverToBoxAdapter(
-                  child: _PublicationRetry(
-                    refreshing: widget.refreshing,
-                    onPressed: widget.onRetry,
+                  child: SizedBox(height: widget.headerHeight),
+                ),
+                const SliverPullRefreshGap(preserveOffscreenPosition: true),
+                SliverToBoxAdapter(
+                  child: FeedAttentionCard(
+                    post: widget.post,
+                    opened: true,
+                    child: card,
                   ),
                 ),
-              if (comments != null)
-                FeedCommentsSliver(
-                  key: _commentList,
-                  comments: comments,
-                  timeline: widget.timeline,
-                  onReply: _reply,
-                  onRetryPublication: widget.onRetry,
-                  refreshing: widget.refreshing,
-                  postFailed: widget.failed,
-                  viewport: _readingViewport,
-                ),
-              if (comments != null)
-                ValueListenableBuilder(
-                  valueListenable: _composerHeight,
-                  builder: (_, height, _) => SliverToBoxAdapter(
-                    child: SizedBox(
-                      height:
-                          (height ?? 70 + media.viewPadding.bottom) +
-                          keyboard +
-                          12,
+                if (widget.failed)
+                  SliverToBoxAdapter(
+                    child: _PublicationRetry(
+                      refreshing: widget.refreshing,
+                      onPressed: widget.onRetry,
                     ),
                   ),
-                )
-              else
-                SliverToBoxAdapter(
-                  child: SizedBox(height: media.viewPadding.bottom),
-                ),
-            ],
-          ),
-          if (comments != null)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: keyboard,
-              child: MediaQuery(
-                data: media.copyWith(viewInsets: EdgeInsets.zero),
-                child: SizeReporter(
-                  onSizeChanged: (size) {
-                    if (mounted) _composerHeight.value = size.height;
-                  },
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ComposerReplyTransition(
-                        fadeOutInPlace: true,
-                        child: switch (_replyTo) {
-                          final target? => Padding(
-                            key: const ValueKey('feed_reply_preview'),
-                            padding: composerInsets,
-                            child: ChatGlassSurface(
-                              borderRadius: 16,
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsetsDirectional.only(
-                                        start: 12,
-                                      ),
-                                      child: Text(
-                                        context.l10n.feedReplyingTo(
-                                          target.authorName ??
-                                              context.l10n.feedUnknownAuthor,
+                if (comments != null)
+                  FeedCommentsSliver(
+                    key: _commentList,
+                    comments: comments,
+                    timeline: widget.timeline,
+                    onReply: _reply,
+                    onRetryPublication: widget.onRetry,
+                    refreshing: widget.refreshing,
+                    postFailed: widget.failed,
+                    viewport: _readingViewport,
+                  ),
+                if (comments != null)
+                  ValueListenableBuilder(
+                    valueListenable: _composerHeight,
+                    builder: (_, height, _) => SliverToBoxAdapter(
+                      child: SizedBox(
+                        height:
+                            (height ?? 70 + media.viewPadding.bottom) +
+                            keyboard +
+                            12,
+                      ),
+                    ),
+                  )
+                else
+                  SliverToBoxAdapter(
+                    child: SizedBox(height: media.viewPadding.bottom),
+                  ),
+              ],
+            ),
+            if (comments != null)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: keyboard,
+                child: MediaQuery(
+                  data: media.copyWith(viewInsets: EdgeInsets.zero),
+                  child: SizeReporter(
+                    onSizeChanged: (size) {
+                      if (mounted) _composerHeight.value = size.height;
+                    },
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ComposerReplyTransition(
+                          fadeOutInPlace: true,
+                          child: switch (_replyTo) {
+                            final target? => Padding(
+                              key: const ValueKey('feed_reply_preview'),
+                              padding: composerInsets,
+                              child: ChatGlassSurface(
+                                borderRadius: 16,
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Padding(
+                                        padding:
+                                            const EdgeInsetsDirectional.only(
+                                              start: 12,
+                                            ),
+                                        child: Text(
+                                          context.l10n.feedReplyingTo(
+                                            target.authorName ??
+                                                context.l10n.feedUnknownAuthor,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                  ),
-                                  IconButton(
-                                    tooltip: context.l10n.cancel.toLowerCase(),
-                                    icon: const Icon(Icons.close),
-                                    onPressed: () =>
-                                        setState(() => _replyTo = null),
-                                  ),
-                                ],
+                                    IconButton(
+                                      tooltip: context.l10n.cancel
+                                          .toLowerCase(),
+                                      icon: const Icon(Icons.close),
+                                      onPressed: () =>
+                                          setState(() => _replyTo = null),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
-                          null => null,
-                        },
-                      ),
-                      if (_submitError case final error?)
-                        Semantics(
-                          liveRegion: true,
-                          child: Padding(
-                            padding: composerInsets,
-                            child: Text(
-                              error,
-                              style: context.textTheme.bodySmall?.copyWith(
-                                color: context.colorScheme.error,
-                              ),
-                            ),
-                          ),
+                            null => null,
+                          },
                         ),
-                      MessageInputBar(
-                        onSend: (_) {},
-                        onSubmit: _submit,
-                        onDraftAccepted: _focus.unfocus,
-                        focusNode: _focus,
-                        showAttachmentButton: false,
-                        hintText: context.l10n.feedWriteComment,
-                        sendTooltip: context.l10n.feedSendComment,
-                      ),
-                    ],
+                        if (_submitError case final error?)
+                          Semantics(
+                            liveRegion: true,
+                            child: Padding(
+                              padding: composerInsets,
+                              child: Text(
+                                error,
+                                style: context.textTheme.bodySmall?.copyWith(
+                                  color: context.colorScheme.error,
+                                ),
+                              ),
+                            ),
+                          ),
+                        MessageInputBar(
+                          onSend: (_) {},
+                          onSubmit: _submit,
+                          onDraftAccepted: _focus.unfocus,
+                          focusNode: _focus,
+                          showAttachmentButton: false,
+                          hintText: context.l10n.feedWriteComment,
+                          sendTooltip: context.l10n.feedSendComment,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

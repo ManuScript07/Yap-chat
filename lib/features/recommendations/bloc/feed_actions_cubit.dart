@@ -8,6 +8,7 @@ import 'package:yap_chat/features/recommendations/data/feed_media_frames.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 
 import 'feed_publication_cache.dart';
+import 'feed_attention_cubit.dart';
 
 typedef FeedActionsState = ({
   Map<String, FeedFollowState> follows,
@@ -45,6 +46,14 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
        ));
 
   final IFeedPostRepository repository;
+  late final FeedAttentionCubit? attention =
+      repository is IFeedAttentionRepository
+      ? FeedAttentionCubit(
+          repository as IFeedAttentionRepository,
+          account,
+          () => active,
+        )
+      : null;
   final FeedCommentOutbox? outbox;
   final thumbnailFrames = FeedMediaFrames(maxBytes: 8 * 1024 * 1024);
   final FeedPublicationCache publicationCache;
@@ -579,6 +588,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
 
   @override
   Future<void> close() {
+    unawaited(attention?.close());
     thumbnailFrames.clear();
     publicationCache.clear();
     _hiddenComments.clear();

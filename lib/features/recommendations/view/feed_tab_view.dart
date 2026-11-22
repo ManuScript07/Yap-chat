@@ -10,6 +10,7 @@ import 'package:yap_chat/ui/ui.dart';
 
 import 'feed_post_card.dart';
 import 'feed_post_details.dart';
+import 'feed_attention_region.dart';
 
 class FeedTabView extends StatefulWidget {
   const FeedTabView({
@@ -19,6 +20,8 @@ class FeedTabView extends StatefulWidget {
     required this.headerExtent,
     required this.onHeaderScroll,
     required this.bottomPadding,
+    required this.navigationHeight,
+    required this.visibleHeaderHeight,
     required this.visible,
     required this.onUpdateLocation,
   });
@@ -28,6 +31,8 @@ class FeedTabView extends StatefulWidget {
   final double headerExtent;
   final void Function(double pixels, double delta) onHeaderScroll;
   final double bottomPadding;
+  final double navigationHeight;
+  final double Function() visibleHeaderHeight;
   final bool visible;
   final VoidCallback? onUpdateLocation;
 
@@ -141,44 +146,54 @@ class _FeedTabViewState extends State<FeedTabView>
           !state.loaded &&
           state.rows.posts.isEmpty &&
           state.failure == null,
-      builder: (context, initialLoad) => PullRefresh(
-        refreshing: initialLoad,
-        showExternalProgress: true,
-        indicatorTop: widget.headerExtent,
-        indicatorKey: const ValueKey('feed_pull_indicator'),
-        useSliverInset: true,
-        onRefresh: timeline.refresh,
-        onScroll: _onScroll,
-        child: CustomScrollView(
-          key: PageStorageKey((timeline.tab, timeline.account.generation)),
-          controller: widget.controller,
-          physics: PullRefresh.physics,
-          scrollCacheExtent: const ScrollCacheExtent.pixels(160),
-          slivers: [
-            SliverToBoxAdapter(child: SizedBox(height: widget.headerExtent)),
-            const SliverPullRefreshGap(),
-            _FeedRows(
-              timeline: timeline,
-              visible: widget.visible && !requiresLocation,
-            ),
-            BlocSelector<FeedCubit, FeedState, FeedFooter>(
-              bloc: timeline,
-              selector: (state) => state.footer,
-              builder: _footer,
-            ),
-            SliverLayoutBuilder(
-              builder: (context, constraints) {
-                // Even an empty tab must be able to scroll past the header.
-                final remaining =
-                    constraints.viewportMainAxisExtent +
-                    widget.headerExtent -
-                    constraints.precedingScrollExtent;
-                return remaining > 0
-                    ? SliverToBoxAdapter(child: SizedBox(height: remaining))
-                    : const SliverToBoxAdapter();
-              },
-            ),
-          ],
+      builder: (context, initialLoad) => FeedAttentionRegion(
+        actions: timeline.actions,
+        visible: widget.visible && !requiresLocation,
+        visibleBounds: (size) => Rect.fromLTRB(
+          0,
+          widget.visibleHeaderHeight(),
+          size.width,
+          size.height - widget.navigationHeight,
+        ),
+        child: PullRefresh(
+          refreshing: initialLoad,
+          showExternalProgress: true,
+          indicatorTop: widget.headerExtent,
+          indicatorKey: const ValueKey('feed_pull_indicator'),
+          useSliverInset: true,
+          onRefresh: timeline.refresh,
+          onScroll: _onScroll,
+          child: CustomScrollView(
+            key: PageStorageKey((timeline.tab, timeline.account.generation)),
+            controller: widget.controller,
+            physics: PullRefresh.physics,
+            scrollCacheExtent: const ScrollCacheExtent.pixels(160),
+            slivers: [
+              SliverToBoxAdapter(child: SizedBox(height: widget.headerExtent)),
+              const SliverPullRefreshGap(),
+              _FeedRows(
+                timeline: timeline,
+                visible: widget.visible && !requiresLocation,
+              ),
+              BlocSelector<FeedCubit, FeedState, FeedFooter>(
+                bloc: timeline,
+                selector: (state) => state.footer,
+                builder: _footer,
+              ),
+              SliverLayoutBuilder(
+                builder: (context, constraints) {
+                  // Even an empty tab must be able to scroll past the header.
+                  final remaining =
+                      constraints.viewportMainAxisExtent +
+                      widget.headerExtent -
+                      constraints.precedingScrollExtent;
+                  return remaining > 0
+                      ? SliverToBoxAdapter(child: SizedBox(height: remaining))
+                      : const SliverToBoxAdapter();
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -280,16 +295,19 @@ class _FeedRowsState extends State<_FeedRows> {
             rows.indexOf((key as ValueKey<String>).value),
         itemBuilder: (context, index) {
           final post = rows.posts[index];
-          return _cards[post] ??= FeedPostCard(
+          return _cards[post] ??= FeedAttentionCard(
             key: ValueKey(post.id),
             post: post,
-            timeline: timeline,
-            visible: widget.visible,
-            onOpenPost: (id) => openFeedPost(
-              this.context,
-              timeline,
-              id,
-              initial: post.id == id ? post : post.original,
+            child: FeedPostCard(
+              post: post,
+              timeline: timeline,
+              visible: widget.visible,
+              onOpenPost: (id) => openFeedPost(
+                this.context,
+                timeline,
+                id,
+                initial: post.id == id ? post : post.original,
+              ),
             ),
           );
         },

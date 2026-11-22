@@ -683,6 +683,15 @@ class FeedPostFooter extends StatelessWidget {
           active: reaction.liked,
           readOnly: compact && actions == null,
         );
+        Widget views(int count) => item(
+          Icons.visibility_outlined,
+          l10n.feedViews,
+          count,
+          null,
+          stacked: stacked,
+          readOnly: true,
+        );
+        final attention = actions?.attention;
         final row = Row(
           children: [
             Expanded(
@@ -733,14 +742,13 @@ class FeedPostFooter extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: item(
-                Icons.visibility_outlined,
-                l10n.feedViews,
-                post.viewCount,
-                null,
-                stacked: stacked,
-                readOnly: true,
-              ),
+              child: attention == null
+                  ? views(post.viewCount)
+                  : BlocSelector<FeedAttentionCubit, Map<String, int>, int>(
+                      bloc: attention,
+                      selector: (_) => attention.viewsFor(post),
+                      builder: (_, count) => views(count),
+                    ),
             ),
             if (!compact)
               SizedBox(

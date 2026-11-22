@@ -485,6 +485,10 @@ class _RecommendationsPageState extends State<RecommendationsPage>
                               onHeaderScroll: (pixels, delta) =>
                                   _updateHeader(tab, pixels, delta),
                               bottomPadding: navigationHeight + 84,
+                              navigationHeight: navigationHeight,
+                              visibleHeaderHeight: () =>
+                                  _headerExtent *
+                                  (1 - _headerHiddenFraction.value),
                               visible: tab == _selected && visible,
                               onUpdateLocation: _updatingLocation
                                   ? null
