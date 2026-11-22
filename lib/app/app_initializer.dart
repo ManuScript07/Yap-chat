@@ -116,10 +116,24 @@ class _AppInitializerState extends State<AppInitializer>
       userReportsRepository: _repositories.userReportsRepository,
       nearbyRepository: _repositories.nearbyRepository,
       feedPostSnapshots: _repositories.feedPostSnapshots,
+      feedTimelines: _repositories.feedTimelines,
       feedCommentOutbox: _repositories.feedCommentOutbox,
       talker: widget.config.talker,
     );
+    if (widget.config.feedEnabled && _repositories.feedTimelines != null) {
+      widget.config.accountSessionController.generationChanges.addListener(
+        _prepareFeedTimelines,
+      );
+      _prepareFeedTimelines();
+    }
     _prepareFirstAvatarFrames();
+  }
+
+  void _prepareFeedTimelines() {
+    final accounts = widget.config.accountSessionController;
+    _repositories.feedTimelines?.prepareRecommendations(
+      accounts.userId == null ? null : accounts.capture(),
+    );
   }
 
   void _prepareFirstAvatarFrames() {
@@ -176,6 +190,9 @@ class _AppInitializerState extends State<AppInitializer>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.config.accountSessionController.generationChanges.removeListener(
+      _prepareFeedTimelines,
+    );
     unawaited(_networkSubscription?.cancel());
     _connectionStatus.dispose();
     _releaseFirstFrame();
@@ -212,6 +229,7 @@ class _AppInitializerState extends State<AppInitializer>
                 widget.config.accountSessionController,
                 _repositories.feedRepository,
                 postSnapshots: _repositories.feedPostSnapshots,
+                timelines: _repositories.feedTimelines,
                 outbox: _repositories.feedCommentOutbox,
                 blocks: _repositories.blocklistRepository,
                 friends: friends is IFriendAccessRepository

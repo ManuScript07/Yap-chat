@@ -753,6 +753,8 @@ void main() {
             'ALTER TABLE cached_chats DROP COLUMN list_order_micros',
           );
           connection.execute('DROP TABLE feed_comment_operations');
+          connection.execute('DROP TABLE cached_feed_timeline_rows');
+          connection.execute('DROP TABLE cached_feed_timelines');
           connection.execute('PRAGMA user_version=27');
           expect(
             connection
@@ -791,7 +793,7 @@ void main() {
             connection.select('PRAGMA user_version').single['user_version'],
             db.schemaVersion,
           );
-          expect(db.schemaVersion, 34);
+          expect(db.schemaVersion, 35);
           for (final entry in tables.entries) {
             final after = _snapshot(connection, entry.key, entry.value);
             if (entry.key == 'cached_chats') {

@@ -15563,6 +15563,906 @@ class FeedCommentOperationsCompanion
   }
 }
 
+class $CachedFeedTimelinesTable extends CachedFeedTimelines
+    with TableInfo<$CachedFeedTimelinesTable, CachedFeedTimeline> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedFeedTimelinesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _ownerUserIdMeta = const VerificationMeta(
+    'ownerUserId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerUserId = GeneratedColumn<String>(
+    'owner_user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _timelineKeyMeta = const VerificationMeta(
+    'timelineKey',
+  );
+  @override
+  late final GeneratedColumn<String> timelineKey = GeneratedColumn<String>(
+    'timeline_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _loadedAtMicrosMeta = const VerificationMeta(
+    'loadedAtMicros',
+  );
+  @override
+  late final GeneratedColumn<int> loadedAtMicros = GeneratedColumn<int>(
+    'loaded_at_micros',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nextPositionMeta = const VerificationMeta(
+    'nextPosition',
+  );
+  @override
+  late final GeneratedColumn<int> nextPosition = GeneratedColumn<int>(
+    'next_position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sessionIdMeta = const VerificationMeta(
+    'sessionId',
+  );
+  @override
+  late final GeneratedColumn<String> sessionId = GeneratedColumn<String>(
+    'session_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _cursorTokenMeta = const VerificationMeta(
+    'cursorToken',
+  );
+  @override
+  late final GeneratedColumn<String> cursorToken = GeneratedColumn<String>(
+    'cursor_token',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _cursorPositionMeta = const VerificationMeta(
+    'cursorPosition',
+  );
+  @override
+  late final GeneratedColumn<int> cursorPosition = GeneratedColumn<int>(
+    'cursor_position',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _cursorExpiresAtMicrosMeta =
+      const VerificationMeta('cursorExpiresAtMicros');
+  @override
+  late final GeneratedColumn<int> cursorExpiresAtMicros = GeneratedColumn<int>(
+    'cursor_expires_at_micros',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    ownerUserId,
+    timelineKey,
+    loadedAtMicros,
+    nextPosition,
+    sessionId,
+    cursorToken,
+    cursorPosition,
+    cursorExpiresAtMicros,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_feed_timelines';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedFeedTimeline> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('owner_user_id')) {
+      context.handle(
+        _ownerUserIdMeta,
+        ownerUserId.isAcceptableOrUnknown(
+          data['owner_user_id']!,
+          _ownerUserIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerUserIdMeta);
+    }
+    if (data.containsKey('timeline_key')) {
+      context.handle(
+        _timelineKeyMeta,
+        timelineKey.isAcceptableOrUnknown(
+          data['timeline_key']!,
+          _timelineKeyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_timelineKeyMeta);
+    }
+    if (data.containsKey('loaded_at_micros')) {
+      context.handle(
+        _loadedAtMicrosMeta,
+        loadedAtMicros.isAcceptableOrUnknown(
+          data['loaded_at_micros']!,
+          _loadedAtMicrosMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_loadedAtMicrosMeta);
+    }
+    if (data.containsKey('next_position')) {
+      context.handle(
+        _nextPositionMeta,
+        nextPosition.isAcceptableOrUnknown(
+          data['next_position']!,
+          _nextPositionMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_nextPositionMeta);
+    }
+    if (data.containsKey('session_id')) {
+      context.handle(
+        _sessionIdMeta,
+        sessionId.isAcceptableOrUnknown(data['session_id']!, _sessionIdMeta),
+      );
+    }
+    if (data.containsKey('cursor_token')) {
+      context.handle(
+        _cursorTokenMeta,
+        cursorToken.isAcceptableOrUnknown(
+          data['cursor_token']!,
+          _cursorTokenMeta,
+        ),
+      );
+    }
+    if (data.containsKey('cursor_position')) {
+      context.handle(
+        _cursorPositionMeta,
+        cursorPosition.isAcceptableOrUnknown(
+          data['cursor_position']!,
+          _cursorPositionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('cursor_expires_at_micros')) {
+      context.handle(
+        _cursorExpiresAtMicrosMeta,
+        cursorExpiresAtMicros.isAcceptableOrUnknown(
+          data['cursor_expires_at_micros']!,
+          _cursorExpiresAtMicrosMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {ownerUserId, timelineKey};
+  @override
+  CachedFeedTimeline map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedFeedTimeline(
+      ownerUserId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_user_id'],
+      )!,
+      timelineKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}timeline_key'],
+      )!,
+      loadedAtMicros: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}loaded_at_micros'],
+      )!,
+      nextPosition: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}next_position'],
+      )!,
+      sessionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}session_id'],
+      ),
+      cursorToken: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cursor_token'],
+      ),
+      cursorPosition: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}cursor_position'],
+      ),
+      cursorExpiresAtMicros: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}cursor_expires_at_micros'],
+      ),
+    );
+  }
+
+  @override
+  $CachedFeedTimelinesTable createAlias(String alias) {
+    return $CachedFeedTimelinesTable(attachedDatabase, alias);
+  }
+}
+
+class CachedFeedTimeline extends DataClass
+    implements Insertable<CachedFeedTimeline> {
+  final String ownerUserId;
+  final String timelineKey;
+  final int loadedAtMicros;
+  final int nextPosition;
+  final String? sessionId;
+  final String? cursorToken;
+  final int? cursorPosition;
+  final int? cursorExpiresAtMicros;
+  const CachedFeedTimeline({
+    required this.ownerUserId,
+    required this.timelineKey,
+    required this.loadedAtMicros,
+    required this.nextPosition,
+    this.sessionId,
+    this.cursorToken,
+    this.cursorPosition,
+    this.cursorExpiresAtMicros,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['owner_user_id'] = Variable<String>(ownerUserId);
+    map['timeline_key'] = Variable<String>(timelineKey);
+    map['loaded_at_micros'] = Variable<int>(loadedAtMicros);
+    map['next_position'] = Variable<int>(nextPosition);
+    if (!nullToAbsent || sessionId != null) {
+      map['session_id'] = Variable<String>(sessionId);
+    }
+    if (!nullToAbsent || cursorToken != null) {
+      map['cursor_token'] = Variable<String>(cursorToken);
+    }
+    if (!nullToAbsent || cursorPosition != null) {
+      map['cursor_position'] = Variable<int>(cursorPosition);
+    }
+    if (!nullToAbsent || cursorExpiresAtMicros != null) {
+      map['cursor_expires_at_micros'] = Variable<int>(cursorExpiresAtMicros);
+    }
+    return map;
+  }
+
+  CachedFeedTimelinesCompanion toCompanion(bool nullToAbsent) {
+    return CachedFeedTimelinesCompanion(
+      ownerUserId: Value(ownerUserId),
+      timelineKey: Value(timelineKey),
+      loadedAtMicros: Value(loadedAtMicros),
+      nextPosition: Value(nextPosition),
+      sessionId: sessionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sessionId),
+      cursorToken: cursorToken == null && nullToAbsent
+          ? const Value.absent()
+          : Value(cursorToken),
+      cursorPosition: cursorPosition == null && nullToAbsent
+          ? const Value.absent()
+          : Value(cursorPosition),
+      cursorExpiresAtMicros: cursorExpiresAtMicros == null && nullToAbsent
+          ? const Value.absent()
+          : Value(cursorExpiresAtMicros),
+    );
+  }
+
+  factory CachedFeedTimeline.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedFeedTimeline(
+      ownerUserId: serializer.fromJson<String>(json['ownerUserId']),
+      timelineKey: serializer.fromJson<String>(json['timelineKey']),
+      loadedAtMicros: serializer.fromJson<int>(json['loadedAtMicros']),
+      nextPosition: serializer.fromJson<int>(json['nextPosition']),
+      sessionId: serializer.fromJson<String?>(json['sessionId']),
+      cursorToken: serializer.fromJson<String?>(json['cursorToken']),
+      cursorPosition: serializer.fromJson<int?>(json['cursorPosition']),
+      cursorExpiresAtMicros: serializer.fromJson<int?>(
+        json['cursorExpiresAtMicros'],
+      ),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'ownerUserId': serializer.toJson<String>(ownerUserId),
+      'timelineKey': serializer.toJson<String>(timelineKey),
+      'loadedAtMicros': serializer.toJson<int>(loadedAtMicros),
+      'nextPosition': serializer.toJson<int>(nextPosition),
+      'sessionId': serializer.toJson<String?>(sessionId),
+      'cursorToken': serializer.toJson<String?>(cursorToken),
+      'cursorPosition': serializer.toJson<int?>(cursorPosition),
+      'cursorExpiresAtMicros': serializer.toJson<int?>(cursorExpiresAtMicros),
+    };
+  }
+
+  CachedFeedTimeline copyWith({
+    String? ownerUserId,
+    String? timelineKey,
+    int? loadedAtMicros,
+    int? nextPosition,
+    Value<String?> sessionId = const Value.absent(),
+    Value<String?> cursorToken = const Value.absent(),
+    Value<int?> cursorPosition = const Value.absent(),
+    Value<int?> cursorExpiresAtMicros = const Value.absent(),
+  }) => CachedFeedTimeline(
+    ownerUserId: ownerUserId ?? this.ownerUserId,
+    timelineKey: timelineKey ?? this.timelineKey,
+    loadedAtMicros: loadedAtMicros ?? this.loadedAtMicros,
+    nextPosition: nextPosition ?? this.nextPosition,
+    sessionId: sessionId.present ? sessionId.value : this.sessionId,
+    cursorToken: cursorToken.present ? cursorToken.value : this.cursorToken,
+    cursorPosition: cursorPosition.present
+        ? cursorPosition.value
+        : this.cursorPosition,
+    cursorExpiresAtMicros: cursorExpiresAtMicros.present
+        ? cursorExpiresAtMicros.value
+        : this.cursorExpiresAtMicros,
+  );
+  CachedFeedTimeline copyWithCompanion(CachedFeedTimelinesCompanion data) {
+    return CachedFeedTimeline(
+      ownerUserId: data.ownerUserId.present
+          ? data.ownerUserId.value
+          : this.ownerUserId,
+      timelineKey: data.timelineKey.present
+          ? data.timelineKey.value
+          : this.timelineKey,
+      loadedAtMicros: data.loadedAtMicros.present
+          ? data.loadedAtMicros.value
+          : this.loadedAtMicros,
+      nextPosition: data.nextPosition.present
+          ? data.nextPosition.value
+          : this.nextPosition,
+      sessionId: data.sessionId.present ? data.sessionId.value : this.sessionId,
+      cursorToken: data.cursorToken.present
+          ? data.cursorToken.value
+          : this.cursorToken,
+      cursorPosition: data.cursorPosition.present
+          ? data.cursorPosition.value
+          : this.cursorPosition,
+      cursorExpiresAtMicros: data.cursorExpiresAtMicros.present
+          ? data.cursorExpiresAtMicros.value
+          : this.cursorExpiresAtMicros,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedFeedTimeline(')
+          ..write('ownerUserId: $ownerUserId, ')
+          ..write('timelineKey: $timelineKey, ')
+          ..write('loadedAtMicros: $loadedAtMicros, ')
+          ..write('nextPosition: $nextPosition, ')
+          ..write('sessionId: $sessionId, ')
+          ..write('cursorToken: $cursorToken, ')
+          ..write('cursorPosition: $cursorPosition, ')
+          ..write('cursorExpiresAtMicros: $cursorExpiresAtMicros')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    ownerUserId,
+    timelineKey,
+    loadedAtMicros,
+    nextPosition,
+    sessionId,
+    cursorToken,
+    cursorPosition,
+    cursorExpiresAtMicros,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedFeedTimeline &&
+          other.ownerUserId == this.ownerUserId &&
+          other.timelineKey == this.timelineKey &&
+          other.loadedAtMicros == this.loadedAtMicros &&
+          other.nextPosition == this.nextPosition &&
+          other.sessionId == this.sessionId &&
+          other.cursorToken == this.cursorToken &&
+          other.cursorPosition == this.cursorPosition &&
+          other.cursorExpiresAtMicros == this.cursorExpiresAtMicros);
+}
+
+class CachedFeedTimelinesCompanion extends UpdateCompanion<CachedFeedTimeline> {
+  final Value<String> ownerUserId;
+  final Value<String> timelineKey;
+  final Value<int> loadedAtMicros;
+  final Value<int> nextPosition;
+  final Value<String?> sessionId;
+  final Value<String?> cursorToken;
+  final Value<int?> cursorPosition;
+  final Value<int?> cursorExpiresAtMicros;
+  final Value<int> rowid;
+  const CachedFeedTimelinesCompanion({
+    this.ownerUserId = const Value.absent(),
+    this.timelineKey = const Value.absent(),
+    this.loadedAtMicros = const Value.absent(),
+    this.nextPosition = const Value.absent(),
+    this.sessionId = const Value.absent(),
+    this.cursorToken = const Value.absent(),
+    this.cursorPosition = const Value.absent(),
+    this.cursorExpiresAtMicros = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedFeedTimelinesCompanion.insert({
+    required String ownerUserId,
+    required String timelineKey,
+    required int loadedAtMicros,
+    required int nextPosition,
+    this.sessionId = const Value.absent(),
+    this.cursorToken = const Value.absent(),
+    this.cursorPosition = const Value.absent(),
+    this.cursorExpiresAtMicros = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : ownerUserId = Value(ownerUserId),
+       timelineKey = Value(timelineKey),
+       loadedAtMicros = Value(loadedAtMicros),
+       nextPosition = Value(nextPosition);
+  static Insertable<CachedFeedTimeline> custom({
+    Expression<String>? ownerUserId,
+    Expression<String>? timelineKey,
+    Expression<int>? loadedAtMicros,
+    Expression<int>? nextPosition,
+    Expression<String>? sessionId,
+    Expression<String>? cursorToken,
+    Expression<int>? cursorPosition,
+    Expression<int>? cursorExpiresAtMicros,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (ownerUserId != null) 'owner_user_id': ownerUserId,
+      if (timelineKey != null) 'timeline_key': timelineKey,
+      if (loadedAtMicros != null) 'loaded_at_micros': loadedAtMicros,
+      if (nextPosition != null) 'next_position': nextPosition,
+      if (sessionId != null) 'session_id': sessionId,
+      if (cursorToken != null) 'cursor_token': cursorToken,
+      if (cursorPosition != null) 'cursor_position': cursorPosition,
+      if (cursorExpiresAtMicros != null)
+        'cursor_expires_at_micros': cursorExpiresAtMicros,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedFeedTimelinesCompanion copyWith({
+    Value<String>? ownerUserId,
+    Value<String>? timelineKey,
+    Value<int>? loadedAtMicros,
+    Value<int>? nextPosition,
+    Value<String?>? sessionId,
+    Value<String?>? cursorToken,
+    Value<int?>? cursorPosition,
+    Value<int?>? cursorExpiresAtMicros,
+    Value<int>? rowid,
+  }) {
+    return CachedFeedTimelinesCompanion(
+      ownerUserId: ownerUserId ?? this.ownerUserId,
+      timelineKey: timelineKey ?? this.timelineKey,
+      loadedAtMicros: loadedAtMicros ?? this.loadedAtMicros,
+      nextPosition: nextPosition ?? this.nextPosition,
+      sessionId: sessionId ?? this.sessionId,
+      cursorToken: cursorToken ?? this.cursorToken,
+      cursorPosition: cursorPosition ?? this.cursorPosition,
+      cursorExpiresAtMicros:
+          cursorExpiresAtMicros ?? this.cursorExpiresAtMicros,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (ownerUserId.present) {
+      map['owner_user_id'] = Variable<String>(ownerUserId.value);
+    }
+    if (timelineKey.present) {
+      map['timeline_key'] = Variable<String>(timelineKey.value);
+    }
+    if (loadedAtMicros.present) {
+      map['loaded_at_micros'] = Variable<int>(loadedAtMicros.value);
+    }
+    if (nextPosition.present) {
+      map['next_position'] = Variable<int>(nextPosition.value);
+    }
+    if (sessionId.present) {
+      map['session_id'] = Variable<String>(sessionId.value);
+    }
+    if (cursorToken.present) {
+      map['cursor_token'] = Variable<String>(cursorToken.value);
+    }
+    if (cursorPosition.present) {
+      map['cursor_position'] = Variable<int>(cursorPosition.value);
+    }
+    if (cursorExpiresAtMicros.present) {
+      map['cursor_expires_at_micros'] = Variable<int>(
+        cursorExpiresAtMicros.value,
+      );
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedFeedTimelinesCompanion(')
+          ..write('ownerUserId: $ownerUserId, ')
+          ..write('timelineKey: $timelineKey, ')
+          ..write('loadedAtMicros: $loadedAtMicros, ')
+          ..write('nextPosition: $nextPosition, ')
+          ..write('sessionId: $sessionId, ')
+          ..write('cursorToken: $cursorToken, ')
+          ..write('cursorPosition: $cursorPosition, ')
+          ..write('cursorExpiresAtMicros: $cursorExpiresAtMicros, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $CachedFeedTimelineRowsTable extends CachedFeedTimelineRows
+    with TableInfo<$CachedFeedTimelineRowsTable, CachedFeedTimelineRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedFeedTimelineRowsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _ownerUserIdMeta = const VerificationMeta(
+    'ownerUserId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerUserId = GeneratedColumn<String>(
+    'owner_user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _timelineKeyMeta = const VerificationMeta(
+    'timelineKey',
+  );
+  @override
+  late final GeneratedColumn<String> timelineKey = GeneratedColumn<String>(
+    'timeline_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    ownerUserId,
+    timelineKey,
+    position,
+    payload,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_feed_timeline_rows';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedFeedTimelineRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('owner_user_id')) {
+      context.handle(
+        _ownerUserIdMeta,
+        ownerUserId.isAcceptableOrUnknown(
+          data['owner_user_id']!,
+          _ownerUserIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerUserIdMeta);
+    }
+    if (data.containsKey('timeline_key')) {
+      context.handle(
+        _timelineKeyMeta,
+        timelineKey.isAcceptableOrUnknown(
+          data['timeline_key']!,
+          _timelineKeyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_timelineKeyMeta);
+    }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_positionMeta);
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {ownerUserId, timelineKey, position};
+  @override
+  CachedFeedTimelineRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedFeedTimelineRow(
+      ownerUserId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_user_id'],
+      )!,
+      timelineKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}timeline_key'],
+      )!,
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedFeedTimelineRowsTable createAlias(String alias) {
+    return $CachedFeedTimelineRowsTable(attachedDatabase, alias);
+  }
+}
+
+class CachedFeedTimelineRow extends DataClass
+    implements Insertable<CachedFeedTimelineRow> {
+  final String ownerUserId;
+  final String timelineKey;
+  final int position;
+  final String payload;
+  const CachedFeedTimelineRow({
+    required this.ownerUserId,
+    required this.timelineKey,
+    required this.position,
+    required this.payload,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['owner_user_id'] = Variable<String>(ownerUserId);
+    map['timeline_key'] = Variable<String>(timelineKey);
+    map['position'] = Variable<int>(position);
+    map['payload'] = Variable<String>(payload);
+    return map;
+  }
+
+  CachedFeedTimelineRowsCompanion toCompanion(bool nullToAbsent) {
+    return CachedFeedTimelineRowsCompanion(
+      ownerUserId: Value(ownerUserId),
+      timelineKey: Value(timelineKey),
+      position: Value(position),
+      payload: Value(payload),
+    );
+  }
+
+  factory CachedFeedTimelineRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedFeedTimelineRow(
+      ownerUserId: serializer.fromJson<String>(json['ownerUserId']),
+      timelineKey: serializer.fromJson<String>(json['timelineKey']),
+      position: serializer.fromJson<int>(json['position']),
+      payload: serializer.fromJson<String>(json['payload']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'ownerUserId': serializer.toJson<String>(ownerUserId),
+      'timelineKey': serializer.toJson<String>(timelineKey),
+      'position': serializer.toJson<int>(position),
+      'payload': serializer.toJson<String>(payload),
+    };
+  }
+
+  CachedFeedTimelineRow copyWith({
+    String? ownerUserId,
+    String? timelineKey,
+    int? position,
+    String? payload,
+  }) => CachedFeedTimelineRow(
+    ownerUserId: ownerUserId ?? this.ownerUserId,
+    timelineKey: timelineKey ?? this.timelineKey,
+    position: position ?? this.position,
+    payload: payload ?? this.payload,
+  );
+  CachedFeedTimelineRow copyWithCompanion(
+    CachedFeedTimelineRowsCompanion data,
+  ) {
+    return CachedFeedTimelineRow(
+      ownerUserId: data.ownerUserId.present
+          ? data.ownerUserId.value
+          : this.ownerUserId,
+      timelineKey: data.timelineKey.present
+          ? data.timelineKey.value
+          : this.timelineKey,
+      position: data.position.present ? data.position.value : this.position,
+      payload: data.payload.present ? data.payload.value : this.payload,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedFeedTimelineRow(')
+          ..write('ownerUserId: $ownerUserId, ')
+          ..write('timelineKey: $timelineKey, ')
+          ..write('position: $position, ')
+          ..write('payload: $payload')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(ownerUserId, timelineKey, position, payload);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedFeedTimelineRow &&
+          other.ownerUserId == this.ownerUserId &&
+          other.timelineKey == this.timelineKey &&
+          other.position == this.position &&
+          other.payload == this.payload);
+}
+
+class CachedFeedTimelineRowsCompanion
+    extends UpdateCompanion<CachedFeedTimelineRow> {
+  final Value<String> ownerUserId;
+  final Value<String> timelineKey;
+  final Value<int> position;
+  final Value<String> payload;
+  final Value<int> rowid;
+  const CachedFeedTimelineRowsCompanion({
+    this.ownerUserId = const Value.absent(),
+    this.timelineKey = const Value.absent(),
+    this.position = const Value.absent(),
+    this.payload = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedFeedTimelineRowsCompanion.insert({
+    required String ownerUserId,
+    required String timelineKey,
+    required int position,
+    required String payload,
+    this.rowid = const Value.absent(),
+  }) : ownerUserId = Value(ownerUserId),
+       timelineKey = Value(timelineKey),
+       position = Value(position),
+       payload = Value(payload);
+  static Insertable<CachedFeedTimelineRow> custom({
+    Expression<String>? ownerUserId,
+    Expression<String>? timelineKey,
+    Expression<int>? position,
+    Expression<String>? payload,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (ownerUserId != null) 'owner_user_id': ownerUserId,
+      if (timelineKey != null) 'timeline_key': timelineKey,
+      if (position != null) 'position': position,
+      if (payload != null) 'payload': payload,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedFeedTimelineRowsCompanion copyWith({
+    Value<String>? ownerUserId,
+    Value<String>? timelineKey,
+    Value<int>? position,
+    Value<String>? payload,
+    Value<int>? rowid,
+  }) {
+    return CachedFeedTimelineRowsCompanion(
+      ownerUserId: ownerUserId ?? this.ownerUserId,
+      timelineKey: timelineKey ?? this.timelineKey,
+      position: position ?? this.position,
+      payload: payload ?? this.payload,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (ownerUserId.present) {
+      map['owner_user_id'] = Variable<String>(ownerUserId.value);
+    }
+    if (timelineKey.present) {
+      map['timeline_key'] = Variable<String>(timelineKey.value);
+    }
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedFeedTimelineRowsCompanion(')
+          ..write('ownerUserId: $ownerUserId, ')
+          ..write('timelineKey: $timelineKey, ')
+          ..write('position: $position, ')
+          ..write('payload: $payload, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -15616,6 +16516,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $CachedFeedCommentSnapshotsTable(this);
   late final $FeedCommentOperationsTable feedCommentOperations =
       $FeedCommentOperationsTable(this);
+  late final $CachedFeedTimelinesTable cachedFeedTimelines =
+      $CachedFeedTimelinesTable(this);
+  late final $CachedFeedTimelineRowsTable cachedFeedTimelineRows =
+      $CachedFeedTimelineRowsTable(this);
   late final Index feedCommentOutboxDue = Index(
     'feed_comment_outbox_due',
     'CREATE INDEX IF NOT EXISTS feed_comment_outbox_due ON feed_comment_operations (owner_user_id, next_attempt_at, created_at, id) WHERE next_attempt_at IS NOT NULL',
@@ -15656,6 +16560,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     cachedFeedPostSnapshots,
     cachedFeedCommentSnapshots,
     feedCommentOperations,
+    cachedFeedTimelines,
+    cachedFeedTimelineRows,
     feedCommentOutboxDue,
     feedCommentOutboxPost,
   ];
@@ -23868,6 +24774,520 @@ typedef $$FeedCommentOperationsTableProcessedTableManager =
       FeedCommentOperation,
       PrefetchHooks Function()
     >;
+typedef $$CachedFeedTimelinesTableCreateCompanionBuilder =
+    CachedFeedTimelinesCompanion Function({
+      required String ownerUserId,
+      required String timelineKey,
+      required int loadedAtMicros,
+      required int nextPosition,
+      Value<String?> sessionId,
+      Value<String?> cursorToken,
+      Value<int?> cursorPosition,
+      Value<int?> cursorExpiresAtMicros,
+      Value<int> rowid,
+    });
+typedef $$CachedFeedTimelinesTableUpdateCompanionBuilder =
+    CachedFeedTimelinesCompanion Function({
+      Value<String> ownerUserId,
+      Value<String> timelineKey,
+      Value<int> loadedAtMicros,
+      Value<int> nextPosition,
+      Value<String?> sessionId,
+      Value<String?> cursorToken,
+      Value<int?> cursorPosition,
+      Value<int?> cursorExpiresAtMicros,
+      Value<int> rowid,
+    });
+
+class $$CachedFeedTimelinesTableFilterComposer
+    extends Composer<_$AppDatabase, $CachedFeedTimelinesTable> {
+  $$CachedFeedTimelinesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get timelineKey => $composableBuilder(
+    column: $table.timelineKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get loadedAtMicros => $composableBuilder(
+    column: $table.loadedAtMicros,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get nextPosition => $composableBuilder(
+    column: $table.nextPosition,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sessionId => $composableBuilder(
+    column: $table.sessionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get cursorToken => $composableBuilder(
+    column: $table.cursorToken,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get cursorPosition => $composableBuilder(
+    column: $table.cursorPosition,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get cursorExpiresAtMicros => $composableBuilder(
+    column: $table.cursorExpiresAtMicros,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedFeedTimelinesTableOrderingComposer
+    extends Composer<_$AppDatabase, $CachedFeedTimelinesTable> {
+  $$CachedFeedTimelinesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get timelineKey => $composableBuilder(
+    column: $table.timelineKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get loadedAtMicros => $composableBuilder(
+    column: $table.loadedAtMicros,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get nextPosition => $composableBuilder(
+    column: $table.nextPosition,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sessionId => $composableBuilder(
+    column: $table.sessionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get cursorToken => $composableBuilder(
+    column: $table.cursorToken,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get cursorPosition => $composableBuilder(
+    column: $table.cursorPosition,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get cursorExpiresAtMicros => $composableBuilder(
+    column: $table.cursorExpiresAtMicros,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedFeedTimelinesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CachedFeedTimelinesTable> {
+  $$CachedFeedTimelinesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get timelineKey => $composableBuilder(
+    column: $table.timelineKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get loadedAtMicros => $composableBuilder(
+    column: $table.loadedAtMicros,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get nextPosition => $composableBuilder(
+    column: $table.nextPosition,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sessionId =>
+      $composableBuilder(column: $table.sessionId, builder: (column) => column);
+
+  GeneratedColumn<String> get cursorToken => $composableBuilder(
+    column: $table.cursorToken,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get cursorPosition => $composableBuilder(
+    column: $table.cursorPosition,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get cursorExpiresAtMicros => $composableBuilder(
+    column: $table.cursorExpiresAtMicros,
+    builder: (column) => column,
+  );
+}
+
+class $$CachedFeedTimelinesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CachedFeedTimelinesTable,
+          CachedFeedTimeline,
+          $$CachedFeedTimelinesTableFilterComposer,
+          $$CachedFeedTimelinesTableOrderingComposer,
+          $$CachedFeedTimelinesTableAnnotationComposer,
+          $$CachedFeedTimelinesTableCreateCompanionBuilder,
+          $$CachedFeedTimelinesTableUpdateCompanionBuilder,
+          (
+            CachedFeedTimeline,
+            BaseReferences<
+              _$AppDatabase,
+              $CachedFeedTimelinesTable,
+              CachedFeedTimeline
+            >,
+          ),
+          CachedFeedTimeline,
+          PrefetchHooks Function()
+        > {
+  $$CachedFeedTimelinesTableTableManager(
+    _$AppDatabase db,
+    $CachedFeedTimelinesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedFeedTimelinesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CachedFeedTimelinesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$CachedFeedTimelinesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> ownerUserId = const Value.absent(),
+                Value<String> timelineKey = const Value.absent(),
+                Value<int> loadedAtMicros = const Value.absent(),
+                Value<int> nextPosition = const Value.absent(),
+                Value<String?> sessionId = const Value.absent(),
+                Value<String?> cursorToken = const Value.absent(),
+                Value<int?> cursorPosition = const Value.absent(),
+                Value<int?> cursorExpiresAtMicros = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedFeedTimelinesCompanion(
+                ownerUserId: ownerUserId,
+                timelineKey: timelineKey,
+                loadedAtMicros: loadedAtMicros,
+                nextPosition: nextPosition,
+                sessionId: sessionId,
+                cursorToken: cursorToken,
+                cursorPosition: cursorPosition,
+                cursorExpiresAtMicros: cursorExpiresAtMicros,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String ownerUserId,
+                required String timelineKey,
+                required int loadedAtMicros,
+                required int nextPosition,
+                Value<String?> sessionId = const Value.absent(),
+                Value<String?> cursorToken = const Value.absent(),
+                Value<int?> cursorPosition = const Value.absent(),
+                Value<int?> cursorExpiresAtMicros = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedFeedTimelinesCompanion.insert(
+                ownerUserId: ownerUserId,
+                timelineKey: timelineKey,
+                loadedAtMicros: loadedAtMicros,
+                nextPosition: nextPosition,
+                sessionId: sessionId,
+                cursorToken: cursorToken,
+                cursorPosition: cursorPosition,
+                cursorExpiresAtMicros: cursorExpiresAtMicros,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$CachedFeedTimelinesTable, CachedFeedTimeline>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $CachedFeedTimelinesTable,
+                    CachedFeedTimeline
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedFeedTimelinesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CachedFeedTimelinesTable,
+      CachedFeedTimeline,
+      $$CachedFeedTimelinesTableFilterComposer,
+      $$CachedFeedTimelinesTableOrderingComposer,
+      $$CachedFeedTimelinesTableAnnotationComposer,
+      $$CachedFeedTimelinesTableCreateCompanionBuilder,
+      $$CachedFeedTimelinesTableUpdateCompanionBuilder,
+      (
+        CachedFeedTimeline,
+        BaseReferences<
+          _$AppDatabase,
+          $CachedFeedTimelinesTable,
+          CachedFeedTimeline
+        >,
+      ),
+      CachedFeedTimeline,
+      PrefetchHooks Function()
+    >;
+typedef $$CachedFeedTimelineRowsTableCreateCompanionBuilder =
+    CachedFeedTimelineRowsCompanion Function({
+      required String ownerUserId,
+      required String timelineKey,
+      required int position,
+      required String payload,
+      Value<int> rowid,
+    });
+typedef $$CachedFeedTimelineRowsTableUpdateCompanionBuilder =
+    CachedFeedTimelineRowsCompanion Function({
+      Value<String> ownerUserId,
+      Value<String> timelineKey,
+      Value<int> position,
+      Value<String> payload,
+      Value<int> rowid,
+    });
+
+class $$CachedFeedTimelineRowsTableFilterComposer
+    extends Composer<_$AppDatabase, $CachedFeedTimelineRowsTable> {
+  $$CachedFeedTimelineRowsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get timelineKey => $composableBuilder(
+    column: $table.timelineKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedFeedTimelineRowsTableOrderingComposer
+    extends Composer<_$AppDatabase, $CachedFeedTimelineRowsTable> {
+  $$CachedFeedTimelineRowsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get timelineKey => $composableBuilder(
+    column: $table.timelineKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedFeedTimelineRowsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CachedFeedTimelineRowsTable> {
+  $$CachedFeedTimelineRowsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get timelineKey => $composableBuilder(
+    column: $table.timelineKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+}
+
+class $$CachedFeedTimelineRowsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CachedFeedTimelineRowsTable,
+          CachedFeedTimelineRow,
+          $$CachedFeedTimelineRowsTableFilterComposer,
+          $$CachedFeedTimelineRowsTableOrderingComposer,
+          $$CachedFeedTimelineRowsTableAnnotationComposer,
+          $$CachedFeedTimelineRowsTableCreateCompanionBuilder,
+          $$CachedFeedTimelineRowsTableUpdateCompanionBuilder,
+          (
+            CachedFeedTimelineRow,
+            BaseReferences<
+              _$AppDatabase,
+              $CachedFeedTimelineRowsTable,
+              CachedFeedTimelineRow
+            >,
+          ),
+          CachedFeedTimelineRow,
+          PrefetchHooks Function()
+        > {
+  $$CachedFeedTimelineRowsTableTableManager(
+    _$AppDatabase db,
+    $CachedFeedTimelineRowsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedFeedTimelineRowsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$CachedFeedTimelineRowsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$CachedFeedTimelineRowsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> ownerUserId = const Value.absent(),
+                Value<String> timelineKey = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<String> payload = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedFeedTimelineRowsCompanion(
+                ownerUserId: ownerUserId,
+                timelineKey: timelineKey,
+                position: position,
+                payload: payload,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String ownerUserId,
+                required String timelineKey,
+                required int position,
+                required String payload,
+                Value<int> rowid = const Value.absent(),
+              }) => CachedFeedTimelineRowsCompanion.insert(
+                ownerUserId: ownerUserId,
+                timelineKey: timelineKey,
+                position: position,
+                payload: payload,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $CachedFeedTimelineRowsTable,
+                    CachedFeedTimelineRow
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $CachedFeedTimelineRowsTable,
+                    CachedFeedTimelineRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedFeedTimelineRowsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CachedFeedTimelineRowsTable,
+      CachedFeedTimelineRow,
+      $$CachedFeedTimelineRowsTableFilterComposer,
+      $$CachedFeedTimelineRowsTableOrderingComposer,
+      $$CachedFeedTimelineRowsTableAnnotationComposer,
+      $$CachedFeedTimelineRowsTableCreateCompanionBuilder,
+      $$CachedFeedTimelineRowsTableUpdateCompanionBuilder,
+      (
+        CachedFeedTimelineRow,
+        BaseReferences<
+          _$AppDatabase,
+          $CachedFeedTimelineRowsTable,
+          CachedFeedTimelineRow
+        >,
+      ),
+      CachedFeedTimelineRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -23972,4 +25392,11 @@ class $AppDatabaseManager {
       );
   $$FeedCommentOperationsTableTableManager get feedCommentOperations =>
       $$FeedCommentOperationsTableTableManager(_db, _db.feedCommentOperations);
+  $$CachedFeedTimelinesTableTableManager get cachedFeedTimelines =>
+      $$CachedFeedTimelinesTableTableManager(_db, _db.cachedFeedTimelines);
+  $$CachedFeedTimelineRowsTableTableManager get cachedFeedTimelineRows =>
+      $$CachedFeedTimelineRowsTableTableManager(
+        _db,
+        _db.cachedFeedTimelineRows,
+      );
 }

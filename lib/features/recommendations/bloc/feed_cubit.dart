@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:yap_chat/core/services/services.dart';
@@ -10,23 +12,59 @@ import 'feed_actions_cubit.dart';
 /// new work, and a refresh supersedes any in-flight continuation.
 class FeedCubit extends Cubit<FeedState> {
   FeedCubit({
-    required this.tab,
+    required FeedTab tab,
+    required IFeedRepository repository,
+    required bool Function() isCurrentAccount,
+    required AccountSessionSnapshot account,
+    FeedActionsCubit? actions,
+    FeedTimelineStore? store,
+    FutureOr<FeedTimelineSnapshot?>? cached,
+    DateTime Function()? now,
+  }) : this.timeline(
+         (cursor) => repository.fetch(tab, account: account, cursor: cursor),
+         cacheKey: FeedTimelineStore.recommendationKey(tab),
+         tab: tab,
+         repository: repository,
+         isCurrentAccount: isCurrentAccount,
+         account: account,
+         actions: actions,
+         store: store,
+         cached: cached,
+         now: now,
+       );
+
+  FeedCubit.timeline(
+    this._fetch, {
+    required this.cacheKey,
     required this.repository,
     required this.isCurrentAccount,
     required this.account,
+    this.tab,
     this.actions,
+    this.store,
+    FutureOr<FeedTimelineSnapshot?>? cached,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now,
-       super(const FeedState());
+       super(const FeedState()) {
+    if (cached is Future<FeedTimelineSnapshot?>) {
+      _restoring = cached.then(_restore).whenComplete(() => _restoring = null);
+    } else {
+      _restore(cached);
+    }
+  }
 
   static const _freshFor = Duration(minutes: 1);
   static const _refreshCooldown = Duration(seconds: 2);
   static const _emptyPageBudget = 3;
 
-  final FeedTab tab;
+  final String cacheKey;
+  final FeedTab? tab;
+  bool get locationBound => tab == FeedTab.nearby;
   final IFeedRepository repository;
+  final Future<FeedPageResult> Function(FeedCursor? cursor) _fetch;
   final AccountSessionSnapshot account;
   final FeedActionsCubit? actions;
+  final FeedTimelineStore? store;
   final bool Function() isCurrentAccount;
   final DateTime Function() _now;
   final _posts = <FeedPost>[];
@@ -42,6 +80,10 @@ class FeedCubit extends Cubit<FeedState> {
   DateTime? _lastRefresh;
   Future<void>? _refresh;
   Future<void>? _append;
+  Future<void>? _restoring;
+  Timer? _restoredExpiry;
+  DateTime? _restoredUntil;
+  Set<String> _restoredIds = const {};
   Object? _failure;
   bool _failedRefresh = false;
   bool _active = false;
@@ -50,6 +92,7 @@ class FeedCubit extends Cubit<FeedState> {
   bool _serverRequiresLocation = false;
   bool _restart = false;
   bool _refreshOnReturn = false;
+  bool _persistContinuation = true;
   int _generation = 0;
 
   bool get _canContinue => _cursor != null || _restart;
@@ -99,6 +142,15 @@ class FeedCubit extends Cubit<FeedState> {
   Future<void> activate({required bool atTop}) {
     if (isClosed) return Future.value();
     _active = true;
+    if (_restoring case final pending?) {
+      return pending.then((_) => _refreshWhenActive(atTop));
+    }
+    return _refreshWhenActive(atTop);
+  }
+
+  Future<void> _refreshWhenActive(bool atTop) {
+    if (!_canStart) return Future.value();
+    _expireRestoredRows();
     final headLoadedAt = _headLoadedAt;
     if (_refreshOnReturn ||
         !_loaded && _failure == null ||
@@ -113,6 +165,9 @@ class FeedCubit extends Cubit<FeedState> {
 
   Future<void> refresh({bool force = false}) {
     if (!_canStart) return Future.value();
+    if (_restoring case final pending?) {
+      return pending.then((_) => refresh(force: force));
+    }
     final pending = _refresh;
     if (pending != null) return pending;
     final now = _now();
@@ -193,22 +248,29 @@ class FeedCubit extends Cubit<FeedState> {
     required bool startsAtHead,
   }) async {
     var cursor = startsAtHead ? null : _cursor;
+    final previousCursor = cursor;
     var replaceRows = replacing;
     var restarted = startsAtHead;
+    if (startsAtHead && !replacing) _persistContinuation = false;
     for (var request = 0; request < _emptyPageBudget; request++) {
       final FeedPageResult page;
       final accessVersion = actions?.projectionVersion;
       try {
-        page = await repository.fetch(tab, account: account, cursor: cursor);
+        page = await _fetch(cursor);
       } catch (error) {
         if (!_isCurrent(generation)) return;
-        if (error == FeedFailure.sessionInvalidated) _clearRows();
+        if (error == FeedFailure.sessionInvalidated ||
+            error == FeedFailure.accessDenied) {
+          _clearRows();
+          _removeSnapshot();
+        }
         if ((error == FeedFailure.sessionExpired ||
                 error == FeedFailure.sessionInvalidated) &&
             !restarted) {
           restarted = true;
           cursor = null;
           _restart = true;
+          _persistContinuation = false;
           if (_active) continue;
         }
         if (error is StaleAccountSessionException ||
@@ -217,7 +279,7 @@ class FeedCubit extends Cubit<FeedState> {
           _cursor = null;
           _restart = false;
         }
-        if (error == FeedFailure.locationRequired && tab == FeedTab.nearby) {
+        if (error == FeedFailure.locationRequired && locationBound) {
           _serverRequiresLocation = true;
           _restricted = true;
           _cursor = null;
@@ -252,11 +314,96 @@ class FeedCubit extends Cubit<FeedState> {
         cursor = _cursor;
         continue;
       }
+      final previousLength = _posts.length;
       final changed = _apply(page.posts, replace: replaceRows);
+      if (replaceRows) {
+        _clearRestoreExpiry();
+        _persistContinuation = true;
+        _saveSnapshot(generation, _rows.posts);
+      } else if (_persistContinuation &&
+          previousCursor != null &&
+          (changed ||
+              _cursor == null ||
+              !_active ||
+              request + 1 == _emptyPageBudget)) {
+        _saveSnapshot(
+          generation,
+          _rows.posts.skip(previousLength),
+          after: previousCursor,
+        );
+      }
       replaceRows = false;
       if (changed || _cursor == null || !_active) return;
       cursor = _cursor;
     }
+  }
+
+  void _restore(FeedTimelineSnapshot? snapshot) {
+    if (snapshot == null || !isCurrentAccount() || isClosed) return;
+    final expiresAt = snapshot.loadedAt.add(FeedTimelineStore.offlineLifetime);
+    final remaining = expiresAt.difference(_now());
+    if (remaining <= Duration.zero) return;
+    actions?.observeCachedPosts(snapshot.posts);
+    _apply(snapshot.posts, replace: true);
+    _loaded = true;
+    _headLoadedAt = snapshot.loadedAt;
+    if (!_restricted) {
+      _cursor = snapshot.cursor;
+      _expiresAt = snapshot.cursorExpiresAt;
+    }
+    _refreshOnReturn = true;
+    if (_posts.isNotEmpty) {
+      _restoredIds = _indexes.keys.toSet();
+      _restoredUntil = expiresAt;
+      _restoredExpiry = Timer(remaining, _expireRestoredRows);
+    }
+    _publish();
+  }
+
+  void _expireRestoredRows() {
+    final expiry = _restoredUntil;
+    if (expiry == null || _now().isBefore(expiry)) return;
+    final ids = _restoredIds;
+    _clearRestoreExpiry();
+    hidePosts(ids);
+  }
+
+  void _clearRestoreExpiry() {
+    _restoredExpiry?.cancel();
+    _restoredExpiry = null;
+    _restoredUntil = null;
+    _restoredIds = const {};
+  }
+
+  void _saveSnapshot(
+    int generation,
+    Iterable<FeedPost> posts, {
+    FeedCursor? after,
+  }) {
+    final cache = store;
+    final loadedAt = _headLoadedAt;
+    if (cache == null || loadedAt == null) return;
+    final snapshot = (
+      posts: posts.take(FeedTimelineStore.maximumRows).toList(growable: false),
+      loadedAt: loadedAt,
+      cursor: _cursor,
+      cursorExpiresAt: _expiresAt,
+    );
+    unawaited(
+      cache
+          .write(
+            account,
+            cacheKey,
+            snapshot,
+            after: after,
+            allowed: () => _isCurrent(generation) && !_restricted,
+          )
+          .catchError((Object _) {}),
+    );
+  }
+
+  void _removeSnapshot() {
+    unawaited(store?.remove(account, cacheKey).catchError((Object _) {}));
   }
 
   bool _apply(List<FeedPost> incoming, {required bool replace}) {
@@ -322,6 +469,7 @@ class FeedCubit extends Cubit<FeedState> {
   }
 
   void _clearRows() {
+    _clearRestoreExpiry();
     if (_posts.isEmpty) return;
     _posts.clear();
     _indexes.clear();
@@ -356,4 +504,10 @@ class FeedCubit extends Cubit<FeedState> {
       failure: _failure,
     ),
   );
+
+  @override
+  Future<void> close() {
+    _clearRestoreExpiry();
+    return super.close();
+  }
 }

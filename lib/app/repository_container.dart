@@ -27,6 +27,7 @@ class RepositoryContainer {
     required this.nearbyRepository,
     required this.feedRepository,
     this.feedPostSnapshots,
+    this.feedTimelines,
     this.feedCommentOutbox,
   });
 
@@ -262,6 +263,11 @@ class RepositoryContainer {
       nearbyRepository: nearbyRepository,
       feedRepository: feedRepository,
       feedPostSnapshots: feedPostSnapshots,
+      feedTimelines: FeedTimelineStore(
+        config.database,
+        config.accountSessionController,
+        blocklist: blocklistCache,
+      ),
       feedCommentOutbox: FeedCommentOutbox(
         config.database,
         config.accountSessionController,
@@ -331,6 +337,7 @@ class RepositoryContainer {
   final INearbyRepository nearbyRepository;
   final IFeedRepository feedRepository;
   final FeedPostSnapshotStore? feedPostSnapshots;
+  final FeedTimelineStore? feedTimelines;
   final FeedCommentOutbox? feedCommentOutbox;
 
   Future<void> dispose() async {

@@ -24,6 +24,7 @@ class UserDataCleanupCoordinator {
     IUserReportsRepository? userReportsRepository,
     INearbyRepository? nearbyRepository,
     this._feedPostSnapshots,
+    this._feedTimelines,
     this._feedCommentOutbox,
     required Talker talker,
   }) : _preferences = preferences,
@@ -47,6 +48,7 @@ class UserDataCleanupCoordinator {
   final IUserReportsRepository? _userReportsRepository;
   final INearbyRepository? _nearbyRepository;
   final FeedPostSnapshotStore? _feedPostSnapshots;
+  final FeedTimelineStore? _feedTimelines;
   final FeedCommentOutbox? _feedCommentOutbox;
   final Talker _talker;
 
@@ -91,6 +93,7 @@ class UserDataCleanupCoordinator {
           repository.clearUserCache(userId),
         if (_feedPostSnapshots case final snapshots?)
           snapshots.clearUser(userId),
+        if (_feedTimelines case final timelines?) timelines.clearUser(userId),
         if (_feedCommentOutbox case final outbox?) outbox.clearUser(userId),
         _clearPreferences(userId),
       ]);

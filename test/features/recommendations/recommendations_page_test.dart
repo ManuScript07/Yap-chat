@@ -226,7 +226,12 @@ void main() {
       await tester.pump();
       final incoming = tester
           .widget<CustomScrollView>(
-            find.byKey(const PageStorageKey((FeedTab.nearby, 0))),
+            find.byKey(
+              PageStorageKey((
+                FeedTimelineStore.recommendationKey(FeedTab.nearby),
+                0,
+              )),
+            ),
           )
           .controller!;
       expect(incoming.offset, PrimaryHeaderGeometry.compactTabsContentTop);

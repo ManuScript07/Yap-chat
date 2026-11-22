@@ -28,6 +28,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     this.isCurrent, {
     Duration Function()? elapsed,
     FeedPostSnapshotStore? postSnapshots,
+    this.timelines,
     this.outbox,
   }) : publicationCache = FeedPublicationCache(
          store: postSnapshots,
@@ -55,6 +56,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
         )
       : null;
   final FeedCommentOutbox? outbox;
+  final FeedTimelineStore? timelines;
   final thumbnailFrames = FeedMediaFrames(maxBytes: 8 * 1024 * 1024);
   final FeedPublicationCache publicationCache;
   final _hiddenComments = <String>{};
@@ -168,6 +170,18 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
 
   void recordProjection(FeedPost post, int requestedAt) =>
       recordProjections([post], requestedAt);
+
+  void observeCachedPosts(Iterable<FeedPost> posts) {
+    for (final post in posts) {
+      for (FeedPost? item = post; item != null; item = item.original) {
+        if (item.friendsOnly &&
+            item.authorId != account.userId &&
+            canShow(item)) {
+          _observedFriends.add(item.authorId);
+        }
+      }
+    }
+  }
 
   void recordProjections(Iterable<FeedPost> posts, int requestedAt) {
     if (!active) return;
@@ -344,6 +358,16 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     Set<String> blocked = const {},
     Set<String> removedFriends = const {},
   }) {
+    if (blocked.isNotEmpty || removedFriends.isNotEmpty) {
+      _redactTimelines(
+        (post) => post.retainVisible(
+          (item) =>
+              !blocked.contains(item.authorId) &&
+              !(item.friendsOnly && removedFriends.contains(item.authorId)),
+          canShowReposter: (id) => !blocked.contains(id),
+        ),
+      );
+    }
     final source = repository;
     if (source is! FeedRepository) return;
     unawaited(
@@ -353,6 +377,12 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
         blocked: blocked,
         removedFriends: removedFriends,
       ),
+    );
+  }
+
+  void _redactTimelines(FeedPost? Function(FeedPost) visiblePost) {
+    unawaited(
+      timelines?.redact(account, visiblePost).catchError((Object _) {}),
     );
   }
 
@@ -564,7 +594,14 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
               error.message == 'delivery_expired_or_invalidated');
 
   void _publish() {
-    if (state.hidden.length != _hidden.length ||
+    final hiddenChanged = state.hidden.length != _hidden.length;
+    if (hiddenChanged) {
+      final hidden = _hidden.difference(state.hidden);
+      _redactTimelines(
+        (post) => post.retainVisible((item) => !hidden.contains(item.id)),
+      );
+    }
+    if (hiddenChanged ||
         !identical(state.blocked, _blocked) ||
         state.accessVersion != _accessVersion) {
       thumbnailFrames.removeUnavailable(canShow);

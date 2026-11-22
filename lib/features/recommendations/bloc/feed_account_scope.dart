@@ -13,6 +13,7 @@ class FeedAccountScope {
     this.blocks,
     this.friends,
     this.postSnapshots,
+    this.timelines,
     this.outbox,
   }) {
     _accounts.generationChanges.addListener(_reset);
@@ -23,6 +24,7 @@ class FeedAccountScope {
   final IBlocklistRepository? blocks;
   final IFriendAccessRepository? friends;
   final FeedPostSnapshotStore? postSnapshots;
+  final FeedTimelineStore? timelines;
   final FeedCommentOutbox? outbox;
   FeedActionsCubit? _actions;
   StreamSubscription<Set<String>>? _blocks;
@@ -40,6 +42,7 @@ class FeedAccountScope {
       account,
       () => _accounts.isCurrent(account),
       postSnapshots: postSnapshots,
+      timelines: timelines,
       outbox: outbox,
     );
     _deliveries = outbox?.deliveries.listen((delivery) {

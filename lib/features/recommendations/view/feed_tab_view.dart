@@ -107,7 +107,7 @@ class _FeedTabViewState extends State<FeedTabView>
   Widget build(BuildContext context) {
     super.build(context);
     final timeline = widget.timeline;
-    if (timeline.tab != FeedTab.nearby) return _scroll();
+    if (!timeline.locationBound) return _scroll();
     return BlocSelector<FeedCubit, FeedState, bool>(
       bloc: timeline,
       selector: (state) => state.failure == FeedFailure.locationRequired,
@@ -164,7 +164,10 @@ class _FeedTabViewState extends State<FeedTabView>
           onRefresh: timeline.refresh,
           onScroll: _onScroll,
           child: CustomScrollView(
-            key: PageStorageKey((timeline.tab, timeline.account.generation)),
+            key: PageStorageKey((
+              timeline.cacheKey,
+              timeline.account.generation,
+            )),
             controller: widget.controller,
             physics: PullRefresh.physics,
             scrollCacheExtent: const ScrollCacheExtent.pixels(160),

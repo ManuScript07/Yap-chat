@@ -138,6 +138,8 @@ class _RecommendationsPageState extends State<RecommendationsPage>
               : null,
         ));
     _actions = scope.actionsFor(account);
+    final store = scope.timelines;
+    final cached = store?.takeRecommendations(account);
     _timelines = {
       for (final tab in FeedTab.values)
         tab: FeedCubit(
@@ -145,9 +147,14 @@ class _RecommendationsPageState extends State<RecommendationsPage>
           repository: repository,
           account: account,
           actions: _actions,
+          store: store,
+          cached: _cachedTab(cached, tab),
           isCurrentAccount: () => accounts.isCurrent(account),
         ),
     };
+    if (_location != null && store != null) {
+      _timelines[FeedTab.nearby]!.setLocationAllowed(false);
+    }
     if (_actions case final actions?) {
       FeedActionsState? previous;
       void apply(FeedActionsState state) {
@@ -167,6 +174,20 @@ class _RecommendationsPageState extends State<RecommendationsPage>
       _actionChanges = actions.stream.listen(apply);
       apply(actions.state);
     }
+  }
+
+  FutureOr<FeedTimelineSnapshot?> _cachedTab(
+    FutureOr<Map<String, FeedTimelineSnapshot>>? cached,
+    FeedTab tab,
+  ) {
+    final key = FeedTimelineStore.recommendationKey(tab);
+    return switch (cached) {
+      final Map<String, FeedTimelineSnapshot> ready => ready[key],
+      final Future<Map<String, FeedTimelineSnapshot>> pending => pending.then(
+        (ready) => ready[key],
+      ),
+      null => null,
+    };
   }
 
   @override
@@ -203,8 +224,8 @@ class _RecommendationsPageState extends State<RecommendationsPage>
   void _activateSelected() {
     final active = _activeRoute && _foreground;
     if (!active || _selected != FeedTab.nearby) _cancelNearbyExpiry();
-    for (final timeline in _timelines.values) {
-      if (!active || timeline.tab != _selected) timeline.deactivate();
+    for (final MapEntry(:key, :value) in _timelines.entries) {
+      if (!active || key != _selected) value.deactivate();
     }
     final timeline = _timelines[_selected];
     if (!active || timeline == null) return;
