@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:talker_flutter/talker_flutter.dart';
+import 'package:yap_chat/app/location_tracking_coordinator.dart';
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/features/recommendations/recommendations.dart';
@@ -56,6 +58,226 @@ void main() {
       findsOneWidget,
     );
     expect(feed.calls, [FeedTab.forYou, FeedTab.nearby]);
+  });
+
+  for (final cacheResponds in [true, false]) {
+    testWidgets(
+      'cached nearby rows wait for the location check (response=$cacheResponds)',
+      (tester) async {
+        final feed = _Feed();
+        final accounts = AccountSessionController(initialUserId: 'viewer');
+        final cached = _PreparedTimelineStore((
+          posts: [
+            FeedPost(
+              id: 'nearby-cached',
+              authorId: 'author',
+              authorName: 'Test author',
+              text: 'cached nearby row',
+              createdAt: DateTime.utc(2026, 11, 13),
+            ),
+          ],
+          loadedAt: DateTime.now(),
+          cursor: null,
+          cursorExpiresAt: null,
+        ), tab: FeedTab.nearby);
+        final scope = FeedAccountScope(accounts, feed, timelines: cached);
+        addTearDown(scope.dispose);
+        final check = Completer<CachedTrackedLocation?>();
+        final location = _Location()..nextSnapshot = check.future;
+        await _mount(
+          tester,
+          feed,
+          accounts: accounts,
+          scope: scope,
+          location: location,
+        );
+
+        await tester.tap(find.text('nearby'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.byType(LocationRequiredBackdrop), findsNothing);
+        final cachedRow = find.text('cached nearby row');
+        expect(
+          find.ancestor(
+            of: cachedRow,
+            matching: find.byWidgetPredicate(
+              (widget) => widget is Opacity && widget.opacity == 0,
+            ),
+          ),
+          findsWidgets,
+        );
+        expect(cachedRow.hitTestable(), findsNothing);
+        expect(feed.calls, [FeedTab.forYou]);
+        final progress = find.byKey(
+          const ValueKey('feed_nearby_location_check'),
+        );
+        expect(
+          tester.getCenter(progress).dy,
+          lessThan(tester.view.physicalSize.height / 2),
+        );
+
+        if (!cacheResponds) {
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pumpAndSettle();
+          expect(progress, findsNothing);
+          expect(find.byType(LocationRequiredBackdrop), findsOneWidget);
+          expect(cachedRow, findsOneWidget);
+          expect(
+            find.ancestor(
+              of: cachedRow,
+              matching: find.byWidgetPredicate(
+                (widget) => widget is Opacity && widget.opacity == 0,
+              ),
+            ),
+            findsNothing,
+          );
+          expect(cachedRow.hitTestable(), findsNothing);
+          expect(feed.calls, [FeedTab.forYou]);
+          return;
+        }
+
+        final incoming = Completer<FeedPageResult>();
+        feed.next = incoming.future;
+        check.complete(
+          CachedTrackedLocation(
+            latitude: 1,
+            longitude: 1,
+            updatedAt: DateTime.now(),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byType(LocationRequiredOverlay), findsNothing);
+        expect(cachedRow.hitTestable(), findsOneWidget);
+        expect(feed.calls, [FeedTab.forYou, FeedTab.nearby]);
+        incoming.complete(const FeedPageResult(posts: []));
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
+  testWidgets('nearby waits for the existing publication on resume', (
+    tester,
+  ) async {
+    final feed = _Feed();
+    final location = _Location()..publishedAt = DateTime.now();
+    final tracking = LocationTrackingCoordinator(
+      locationRepository: location,
+      talker: Talker(),
+    );
+    await tracking.setAuthenticatedUser('viewer');
+    addTearDown(tracking.dispose);
+    final binding = tester.binding;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    addTearDown(
+      () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+    );
+    await _mount(tester, feed, location: location, tracking: tracking);
+    await tester.tap(find.text('nearby'));
+    await tester.pumpAndSettle();
+    expect(find.text('nearby post 0'), findsOneWidget);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tracking.setForeground(false);
+    await tester.pump();
+    final publication = Completer<TrackedLocationRefreshResult>();
+    location
+      ..publishedAt = null
+      ..nextSilentRefresh = publication.future;
+    final resume = tracking.setForeground(true);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byType(LocationRequiredBackdrop), findsNothing);
+    expect(find.text('nearby post 0').hitTestable(), findsNothing);
+    expect(location.silentRefreshes, 2);
+    expect(feed.calls, [FeedTab.forYou, FeedTab.nearby]);
+
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('feed_nearby_location_check')),
+      findsNothing,
+    );
+    expect(find.byType(LocationRequiredBackdrop), findsOneWidget);
+    expect(find.text('nearby post 0'), findsOneWidget);
+    expect(find.text('nearby post 0').hitTestable(), findsNothing);
+    expect(feed.calls, [FeedTab.forYou, FeedTab.nearby]);
+
+    location.publishedAt = DateTime.now();
+    publication.complete(TrackedLocationRefreshResult.updated);
+    await resume;
+    await tester.pumpAndSettle();
+    expect(find.text('nearby post 0').hitTestable(), findsOneWidget);
+    expect(find.byType(LocationRequiredOverlay), findsNothing);
+    expect(feed.calls, [FeedTab.forYou, FeedTab.nearby]);
+    expect(location.silentRefreshes, 2);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tracking.setForeground(false);
+    await tester.pump();
+    final oldRead = Completer<CachedTrackedLocation?>();
+    final nextPublication = Completer<TrackedLocationRefreshResult>();
+    location
+      ..nextSnapshot = oldRead.future
+      ..nextSilentRefresh = nextPublication.future;
+    final nextResume = tracking.setForeground(true);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    location.publishedAt = DateTime.now();
+    nextPublication.complete(TrackedLocationRefreshResult.updated);
+    await nextResume;
+    oldRead.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.byType(LocationRequiredOverlay), findsNothing);
+    expect(find.text('nearby post 0').hitTestable(), findsOneWidget);
+    expect(feed.calls, [FeedTab.forYou, FeedTab.nearby]);
+    expect(location.silentRefreshes, 3);
+    await tracking.dispose();
+  });
+
+  testWidgets('nearby location feedback replaces the button in place', (
+    tester,
+  ) async {
+    final location = _Location();
+    final tracking = LocationTrackingCoordinator(
+      locationRepository: location,
+      talker: Talker(),
+    );
+    await tracking.setAuthenticatedUser('viewer');
+    addTearDown(tracking.dispose);
+    await _mount(tester, _Feed(), location: location, tracking: tracking);
+    await tester.tap(find.text('nearby'));
+    await tester.pumpAndSettle();
+    final button = find.widgetWithText(FilledButton, 'update');
+    final position = tester.getCenter(button);
+    final pending = Completer<TrackedLocationRefreshResult>();
+    location.nextInteractiveRefresh = pending.future;
+    await tester.tap(button);
+    await tester.tap(button);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    final indicator = find.byKey(const ValueKey('location_update_progress'));
+    expect(tester.getCenter(indicator), position);
+    expect(button.hitTestable(), findsNothing);
+    expect(location.interactiveRefreshes, 1);
+
+    pending.complete(TrackedLocationRefreshResult.unavailable);
+    await tester.pumpAndSettle();
+    expect(button.hitTestable(), findsOneWidget);
+    expect(tester.getCenter(button), position);
+    expect(find.byType(SnackBar), findsNothing);
+
+    final denied = Completer<TrackedLocationRefreshResult>();
+    location.nextInteractiveRefresh = denied.future;
+    await tester.tap(button);
+    await tester.pump();
+    denied.completeError(LocationServiceDisabledFailure());
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    await tracking.dispose();
   });
 
   testWidgets(
@@ -833,6 +1055,7 @@ Future<AccountSessionController> _mount(
   Size size = const Size(360, 800),
   NavigationScrollToTopController? navigation,
   ILocationRepository? location,
+  LocationTrackingCoordinator? tracking,
   AccountSessionController? accounts,
   FeedAccountScope? scope,
   RootStackRouter? router,
@@ -850,6 +1073,7 @@ Future<AccountSessionController> _mount(
         RepositoryProvider<IFeedRepository>.value(value: feed),
         if (scope != null) RepositoryProvider.value(value: scope),
         if (location != null) RepositoryProvider.value(value: location),
+        if (tracking != null) RepositoryProvider.value(value: tracking),
         if (navigation != null) RepositoryProvider.value(value: navigation),
       ],
       child: router == null
@@ -874,12 +1098,20 @@ Future<AccountSessionController> _mount(
 class _Location implements ILocationRepository {
   DateTime? publishedAt;
   Duration? maxAge;
+  Future<CachedTrackedLocation?>? nextSnapshot;
+  Future<TrackedLocationRefreshResult>? nextSilentRefresh;
+  Future<TrackedLocationRefreshResult>? nextInteractiveRefresh;
+  int silentRefreshes = 0;
+  int interactiveRefreshes = 0;
 
   @override
   Future<CachedTrackedLocation?> getCachedCurrentLocation({
     Duration maxAge = const Duration(hours: 24),
   }) async {
     this.maxAge = maxAge;
+    final pending = nextSnapshot;
+    nextSnapshot = null;
+    if (pending != null) return pending;
     final at = publishedAt;
     return at == null
         ? null
@@ -887,18 +1119,45 @@ class _Location implements ILocationRepository {
   }
 
   @override
+  Future<TrackedLocationRefreshResult> refreshTrackedLocation(
+    String userId, {
+    bool forcePublish = false,
+  }) async {
+    silentRefreshes++;
+    final pending = nextSilentRefresh;
+    nextSilentRefresh = null;
+    return pending == null
+        ? TrackedLocationRefreshResult.unchanged
+        : await pending;
+  }
+
+  @override
+  Future<TrackedLocationRefreshResult> refreshTrackedLocationWithPermission(
+    String userId, {
+    bool forcePublish = false,
+  }) async {
+    interactiveRefreshes++;
+    final pending = nextInteractiveRefresh;
+    nextInteractiveRefresh = null;
+    return pending == null
+        ? TrackedLocationRefreshResult.unavailable
+        : await pending;
+  }
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _PreparedTimelineStore extends Fake implements FeedTimelineStore {
-  _PreparedTimelineStore(this.snapshot);
+  _PreparedTimelineStore(this.snapshot, {this.tab = FeedTab.forYou});
 
   final FeedTimelineSnapshot snapshot;
+  final FeedTab tab;
 
   @override
   Map<String, FeedTimelineSnapshot> takeRecommendations(
     AccountSessionSnapshot account,
-  ) => {FeedTimelineStore.recommendationKey(FeedTab.forYou): snapshot};
+  ) => {FeedTimelineStore.recommendationKey(tab): snapshot};
 
   @override
   Future<void> write(

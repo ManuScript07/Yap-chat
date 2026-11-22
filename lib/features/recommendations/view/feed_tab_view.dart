@@ -24,6 +24,8 @@ class FeedTabView extends StatefulWidget {
     required this.visibleHeaderHeight,
     required this.visible,
     required this.onUpdateLocation,
+    this.locationPending = false,
+    this.updatingLocation = false,
   });
 
   final FeedCubit timeline;
@@ -35,6 +37,8 @@ class FeedTabView extends StatefulWidget {
   final double Function() visibleHeaderHeight;
   final bool visible;
   final VoidCallback? onUpdateLocation;
+  final bool locationPending;
+  final bool updatingLocation;
 
   @override
   State<FeedTabView> createState() => _FeedTabViewState();
@@ -119,28 +123,66 @@ class _FeedTabViewState extends State<FeedTabView>
     return BlocSelector<FeedCubit, FeedState, bool>(
       bloc: timeline,
       selector: (state) => state.failure == FeedFailure.locationRequired,
-      builder: (context, requiresLocation) => Stack(
-        fit: StackFit.expand,
-        children: [
-          ExcludeFocus(
-            excluding: requiresLocation,
-            child: ExcludeSemantics(
-              excluding: requiresLocation,
-              child: AbsorbPointer(
-                absorbing: requiresLocation,
-                child: _scroll(requiresLocation: requiresLocation),
+      builder: (context, requiresLocation) {
+        final pending = widget.locationPending;
+        final blocked = requiresLocation || pending;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ExcludeFocus(
+              excluding: blocked,
+              child: ExcludeSemantics(
+                excluding: blocked,
+                child: AbsorbPointer(
+                  absorbing: blocked,
+                  child: Opacity(
+                    opacity: pending ? 0 : 1,
+                    child: _scroll(requiresLocation: blocked),
+                  ),
+                ),
               ),
             ),
-          ),
-          if (requiresLocation) ...[
-            const ClipRect(child: LocationRequiredBackdrop()),
-            LocationRequiredOverlay(
-              bottomInset: widget.bottomPadding,
-              onRetry: widget.onUpdateLocation,
-            ),
+            if (pending && widget.visible)
+              Positioned(
+                top:
+                    widget
+                        .visibleHeaderHeight()
+                        .clamp(
+                          MediaQuery.paddingOf(context).top,
+                          double.infinity,
+                        )
+                        .toDouble() +
+                    16,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: 1),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 240),
+                    builder: (context, opacity, child) =>
+                        Opacity(opacity: opacity, child: child),
+                    child: const PullRefreshIndicator(
+                      key: ValueKey('feed_nearby_location_check'),
+                      opacity: 1,
+                      progress: 1,
+                      spinning: true,
+                    ),
+                  ),
+                ),
+              )
+            else if (!pending && requiresLocation) ...[
+              const ClipRect(child: LocationRequiredBackdrop()),
+              LocationRequiredOverlay(
+                bottomInset: widget.bottomPadding,
+                onRetry: widget.onUpdateLocation,
+                updatingLocation: widget.updatingLocation,
+              ),
+            ],
           ],
-        ],
-      ),
+        );
+      },
     );
   }
 

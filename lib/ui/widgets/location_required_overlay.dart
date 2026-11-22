@@ -4,6 +4,9 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:yap_chat/core/core.dart';
 
+import 'animated_status_switcher.dart';
+import 'pull_refresh.dart';
+
 class LocationRequiredBackdrop extends StatelessWidget {
   const LocationRequiredBackdrop({super.key});
 
@@ -23,12 +26,14 @@ class LocationRequiredOverlay extends StatelessWidget {
     required this.onRetry,
     this.hidden = false,
     this.busy = false,
+    this.updatingLocation = false,
   });
 
   final double bottomInset;
   final VoidCallback? onRetry;
   final bool hidden;
   final bool busy;
+  final bool updatingLocation;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +48,7 @@ class LocationRequiredOverlay extends StatelessWidget {
           child: _LocationRequiredPanel(
             onRetry: busy ? null : onRetry,
             hidden: hidden,
+            updatingLocation: updatingLocation,
           ),
         ),
       );
@@ -68,6 +74,7 @@ class LocationRequiredOverlay extends StatelessWidget {
                   child: _LocationRequiredPanel(
                     onRetry: busy ? null : onRetry,
                     hidden: hidden,
+                    updatingLocation: updatingLocation,
                   ),
                 ),
               ),
@@ -80,10 +87,15 @@ class LocationRequiredOverlay extends StatelessWidget {
 }
 
 class _LocationRequiredPanel extends StatelessWidget {
-  const _LocationRequiredPanel({required this.onRetry, this.hidden = false});
+  const _LocationRequiredPanel({
+    required this.onRetry,
+    required this.hidden,
+    required this.updatingLocation,
+  });
 
   final VoidCallback? onRetry;
   final bool hidden;
+  final bool updatingLocation;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -115,22 +127,48 @@ class _LocationRequiredPanel extends StatelessWidget {
             child: SizedBox(
               width: 230,
               height: 58,
-              child: FilledButton(
-                onPressed: onRetry,
-                style: FilledButton.styleFrom(
-                  backgroundColor: context.colorScheme.primary,
-                  foregroundColor: context.colorScheme.onSurface,
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  shape: const StadiumBorder(),
-                ),
-                child: Text(
-                  hidden
-                      ? context.l10n.nearbyEnableVisibility
-                      : context.l10n.nearbyLocationUpdateShort,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: .5,
+              child: ExcludeFocus(
+                excluding: updatingLocation,
+                child: IgnorePointer(
+                  ignoring: updatingLocation,
+                  child: AnimatedStatusSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    scaleTransition: false,
+                    child: updatingLocation
+                        ? const PullRefreshIndicator(
+                            key: ValueKey('location_update_progress'),
+                            opacity: 1,
+                            progress: 1,
+                            spinning: true,
+                            size: 26,
+                            strokeWidth: 3,
+                          )
+                        : SizedBox.expand(
+                            key: const ValueKey('location_update_button'),
+                            child: FilledButton(
+                              onPressed: onRetry,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: context.colorScheme.primary,
+                                foregroundColor: context.colorScheme.onSurface,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 24,
+                                ),
+                                shape: const StadiumBorder(),
+                              ),
+                              child: Text(
+                                hidden
+                                    ? context.l10n.nearbyEnableVisibility
+                                    : context.l10n.nearbyLocationUpdateShort,
+                                style: const TextStyle(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: .5,
+                                ),
+                              ),
+                            ),
+                          ),
                   ),
                 ),
               ),

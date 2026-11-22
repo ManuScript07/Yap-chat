@@ -27,6 +27,13 @@ class LocationTrackingCoordinator {
   bool _isForeground = true;
   bool _isDisposed = false;
 
+  /// Lets a consumer wait for an existing publication before checking the
+  /// stored point again, without starting another location request.
+  Future<TrackedLocationRefreshResult>? pendingPublicationFor(String userId) =>
+      !_isDisposed && _userId == userId && _activeRefreshUserId == userId
+      ? _activeRefresh
+      : null;
+
   Future<void> setAuthenticatedUser(String? userId) async {
     if (_isDisposed || _userId == userId) return;
     _userId = userId;
