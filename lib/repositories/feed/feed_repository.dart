@@ -599,7 +599,7 @@ class FeedRepository
       await _uploadPostPhoto(
         reservation['path'] as String,
         file,
-        photo.mime,
+        photo,
         account,
       );
       await _postRpc<Object?>(
@@ -644,9 +644,22 @@ class FeedRepository
   Future<void> _uploadPostPhoto(
     String path,
     File file,
-    String mime,
+    FeedDraftPhoto photo,
     AccountSessionSnapshot account,
   ) async {
+    // Storage's File upload reads synchronously on the calling isolate.
+    // Read at most the reserved size plus one byte to detect a changed file.
+    final source = await file.open();
+    final Uint8List bytes;
+    try {
+      bytes = await source.read(photo.bytes + 1);
+    } finally {
+      await source.close();
+    }
+    if (bytes.length != photo.bytes) {
+      throw const FeedSubmissionRejected('photo_rejected');
+    }
+    _ensureAccount(account);
     final session = await _client.auth.getSession().timeout(_timeout);
     _ensureAccount(account);
     if (session?.user.id != account.userId ||
@@ -659,13 +672,13 @@ class FeedRepository
         'upload_feed_photo',
         () => _client.storage
             .from(_uploadBucket)
-            .upload(
+            .uploadBinary(
               path,
-              file,
+              bytes,
               retryAttempts: 0,
               fileOptions: FileOptions(
                 upsert: false,
-                contentType: mime,
+                contentType: photo.mime,
                 headers: {'Authorization': 'Bearer ${session!.accessToken}'},
               ),
             )
