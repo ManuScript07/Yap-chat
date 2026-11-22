@@ -233,7 +233,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     if (_selected == FeedTab.nearby && _location != null) {
       unawaited(_activateNearby(timeline));
     } else {
-      unawaited(timeline.activate(atTop: _atTop(_selected)));
+      unawaited(timeline.activate());
     }
   }
 
@@ -247,7 +247,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     _checkingLocation = false;
     if (!_isActiveNearby(timeline) || _updatingLocation) return;
     _applyNearbyLocation(timeline, location);
-    await timeline.activate(atTop: _atTop(FeedTab.nearby));
+    await timeline.activate();
   }
 
   bool _isActiveNearby(FeedCubit timeline) =>
@@ -293,11 +293,6 @@ class _RecommendationsPageState extends State<RecommendationsPage>
   void _cancelNearbyExpiry() {
     _nearbyExpiry?.cancel();
     _nearbyExpiry = null;
-  }
-
-  bool _atTop(FeedTab tab) {
-    final controller = _controllers[tab]!;
-    return !controller.hasClients || controller.offset <= 1;
   }
 
   void _prepareIncomingTab() {
@@ -360,15 +355,12 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     setState(() => _updatingLocation = false);
     if (!_isActiveNearby(timeline)) return;
     _applyNearbyLocation(timeline, location);
-    if (result != TrackedLocationRefreshResult.unavailable) {
-      if (result == TrackedLocationRefreshResult.updated && location != null) {
-        await timeline.locationUpdated();
-        return;
-      }
-      if (timeline.state.failure != FeedFailure.locationRequired) {
-        await timeline.activate(atTop: _atTop(FeedTab.nearby));
-        return;
-      }
+    if (result != TrackedLocationRefreshResult.unavailable &&
+        location != null &&
+        (result == TrackedLocationRefreshResult.updated ||
+            timeline.state.failure != FeedFailure.locationRequired)) {
+      await timeline.locationUpdated();
+      return;
     }
     showAppSnackBar(
       context,

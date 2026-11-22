@@ -563,6 +563,36 @@ void main() {
     expect(find.text('no posts yet'), findsOneWidget);
   });
 
+  testWidgets('resuming the feed keeps its scroll position without a refresh', (
+    tester,
+  ) async {
+    final feed = _Feed();
+    final binding = tester.binding;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    addTearDown(
+      () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+    );
+    await _mount(tester, feed);
+    final list = find.byType(CustomScrollView);
+    final controller = tester.widget<CustomScrollView>(list).controller!;
+    controller.jumpTo(620);
+    await tester.pumpAndSettle();
+    final offset = controller.offset;
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(feed.calls, [FeedTab.forYou]);
+    expect(tester.widget<CustomScrollView>(list).controller, same(controller));
+    expect(controller.offset, offset);
+    expect(
+      tester.widget<PullRefresh>(find.byType(PullRefresh)).refreshing,
+      isFalse,
+    );
+  });
+
   testWidgets('first online opening pulls cached rows before swapping them', (
     tester,
   ) async {

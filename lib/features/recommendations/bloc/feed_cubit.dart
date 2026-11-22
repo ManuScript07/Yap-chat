@@ -56,7 +56,6 @@ class FeedCubit extends Cubit<FeedState> {
     }
   }
 
-  static const _freshFor = Duration(minutes: 1);
   static const _refreshCooldown = Duration(seconds: 2);
   static const _emptyPageBudget = 3;
 
@@ -95,7 +94,7 @@ class FeedCubit extends Cubit<FeedState> {
   bool _loaded = false;
   bool _restricted = false;
   bool _serverRequiresLocation = false;
-  bool _refreshOnReturn = false;
+  bool _loadHeadOnActivation = true;
   int _generation = 0;
 
   void hidePosts(Set<String> ids) => _updateVisiblePosts(
@@ -143,28 +142,20 @@ class FeedCubit extends Cubit<FeedState> {
     _endLoadFeedback();
   }
 
-  Future<void> activate({required bool atTop}) {
+  Future<void> activate() {
     if (isClosed) return Future.value();
     _active = true;
     if (_restoring case final pending?) {
-      return pending.then((_) => _refreshWhenActive(atTop));
+      return pending.then((_) => _loadWhenActive());
     }
-    return _refreshWhenActive(atTop);
+    return _loadWhenActive();
   }
 
-  Future<void> _refreshWhenActive(bool atTop) {
+  Future<void> _loadWhenActive() {
     if (!_canStart) return Future.value();
     _expireRestoredRows();
-    final headLoadedAt = _headLoadedAt;
-    if (_refreshOnReturn ||
-        !_loaded && _failure == null ||
-        atTop &&
-            headLoadedAt != null &&
-            _now().difference(headLoadedAt) >= _freshFor) {
-      _refreshOnReturn = false;
-      return refresh();
-    }
-    return Future.value();
+    return _refresh ??
+        (_loadHeadOnActivation ? refresh(force: true) : Future.value());
   }
 
   Future<void> refresh({bool force = false}) {
@@ -227,6 +218,9 @@ class FeedCubit extends Cubit<FeedState> {
     final operation = Future<void>.microtask(() async {
       try {
         if (_isCurrent(generation) && _active) {
+          // A visibility change before the request starts must leave the
+          // initial load pending for the next activation.
+          if (replacing) _loadHeadOnActivation = false;
           await _fetchPages(generation, after: after, feedback: feedback);
         }
       } finally {
@@ -301,6 +295,7 @@ class FeedCubit extends Cubit<FeedState> {
           _serverRequiresLocation = true;
           _restricted = true;
           _retireCursor();
+          if (!_loaded) _loadHeadOnActivation = true;
         } else if (after != null && error == FeedFailure.sessionExpired) {
           _retireCursor();
         }
@@ -380,7 +375,6 @@ class FeedCubit extends Cubit<FeedState> {
       _cursor = snapshot.cursor;
       _expiresAt = snapshot.cursorExpiresAt;
     }
-    _refreshOnReturn = true;
     if (_posts.isNotEmpty) {
       _restoredIds = _indexes.keys.toSet();
       _restoredUntil = expiresAt;
@@ -464,15 +458,14 @@ class FeedCubit extends Cubit<FeedState> {
   }
 
   void _invalidateNearbyRequest() {
+    if (!_loaded && _refresh != null) _loadHeadOnActivation = true;
     _endLoadFeedback();
     _generation++;
     _refresh = null;
     _append = null;
     _retryingAppend = false;
     _retireCursor();
-    _loaded = false;
     _lastRefresh = null;
-    _refreshOnReturn = true;
     _publish();
   }
 
@@ -488,18 +481,19 @@ class FeedCubit extends Cubit<FeedState> {
     } else {
       _failure = null;
       _lastRefresh = null;
-      _refreshOnReturn = true;
+      _publish();
     }
   }
 
   Future<void> locationUpdated() {
     setLocationAllowed(true, newerPublication: true);
-    _refreshOnReturn = !_active;
+    if (_refresh == null) _loadHeadOnActivation = true;
     return refresh(force: true);
   }
 
   void _clearRows() {
     _clearRestoreExpiry();
+    _headLoadedAt = null;
     if (_posts.isEmpty) return;
     _posts.clear();
     _indexes.clear();
@@ -531,6 +525,7 @@ class FeedCubit extends Cubit<FeedState> {
       appending: _append != null,
       retryingAppend: _retryingAppend,
       loaded: _loaded,
+      headLoadedAt: _headLoadedAt,
       canContinue: _cursor != null,
       failure: _failure,
     ),

@@ -68,9 +68,11 @@ void main() {
             ? FeedPageResult(posts: [_post('one')], nextCursor: cursor)
             : FeedPageResult(posts: [_post('one'), _post('two')]);
       });
-      await initial.activate(atTop: true);
+      await initial.activate();
       await initial.loadMore();
       expect(requests, [null, cursor]);
+      final savedHeadTime = initial.state.headLoadedAt;
+      expect(savedHeadTime, isNotNull);
       await accounts.drainCommits();
       await database.close();
       open();
@@ -81,8 +83,10 @@ void main() {
         return response.future;
       }, cached: saved());
       final published = restored.stream.firstWhere((state) => state.loaded);
-      final refresh = restored.activate(atTop: true);
-      final rows = (await published).rows.posts;
+      final refresh = restored.activate();
+      final cachedState = await published;
+      final rows = cachedState.rows.posts;
+      expect(cachedState.headLoadedAt, savedHeadTime?.toUtc());
       expect(rows.map((post) => post.id), ['one', 'two']);
       expect(rows.first.delivery, isNull);
       expect(rows.first.coordinates, isNull);
@@ -91,6 +95,8 @@ void main() {
       await refresh;
       expect(restored.state.rows.posts, same(rows));
       expect(restored.state.failure, isA<SocketException>());
+      restored.deactivate();
+      await restored.activate();
       expect(requests, [null, cursor, null]);
     },
   );
@@ -106,7 +112,7 @@ void main() {
             ? FeedPageResult(posts: [_post('initial')], nextCursor: cursor)
             : FeedPageResult(posts: [_post('new head')]);
       });
-      await cubit.activate(atTop: true);
+      await cubit.activate();
       final append = cubit.loadMore();
       await Future<void>.value();
       await cubit.refresh(force: true);
@@ -133,7 +139,7 @@ void main() {
         requests.add(after);
         throw const SocketException('offline');
       }, cached: await saved());
-      await cubit.activate(atTop: false);
+      await cubit.activate();
       await cubit.retry();
       await accounts.drainCommits();
       expect(requests, [null]);
@@ -164,7 +170,7 @@ void main() {
         if (requests.length == 3) throw const SocketException('offline');
         return FeedPageResult(posts: [_post('tail')]);
       });
-      await cubit.activate(atTop: true);
+      await cubit.activate();
       await cubit.loadMore();
       await accounts.drainCommits();
       expect((await saved())!.cursor, afterEmpty);
@@ -237,7 +243,7 @@ void main() {
     final cubit = timeline(
       (_) async => FeedPageResult(posts: [_post('after migration')]),
     );
-    await cubit.activate(atTop: true);
+    await cubit.activate();
     await accounts.drainCommits();
     expect((await saved())!.posts.single.id, 'after migration');
   });

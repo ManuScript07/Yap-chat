@@ -53,7 +53,7 @@ void main() {
         original: original,
       );
       feed.respond(null, FeedPageResult(posts: [quote, original]));
-      await friends.activate(atTop: true);
+      await friends.activate();
       expect(friends.state.rows.posts, [quote, original]);
 
       actions.setBlocked({original.authorId});
@@ -89,7 +89,7 @@ void main() {
       addTearDown(nearby.close);
       feed.respond(null, _page(['initial'], next: '1'));
       feed.responses['1'] = () async => throw FeedFailure.locationRequired;
-      await nearby.activate(atTop: true);
+      await nearby.activate();
       await nearby.loadMore();
       expect(nearby.state.failure, FeedFailure.locationRequired);
       expect(nearby.state.rows.posts.single.id, 'initial');
@@ -98,7 +98,11 @@ void main() {
       expect(feed.calls, [null, '1']);
       feed.respond(null, _page(['new']));
       nearby.setLocationAllowed(true, newerPublication: true);
-      await nearby.activate(atTop: false);
+      await nearby.activate();
+      expect(nearby.state.failure, isNull);
+      expect(nearby.state.rows.posts.single.id, 'initial');
+      expect(feed.calls, [null, '1']);
+      await nearby.locationUpdated();
       expect(feed.calls, [null, '1', null]);
       expect(nearby.state.rows.posts.single.id, 'new');
     },
@@ -115,7 +119,7 @@ void main() {
     addTearDown(nearby.close);
     final pending = Completer<FeedPageResult>();
     feed.responses[null] = () => pending.future;
-    final initial = nearby.activate(atTop: true);
+    final initial = nearby.activate();
     await Future<void>.value();
     expect(feed.calls, [null]);
     nearby.setLocationAllowed(false);
@@ -149,7 +153,7 @@ void main() {
           nextCursor: (sessionId: 'session', token: '1', position: null),
         ),
       );
-      await nearby.activate(atTop: true);
+      await nearby.activate();
       expect(actions.coordinatesFor(retained), retained.coordinates);
       final tail = Completer<FeedPageResult>();
       feed.responses['1'] = () => tail.future;
@@ -176,7 +180,7 @@ void main() {
     feed.respond(null, _page(['a'], next: '1'));
     feed.respond('1', _page([], next: '2'));
     feed.respond('2', _page(['a', 'b', 'b']));
-    await timeline.activate(atTop: true);
+    await timeline.activate();
     timeline.toggleExpanded('a');
     final first = timeline.loadMore();
     expect(timeline.loadMore(), same(first));
@@ -188,10 +192,48 @@ void main() {
   });
 
   test(
+    'reopening an old timeline keeps its rows and last successful head',
+    () async {
+      feed.respond(null, _page(['visible'], next: '1'));
+      await timeline.activate();
+      final previous = timeline.state;
+      expect(previous.headLoadedAt, now);
+      now = now.add(const Duration(minutes: 5));
+
+      timeline.deactivate();
+      await timeline.activate();
+      expect(timeline.state, same(previous));
+      expect(feed.calls, [null]);
+      expect(timeline.state.canContinue, isTrue);
+
+      feed.respond(null, _page(['new']));
+      await timeline.refresh();
+      expect(feed.calls, [null, null]);
+      expect(ids(), ['new']);
+      expect(timeline.state.headLoadedAt, now);
+    },
+  );
+
+  test(
+    'leaving before the first request still allows the next activation to load',
+    () async {
+      feed.respond(null, _page(['first']));
+      final initial = timeline.activate();
+      timeline.deactivate();
+      await initial;
+      expect(feed.calls, isEmpty);
+
+      await timeline.activate();
+      expect(feed.calls, [null]);
+      expect(ids(), ['first']);
+    },
+  );
+
+  test(
     'repeated refreshes share one result and never queue another page',
     () async {
       feed.respond(null, _page(['cached']));
-      await timeline.activate(atTop: true);
+      await timeline.activate();
       now = now.add(const Duration(seconds: 3));
       final next = Completer<FeedPageResult>();
       feed.responses[null] = () => next.future;
@@ -218,7 +260,7 @@ void main() {
     () async {
       feed.responses[null] = () async =>
           throw StateError('network unavailable');
-      await timeline.activate(atTop: true);
+      await timeline.activate();
       expect(ids(), isEmpty);
       expect(timeline.state.failure, isA<StateError>());
       feed.respond(null, _page(['recovered']));
@@ -234,7 +276,7 @@ void main() {
     feed.respond('1', _page([], next: '2'));
     feed.respond('2', _page([], next: '3'));
     feed.respond('3', _page([], next: '1'));
-    await timeline.activate(atTop: true);
+    await timeline.activate();
     expect(feed.calls, [null, '1', '2']);
     expect(timeline.state.canContinue, isTrue);
     await timeline.loadMore();
@@ -249,7 +291,7 @@ void main() {
       final head = Completer<FeedPageResult>();
       feed.respond(null, _page(['a'], next: '1'));
       feed.responses['1'] = () => tail.future;
-      await timeline.activate(atTop: true);
+      await timeline.activate();
       final append = timeline.loadMore();
       await Future<void>.value();
       feed.responses[null] = () => head.future;
@@ -268,7 +310,7 @@ void main() {
     'stops an expired continuation and keeps the rows until explicit refresh',
     () async {
       feed.respond(null, _page(['a', 'b'], next: 'old', expiresAt: now));
-      await timeline.activate(atTop: true);
+      await timeline.activate();
       await timeline.loadMore();
       await timeline.retry();
       expect(feed.calls, [null]);
@@ -286,7 +328,7 @@ void main() {
     'clears an invalidated session and waits for an explicit empty retry',
     () async {
       feed.respond(null, _page(['a'], next: '1'));
-      await timeline.activate(atTop: true);
+      await timeline.activate();
       feed.responses['1'] = () async => throw FeedFailure.sessionInvalidated;
       await timeline.loadMore();
       expect(ids(), isEmpty);
@@ -306,7 +348,7 @@ void main() {
       feed.responses[null] = () => head.future;
       await timeline.refresh();
       expect(feed.calls, isEmpty);
-      final load = timeline.activate(atTop: true);
+      final load = timeline.activate();
       await Future<void>.value();
       accounts.setAuthenticatedUser('other');
       head.complete(_page(['private'], next: '1'));
@@ -319,7 +361,7 @@ void main() {
   test('append error keeps rows and retry uses the same cursor', () async {
     feed.respond(null, _page(['a'], next: '1'));
     feed.responses['1'] = () async => throw TimeoutException('test');
-    await timeline.activate(atTop: true);
+    await timeline.activate();
     await timeline.loadMore();
     expect(ids(), ['a']);
     expect(timeline.state.failure, isA<TimeoutException>());
@@ -335,7 +377,7 @@ void main() {
     'a failed head scan keeps the visible cursor for a subsequent retry',
     () async {
       feed.respond(null, _page(['a'], next: '1'));
-      await timeline.activate(atTop: true);
+      await timeline.activate();
       feed.respond(null, _page([], next: 'replacement'));
       feed.responses['replacement'] = () async =>
           throw TimeoutException('test');
@@ -351,7 +393,7 @@ void main() {
 
   test('populated retry never reloads a feed without a cursor', () async {
     feed.respond(null, _page(['last']));
-    await timeline.activate(atTop: true);
+    await timeline.activate();
     feed.responses[null] = () async => throw TimeoutException('test');
     await timeline.refresh(force: true);
     await timeline.retry();
@@ -363,7 +405,7 @@ void main() {
     'a server-expired cursor stops pagination without fetching the head',
     () async {
       feed.respond(null, _page(['cached'], next: '1'));
-      await timeline.activate(atTop: true);
+      await timeline.activate();
       feed.responses['1'] = () async => throw FeedFailure.sessionExpired;
       await timeline.loadMore();
       await timeline.retry();
@@ -377,7 +419,7 @@ void main() {
   test('blocked authors are filtered from current and future rows', () async {
     feed.respond(null, _page(['a', 'b'], next: '1'));
     feed.respond('1', _page(['a', 'c']));
-    await timeline.activate(atTop: true);
+    await timeline.activate();
     timeline.updateBlockedAuthors({'a'});
     expect(ids(), ['b']);
     await timeline.loadMore();
@@ -390,7 +432,7 @@ void main() {
       final tail = Completer<FeedPageResult>();
       feed.respond(null, _page(['a'], next: '1'));
       feed.responses['1'] = () => tail.future;
-      await timeline.activate(atTop: true);
+      await timeline.activate();
       final head = timeline.state;
       timeline.toggleExpanded('a');
       final expanded = timeline.state;
@@ -409,7 +451,7 @@ void main() {
   test('closing the cubit drops pending responses', () async {
     final head = Completer<FeedPageResult>();
     feed.responses[null] = () => head.future;
-    final load = timeline.activate(atTop: true);
+    final load = timeline.activate();
     await Future<void>.value();
     final state = timeline.state;
     await timeline.close();

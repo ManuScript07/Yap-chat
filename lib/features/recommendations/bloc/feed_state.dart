@@ -31,6 +31,7 @@ class FeedState {
     this.appending = false,
     this.retryingAppend = false,
     this.loaded = false,
+    this.headLoadedAt,
     this.canContinue = false,
     this.failure,
   });
@@ -41,6 +42,9 @@ class FeedState {
   final bool appending;
   final bool retryingAppend;
   final bool loaded;
+
+  /// The successful head load backing the current timeline, including disk restores.
+  final DateTime? headLoadedAt;
   final bool canContinue;
   final Object? failure;
 
