@@ -99,18 +99,26 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
   int get projectionVersion => _projectionVersion;
 
   bool canShow(FeedPost post) {
-    if (!active) return false;
-    for (FeedPost? item = post; item != null; item = item.original) {
-      final blockedAt = _blockedAt[item.authorId];
-      if (_hidden.contains(item.id) ||
-          _blocked.contains(item.authorId) ||
-          blockedAt != null && (_projectionVersions[item] ?? 0) < blockedAt ||
-          item.friendsOnly && !_hasFriendAccess(item)) {
-        return false;
-      }
-    }
-    return true;
+    final blockedAt = _blockedAt[post.authorId];
+    return active &&
+        !_hidden.contains(post.id) &&
+        !_blocked.contains(post.authorId) &&
+        (blockedAt == null || (_projectionVersions[post] ?? 0) >= blockedAt) &&
+        (!post.friendsOnly || _hasFriendAccess(post));
   }
+
+  bool canShowFrom(FeedPost post, FeedPost? container) =>
+      canShow(post) && (container == null || canShow(container));
+
+  FeedPost? visiblePost(FeedPost post) => post.retainVisible(
+    canShow,
+    canShowReposter: (id) =>
+        !_blocked.contains(id) &&
+        (_projectionVersions[post] ?? 0) >= (_blockedAt[id] ?? 0),
+    onRedacted: (source, redacted) {
+      _projectionVersions[redacted] = _projectionVersions[source];
+    },
+  );
 
   FeedCoordinates? coordinatesFor(FeedPost post) =>
       canShow(post) && _hasFriendAccess(post) ? post.coordinates : null;
@@ -394,7 +402,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     FeedPost? containingPost,
   }) async {
     final delivery = post.delivery;
-    bool allowed() => canShow(containingPost ?? post);
+    bool allowed() => canShowFrom(post, containingPost);
     if (!allowed() || lessSimilar && delivery == null) return;
     await _run(post, post.id, throttle: !lessSimilar, (requestId) async {
       var current = reactionFor(post);
@@ -478,12 +486,15 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     if (target == null ||
         post.reposted ||
         target.reposted ||
-        !canShow(post) ||
         _busy.contains(target.id) ||
         _reposts.containsKey(target.id)) {
       return null;
     }
-    return target;
+    for (FeedPost? item = post; item != null; item = item.original) {
+      if (!canShow(item)) return null;
+      if (!item.isRepost) return target;
+    }
+    return null;
   }
 
   Future<void> repost(FeedPost post) async {
@@ -548,8 +559,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
         !identical(state.blocked, _blocked) ||
         state.accessVersion != _accessVersion) {
       thumbnailFrames.removeUnavailable(canShow);
-      publicationCache.clear();
-      publicationCache.removeUnavailablePosts(canShow);
+      publicationCache.redactPosts((post) => active ? visiblePost(post) : post);
     }
     _trim(_follows);
     _trim(_reactions);

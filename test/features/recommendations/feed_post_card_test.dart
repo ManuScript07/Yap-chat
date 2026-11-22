@@ -300,39 +300,56 @@ void main() {
     expect(find.text('original body', findRichText: true), findsNothing);
   });
 
-  testWidgets('a quoted photo opens the shared gallery for the original', (
-    tester,
-  ) async {
-    const photo = FeedPhoto(id: 'photo', thumbnailPath: 'quote-preview');
-    final original = _post(
-      'original',
-      name: 'original author',
-      photos: [photo],
-    );
-    final quote = _post('quote', name: 'quote author', original: original);
-    final recorder = ui.PictureRecorder();
-    ui.Canvas(recorder).drawPaint(ui.Paint()..color = Colors.blue);
-    final picture = recorder.endRecording();
-    final preview = picture.toImageSync(16, 16);
-    actions.thumbnailFrames.store(original, photo.thumbnailPath, 16, preview);
-    preview.dispose();
-    picture.dispose();
+  for (final revokeDuringRefresh in [false, true]) {
+    testWidgets(
+      revokeDuringRefresh
+          ? 'the quoted gallery hides a photo removed by a fresh projection'
+          : 'the quoted gallery hides a photo after blocking its author',
+      (tester) async {
+        const photo = FeedPhoto(id: 'photo', thumbnailPath: 'quote-preview');
+        final original = _post(
+          'original',
+          name: 'original author',
+          photos: [photo],
+        );
+        final quote = _post('quote', name: 'quote author', original: original);
+        final recorder = ui.PictureRecorder();
+        ui.Canvas(recorder).drawPaint(ui.Paint()..color = Colors.blue);
+        final picture = recorder.endRecording();
+        final preview = picture.toImageSync(16, 16);
+        actions.thumbnailFrames.store(
+          original,
+          photo.thumbnailPath,
+          16,
+          preview,
+        );
+        preview.dispose();
+        picture.dispose();
 
-    final opened = <String>[];
-    await mount(tester, [quote], onOpen: opened.add);
-    await tester.tap(find.bySemanticsLabel('open photo'));
-    await tester.pumpAndSettle();
-    final header = tester.widget<MediaGalleryHeader>(
-      find.byType(MediaGalleryHeader),
-    );
-    expect(header.name, original.authorName);
-    expect(repository.galleryPosts, [original.id]);
-    expect(opened, isEmpty);
+        final opened = <String>[];
+        await mount(tester, [quote], onOpen: opened.add);
+        await tester.tap(find.bySemanticsLabel('open photo'));
+        await tester.pumpAndSettle();
+        final header = tester.widget<MediaGalleryHeader>(
+          find.byType(MediaGalleryHeader),
+        );
+        expect(header.name, original.authorName);
+        expect(repository.galleryPosts, [original.id]);
+        expect(opened, isEmpty);
 
-    actions.peerBlocked(quote.authorId);
-    await tester.pumpAndSettle();
-    expect(find.byType(MediaGalleryHeader), findsNothing);
-  });
+        if (revokeDuringRefresh) {
+          final visible = quote.retainVisible(
+            (post) => post.id != original.id,
+          )!;
+          await mount(tester, [visible], onOpen: opened.add);
+        } else {
+          actions.peerBlocked(original.authorId);
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(MediaGalleryHeader), findsNothing);
+      },
+    );
+  }
 
   testWidgets('quoted photos scroll to the frame through the initial insets', (
     tester,

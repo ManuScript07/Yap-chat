@@ -166,16 +166,19 @@ void main() {
         expect((await reopened.read(account, post.id))?.expiresAt, expires);
       }
       await reopened.remove(account, restricted.id);
-      for (final post in [restricted, quote]) {
-        expect(await reopened.read(account, post.id), isNull);
-        expect(await reopened.readComments(account, post.id), isEmpty);
-      }
+      expect(await reopened.read(account, restricted.id), isNull);
+      expect(await reopened.readComments(account, restricted.id), isEmpty);
+      final keptQuote = await reopened.read(account, quote.id);
+      expect(keptQuote?.post.id, quote.id);
+      expect(keptQuote?.post.original, isNull);
+      expect(keptQuote?.expiresAt, expires);
+      expect(await reopened.readComments(account, quote.id), isNotEmpty);
       expect(await reopened.readComments(account, public.id), isNotEmpty);
     },
   );
 
   test(
-    'access denial evicts the post and any saved quote referencing it',
+    'access denial evicts the post and removes it from saved quotes',
     () async {
       final store = FeedPostSnapshotStore(database, accounts);
       final account = accounts.capture();
@@ -203,7 +206,9 @@ void main() {
       await accounts.drainCommits();
       expect(details.state.post, isNull);
       expect(await store.read(account, post.id), isNull);
-      expect(await store.read(account, 'quote'), isNull);
+      final quote = await store.read(account, 'quote');
+      expect(quote?.post.id, 'quote');
+      expect(quote?.post.original, isNull);
       expect(await store.read(account, 'unrelated'), isNotNull);
     },
   );
@@ -229,7 +234,9 @@ void main() {
           blockedAt: DateTime.now(),
         ),
       ]);
-      expect(await store.read(account, quote.id), isNull);
+      final saved = await store.read(account, quote.id);
+      expect(saved?.post.id, quote.id);
+      expect(saved?.post.original, isNull);
     },
   );
 

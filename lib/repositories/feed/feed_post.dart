@@ -217,10 +217,52 @@ class FeedPost {
 
   FeedPost? get repostTarget => isRepost && text.isEmpty ? original : this;
 
-  bool containsPost(String postId) {
-    for (FeedPost? post = this; post != null; post = post.original) {
-      if (post.id == postId) return true;
-    }
-    return false;
+  FeedPost? retainVisible(
+    bool Function(FeedPost) canShow, {
+    bool Function(String)? canShowReposter,
+    void Function(FeedPost source, FeedPost redacted)? onRedacted,
+  }) {
+    if (!canShow(this)) return null;
+    final nested = original?.retainVisible(
+      canShow,
+      canShowReposter: canShowReposter,
+      onRedacted: onRedacted,
+    );
+    final reposter = repostedBy?.authorId;
+    final attribution =
+        reposter != null && canShowReposter?.call(reposter) == false
+        ? null
+        : repostedBy;
+    if (identical(original, nested) && attribution == repostedBy) return this;
+    final redacted = FeedPost(
+      id: id,
+      authorId: authorId,
+      authorName: authorName,
+      username: username,
+      avatarUrl: avatarUrl,
+      avatarPath: avatarPath,
+      avatarRevision: avatarRevision,
+      text: text,
+      createdAt: createdAt,
+      photos: photos,
+      formatting: formatting,
+      edited: edited,
+      viewCount: viewCount,
+      commentCount: commentCount,
+      commentCountRevision: commentCountRevision,
+      repostCount: repostCount,
+      reaction: reaction,
+      follow: follow,
+      delivery: delivery,
+      coordinates: coordinates,
+      nearby: nearby,
+      friendsOnly: friendsOnly,
+      isRepost: isRepost,
+      original: nested,
+      repostedBy: attribution,
+      reposted: reposted,
+    );
+    onRedacted?.call(this, redacted);
+    return redacted;
   }
 }

@@ -25,12 +25,12 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
   }) {
     final cached = actions.publicationCache.readPost(id);
     final cachedPost = cached?.post;
-    final usable = cachedPost != null && actions.canShow(cachedPost);
+    final visible = cachedPost == null ? null : actions.visiblePost(cachedPost);
     return FeedPostDetailsCubit._(
       id,
       actions,
-      initial ?? (usable ? cachedPost : null),
-      usable ? cached?.expiresAt : null,
+      (initial == null ? null : actions.visiblePost(initial)) ?? visible,
+      visible == null ? null : cached?.expiresAt,
       networkAvailability,
       publicationRepository,
     );
@@ -47,6 +47,15 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
     _lastNetworkAvailability = _networkAvailability?.value;
     _networkAvailability?.addListener(_networkChanged);
     if (initial != null) _updateComments(initial, confirmed: false);
+    var previous = actions.state;
+    _accessChanges = actions.stream.listen((current) {
+      final changed =
+          current.accessVersion != previous.accessVersion ||
+          !identical(current.blocked, previous.blocked) ||
+          current.hidden.length != previous.hidden.length;
+      previous = current;
+      if (changed) _applyAccess();
+    });
   }
 
   final String id;
@@ -63,6 +72,25 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
   DateTime? _snapshotExpiresAt;
   Future<void>? _request;
   int _readGeneration = 0;
+  late final StreamSubscription<FeedActionsState> _accessChanges;
+
+  void _applyAccess() {
+    final post = state.post;
+    if (!_active || post == null) return;
+    final visible = actions.visiblePost(post);
+    if (identical(visible, post)) return;
+    if (visible == null) {
+      _discardComments();
+    } else {
+      _updateComments(visible, confirmed: state.confirmed);
+    }
+    emit((
+      post: visible,
+      loading: state.loading,
+      confirmed: visible != null && state.confirmed,
+      failed: visible != null && state.failed,
+    ));
+  }
 
   Future<void> load({Set<String>? visibleThreads, bool accessOnly = false}) {
     if (!_active) return Future.value();
@@ -171,14 +199,14 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
       return false;
     }
     try {
-      final post = await actions.repository.getPost(id, actions.account);
+      final received = await actions.repository.getPost(id, actions.account);
       if (!_active) return false;
-      if (post != null) actions.recordProjection(post, requestedAt);
-      final allowed = post != null && actions.canShow(post);
-      if (allowed) {
+      if (received != null) actions.recordProjection(received, requestedAt);
+      final post = received == null ? null : actions.visiblePost(received);
+      if (post != null) {
         actions.publicationCache.writePost(
           post,
-          allowed: () => actions.canShow(post),
+          allowed: () => identical(actions.visiblePost(post), post),
         );
         _updateComments(post, confirmed: true);
       } else {
@@ -186,12 +214,12 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
         _discardComments();
       }
       emit((
-        post: allowed ? post : null,
+        post: post,
         loading: false,
-        confirmed: allowed,
+        confirmed: post != null,
         failed: false,
       ));
-      return allowed;
+      return post != null;
     } catch (error) {
       if (!_active) return false;
       final denied =
@@ -211,11 +239,13 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
 
   void _finishUnavailable({required bool denied}) {
     final retained = state.post;
-    final allowed = !denied && retained != null && actions.canShow(retained);
+    final visible = denied || retained == null
+        ? null
+        : actions.visiblePost(retained);
     emit((
-      post: allowed ? retained : null,
+      post: visible,
       loading: false,
-      confirmed: allowed && state.confirmed,
+      confirmed: visible != null && state.confirmed,
       failed: !denied,
     ));
   }
@@ -226,19 +256,24 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
         !_active ||
         generation != _readGeneration ||
         !state.loading ||
-        state.post != null ||
-        !actions.canShow(snapshot.post)) {
+        state.post != null) {
       return;
     }
+    final post = actions.visiblePost(snapshot.post);
+    if (post == null) return;
     _snapshotExpiresAt = snapshot.expiresAt;
-    actions.publicationCache.rememberPost(snapshot);
-    _updateComments(snapshot.post, confirmed: false);
-    emit((post: snapshot.post, loading: true, confirmed: false, failed: false));
+    actions.publicationCache.rememberPost((
+      post: post,
+      expiresAt: snapshot.expiresAt,
+    ));
+    _updateComments(post, confirmed: false);
+    emit((post: post, loading: true, confirmed: false, failed: false));
   }
 
   @override
   Future<void> close() {
     _networkAvailability?.removeListener(_networkChanged);
+    unawaited(_accessChanges.cancel());
     _discardComments();
     refreshProgress.dispose();
     return super.close();

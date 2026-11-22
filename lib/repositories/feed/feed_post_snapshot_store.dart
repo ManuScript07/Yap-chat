@@ -48,12 +48,13 @@ class FeedPostSnapshotStore {
     if (!_accounts.isCurrent(account)) return null;
     final blockedIds =
         blocked?.users.map((user) => user.id).toSet() ?? const <String>{};
-    if (blockedIds.isNotEmpty) {
-      for (FeedPost? item = post; item != null; item = item.original) {
-        if (blockedIds.contains(item.authorId)) return null;
-      }
-    }
-    return ((post: post, expiresAt: expiresAt), blockedIds);
+    final visible = post.retainVisible(
+      (item) => !blockedIds.contains(item.authorId),
+      canShowReposter: (id) => !blockedIds.contains(id),
+    );
+    return visible == null
+        ? null
+        : ((post: visible, expiresAt: expiresAt), blockedIds);
   }
 
   Future<void> write(
@@ -97,8 +98,10 @@ class FeedPostSnapshotStore {
     });
   });
 
-  Future<void> remove(AccountSessionSnapshot account, String id) =>
-      removeUnavailable(account, (post) => !post.containsPost(id));
+  Future<void> remove(AccountSessionSnapshot account, String id) => redactPosts(
+    account,
+    (post) => post.retainVisible((item) => item.id != id),
+  );
 
   Future<Map<FeedCommentCacheKey, CachedFeedComments>> readComments(
     AccountSessionSnapshot account,
@@ -338,19 +341,36 @@ class FeedPostSnapshotStore {
     }
   }
 
-  Future<void> removeUnavailable(
+  Future<void> redactPosts(
     AccountSessionSnapshot account,
-    bool Function(FeedPost) allowed,
+    FeedPost? Function(FeedPost) visiblePost,
   ) => _accounts.commit(account, () async {
-    final rows = await (_database.select(
-      _database.cachedFeedPostSnapshots,
-    )..where((row) => row.ownerUserId.equals(account.userId))).get();
-    final rejected = <String>[];
-    for (final row in rows) {
-      final post = _decode(row);
-      if (post == null || !allowed(post)) rejected.add(row.postId);
-    }
-    await _remove(account.userId, rejected);
+    final table = _database.cachedFeedPostSnapshots;
+    await _database.transaction(() async {
+      final rows = await (_database.select(
+        table,
+      )..where((row) => row.ownerUserId.equals(account.userId))).get();
+      final rejected = <String>[];
+      for (final row in rows) {
+        final post = _decode(row);
+        final visible = post == null ? null : visiblePost(post);
+        if (visible == null) {
+          rejected.add(row.postId);
+        } else if (!identical(visible, post)) {
+          await (_database.update(table)..where(
+                (item) =>
+                    item.ownerUserId.equals(account.userId) &
+                    item.postId.equals(row.postId),
+              ))
+              .write(
+                CachedFeedPostSnapshotsCompanion(
+                  payload: Value(jsonEncode(encodeFeedPostSnapshot(visible))),
+                ),
+              );
+        }
+      }
+      await _remove(account.userId, rejected);
+    });
   });
 
   Future<void> _remove(String userId, List<String> posts) async {

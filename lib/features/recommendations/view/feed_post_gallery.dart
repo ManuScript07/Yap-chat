@@ -45,6 +45,7 @@ Future<void> openFeedGallery(
   required FeedCubit timeline,
   required FeedPost post,
   FeedPost? containingPost,
+  ValueNotifier<bool>? attachmentAvailable,
   required int index,
   required Object heroTag,
   List<Object>? heroTags,
@@ -52,9 +53,9 @@ Future<void> openFeedGallery(
 }) async {
   final actions = timeline.actions;
   final repository = timeline.repository;
-  final accessPost = containingPost ?? post;
   if (actions == null ||
-      !actions.canShow(accessPost) ||
+      attachmentAvailable?.value == false ||
+      !actions.canShowFrom(post, containingPost) ||
       repository is! IFeedPublicationRepository ||
       ModalRoute.isCurrentOf(context) == false) {
     return;
@@ -78,12 +79,17 @@ Future<void> openFeedGallery(
   }
 
   void checkAccess() {
-    if (!allowed.value || actions.canShow(accessPost)) return;
+    if (!allowed.value ||
+        attachmentAvailable?.value != false &&
+            actions.canShowFrom(post, containingPost)) {
+      return;
+    }
     allowed.value = false;
     releasePreviews();
   }
 
   accounts?.generationChanges.addListener(checkAccess);
+  attachmentAvailable?.addListener(checkAccess);
   final subscription = actions.stream.listen((_) => checkAccess());
   late final MediaGalleryRoute route;
   route = MediaGalleryRoute(
@@ -106,6 +112,7 @@ Future<void> openFeedGallery(
     await route.completed;
   } finally {
     accounts?.generationChanges.removeListener(checkAccess);
+    attachmentAvailable?.removeListener(checkAccess);
     await subscription.cancel();
     allowed.dispose();
     releasePreviews();

@@ -54,20 +54,37 @@ class FeedCubit extends Cubit<FeedState> {
 
   bool get _canContinue => _cursor != null || _restart;
 
-  void hidePosts(Set<String> ids) =>
-      _removePosts((post) => ids.contains(post.id));
+  void hidePosts(Set<String> ids) => _updateVisiblePosts(
+    (post) => ids.contains(post.id) ? null : _visiblePost(post),
+  );
 
-  void removeInaccessiblePosts() => _removePosts((post) => !_canShow(post));
+  void removeInaccessiblePosts() => _updateVisiblePosts(_visiblePost);
 
   bool _canShow(FeedPost post) =>
       !_blockedAuthors.contains(post.authorId) &&
       (actions?.canShow(post) ?? true);
 
-  void _removePosts(bool Function(FeedPost) shouldRemove) {
+  FeedPost? _visiblePost(FeedPost post) {
+    final access = actions;
+    if (!_canShow(post)) return null;
+    return access != null
+        ? access.visiblePost(post)
+        : post.retainVisible(_canShow);
+  }
+
+  void _updateVisiblePosts(FeedPost? Function(FeedPost) visiblePost) {
     if (isClosed) return;
-    final count = _posts.length;
-    _posts.removeWhere(shouldRemove);
-    if (_posts.length == count) return;
+    final visible = <FeedPost>[];
+    var changed = false;
+    for (final post in _posts) {
+      final retained = visiblePost(post);
+      if (!identical(retained, post)) changed = true;
+      if (retained != null) visible.add(retained);
+    }
+    if (!changed) return;
+    _posts
+      ..clear()
+      ..addAll(visible);
     _indexes.clear();
     for (final (index, post) in _posts.indexed) {
       _indexes[post.id] = index;
@@ -248,10 +265,10 @@ class FeedCubit extends Cubit<FeedState> {
       _posts.clear();
       _indexes.clear();
     }
-    for (final post in incoming) {
-      if (!_canShow(post) || _indexes.containsKey(post.id)) {
-        continue;
-      }
+    for (final item in incoming) {
+      if (_indexes.containsKey(item.id)) continue;
+      final post = _visiblePost(item);
+      if (post == null) continue;
       _indexes[post.id] = _posts.length;
       _posts.add(post);
     }

@@ -19,6 +19,7 @@ declare
   third_quote constant uuid := '77000000-0000-4000-8000-000000000010';
   fourth_quote constant uuid := '77000000-0000-4000-8000-000000000011';
   fifth_quote constant uuid := '77000000-0000-4000-8000-000000000012';
+  viewer_post constant uuid := '77000000-0000-4000-8000-000000000013';
   protected_posts constant text[] := array[original::text, repost::text, quote::text, nested_quote::text];
   post_id uuid;
   page jsonb;
@@ -53,16 +54,28 @@ begin
     raise exception 'The friends feed did not include the public repost under its own ID';
   end if;
   if exists (select 1 from jsonb_array_elements(page->'items') as item
-      where item#>>'{post,id}' = any(protected_posts)) then
-    raise exception 'The friends feed exposed the original, repost, or quote to an unauthorized viewer';
+      where item#>>'{post,id}' = original::text
+        or item#>>'{post,original,id}' = original::text
+        or item#>>'{post,original,original,id}' = original::text) then
+    raise exception 'The friends feed exposed the inaccessible original';
+  end if;
+  if not exists (select 1 from jsonb_array_elements(page->'items') as item
+      where item#>>'{post,id}' = repost::text and item#>'{post,original}' = 'null'::jsonb) then
+    raise exception 'The friends feed dropped an accessible repost';
   end if;
 
   perform public.set_feed_author_followed(extensions.gen_random_uuid(), author, true, 0);
-  foreach post_id in array array[original, repost, quote, nested_quote] loop
-    if public.get_feed_post(post_id) is not null then
-      raise exception 'Post % is visible by direct link to a follower without access', post_id;
+  if public.get_feed_post(original) is not null then
+    raise exception 'Following the author granted access to a friends-only post';
+  end if;
+  foreach post_id in array array[repost, quote] loop
+    if public.get_feed_post(post_id)->'original' is distinct from 'null'::jsonb then
+      raise exception 'Post % was dropped or exposed its inaccessible attachment', post_id;
     end if;
   end loop;
+  if public.get_feed_post(nested_quote)#>'{original,original}' is distinct from 'null'::jsonb then
+    raise exception 'The accessible intermediate quote was dropped or exposed its attachment';
+  end if;
 
   page := public.get_for_you_feed_v2(extensions.gen_random_uuid(), null, 20);
   if not exists (select 1 from jsonb_array_elements(page->'items') as item
@@ -70,8 +83,14 @@ begin
     raise exception 'The recommendation archive did not include the public control';
   end if;
   if exists (select 1 from jsonb_array_elements(page->'items') as item
-      where item#>>'{post,id}' = any(protected_posts)) then
+      where item#>>'{post,id}' = original::text
+         or item#>>'{post,original,id}' = original::text
+         or item#>>'{post,original,original,id}' = original::text) then
     raise exception 'The recommendation archive exposed a protected post to an unauthorized viewer';
+  end if;
+  if not exists(select 1 from jsonb_array_elements(page->'items') as item
+      where item#>>'{post,id}' = quote::text and item#>'{post,original}' = 'null'::jsonb) then
+    raise exception 'The recommendation archive dropped an accessible quote';
   end if;
 
   reset role;
@@ -115,14 +134,17 @@ begin
   reset role;
   delete from public.friendships where user_one_id = author and user_two_id = viewer;
   set local role authenticated;
-  if public.get_feed_post(repost) is not null
-     or public.get_feed_post(quote) is not null or public.get_feed_post(nested_quote) is not null then
-    raise exception 'A quote stayed accessible after the viewer lost access to the original';
+  if public.get_feed_post(repost)->'original' is distinct from 'null'::jsonb
+     or public.get_feed_post(quote)->'original' is distinct from 'null'::jsonb
+     or public.get_feed_post(nested_quote)#>'{original,original}' is distinct from 'null'::jsonb then
+    raise exception 'Revoking friendship did not redact the attachment independently';
   end if;
   begin
     page := public.get_friends_feed(authorized_session, -1, 20);
     if exists (select 1 from jsonb_array_elements(page->'items') as item
-        where item#>>'{post,id}' = any(protected_posts)) then
+        where item#>>'{post,id}' = original::text
+          or item#>>'{post,original,id}' = original::text
+          or item#>>'{post,original,original,id}' = original::text) then
       raise exception 'A previously issued page exposed posts after access was revoked';
     end if;
   exception when sqlstate 'PT409' then
@@ -142,6 +164,40 @@ begin
   exception when sqlstate '22023' then
     if sqlerrm <> 'repost_depth_exceeded' then raise; end if;
   end;
+
+  perform set_config('request.jwt.claim.sub', viewer::text, true);
+  perform public.publish_feed_post(viewer_post, 'Viewer control', 'public', 'en', '{}', null);
+  perform public.block_user(author);
+  if public.get_feed_post(public_post) is not null
+     or public.get_feed_post(public_repost)->'original' is distinct from 'null'::jsonb then
+    raise exception 'An outgoing block leaked the authors post or removed the repost';
+  end if;
+  perform set_config('request.jwt.claim.sub', author::text, true);
+  if public.get_feed_post(viewer_post) is not null then
+    raise exception 'The blocked author can still access the blockers post';
+  end if;
+  perform set_config('request.jwt.claim.sub', viewer::text, true);
+  perform public.unblock_user(author);
+  perform set_config('request.jwt.claim.sub', author::text, true);
+  perform public.block_user(viewer);
+  perform set_config('request.jwt.claim.sub', viewer::text, true);
+  if public.get_feed_post(public_post) is not null
+     or public.get_feed_post(public_repost)->'original' is distinct from 'null'::jsonb then
+    raise exception 'An incoming block leaked the authors post or removed the repost';
+  end if;
+  perform set_config('request.jwt.claim.sub', author::text, true);
+  perform public.unblock_user(viewer);
+  perform set_config('request.jwt.claim.sub', viewer::text, true);
+  if public.get_feed_post(public_repost)#>>'{original,id}' is distinct from public_post::text then
+    raise exception 'A fresh read did not restore the attachment after unblocking';
+  end if;
+  perform set_config('request.jwt.claim.sub', author::text, true);
+  perform public.delete_feed_post(public_post);
+  perform set_config('request.jwt.claim.sub', viewer::text, true);
+  if public.get_feed_post(public_post) is not null
+     or public.get_feed_post(public_repost)->'original' is distinct from 'null'::jsonb then
+    raise exception 'Deleting the original did not preserve the repost with a null attachment';
+  end if;
 end $$;
 
 rollback;

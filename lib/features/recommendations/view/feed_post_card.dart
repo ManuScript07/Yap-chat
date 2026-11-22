@@ -208,7 +208,7 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
     if (post == null || actions == null) return _preview(context, post);
     return BlocSelector<FeedActionsCubit, FeedActionsState, bool>(
       bloc: actions,
-      selector: (_) => actions.canShow(widget.containingPost ?? post),
+      selector: (_) => actions.canShowFrom(post, widget.containingPost),
       builder: (context, allowed) => _preview(context, allowed ? post : null),
     );
   }
@@ -224,14 +224,20 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
         : () => _openAuthor(
             timeline,
             post.authorId,
-            () => widget.post?.authorId == post.authorId
+            () =>
+                widget.post?.id == post.id &&
+                    timeline.actions?.canShowFrom(
+                          post,
+                          widget.containingPost,
+                        ) !=
+                        false
                 ? widget.containingPost ?? widget.post
                 : null,
           );
     void openPost(String id) {
       if (post != null &&
           timeline.isCurrentAccount() &&
-          timeline.actions?.canShow(widget.containingPost ?? post) != false) {
+          timeline.actions?.canShowFrom(post, widget.containingPost) != false) {
         onOpenPost?.call(id);
       }
     }
@@ -426,16 +432,22 @@ class _FeedPhotos extends StatefulWidget {
 class _FeedPhotosState extends State<_FeedPhotos> {
   final _instance = Object();
   bool _opening = false;
+  ValueNotifier<bool>? _attachmentAvailable;
 
   Future<void> _open(int index, Object tag, ui.Image image) async {
     if (_opening || !widget.interactive) return;
     _opening = true;
+    final availability = widget.containingPost == null
+        ? null
+        : ValueNotifier(true);
+    _attachmentAvailable = availability;
     try {
       await openFeedGallery(
         context,
         timeline: widget.timeline,
         post: widget.post,
         containingPost: widget.containingPost,
+        attachmentAvailable: availability,
         index: index,
         heroTag: tag,
         heroTags: [
@@ -444,8 +456,35 @@ class _FeedPhotosState extends State<_FeedPhotos> {
         preview: image,
       );
     } finally {
+      _attachmentAvailable = null;
+      availability?.dispose();
       _opening = false;
     }
+  }
+
+  @override
+  void didUpdateWidget(covariant _FeedPhotos oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id ||
+        oldWidget.containingPost?.id != widget.containingPost?.id) {
+      _revokeAttachment();
+    }
+  }
+
+  @override
+  void dispose() {
+    _revokeAttachment();
+    super.dispose();
+  }
+
+  void _revokeAttachment() {
+    final availability = _attachmentAvailable;
+    if (availability == null) return;
+    scheduleMicrotask(() {
+      if (identical(_attachmentAvailable, availability)) {
+        availability.value = false;
+      }
+    });
   }
 
   @override
@@ -591,7 +630,7 @@ class _FeedThumbnailState extends State<_FeedThumbnail> {
         mounted &&
         generation == _generation &&
         timeline.isCurrentAccount() &&
-        timeline.actions?.canShow(widget.containingPost ?? post) != false;
+        timeline.actions?.canShowFrom(post, widget.containingPost) != false;
     try {
       if (!isCurrent()) return;
       var frame = frames?.find(post, photo.thumbnailPath, decodeSize);

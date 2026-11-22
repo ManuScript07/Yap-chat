@@ -27,6 +27,49 @@ void main() {
   });
   tearDown(() => timeline.close());
 
+  test(
+    'blocking an attachment keeps the outer row and unblocking needs a fresh page',
+    () async {
+      final account = accounts.capture();
+      bool isCurrent() => accounts.isCurrent(account);
+      final actions = FeedActionsCubit(feed, account, isCurrent);
+      final friends = FeedCubit(
+        tab: FeedTab.friends,
+        repository: feed,
+        account: account,
+        actions: actions,
+        isCurrentAccount: isCurrent,
+      );
+      addTearDown(actions.close);
+      addTearDown(friends.close);
+      final original = _locationPost('original');
+      final quote = FeedPost(
+        id: 'quote',
+        authorId: 'another author',
+        authorName: 'another author',
+        text: 'commentary',
+        createdAt: DateTime.utc(2026),
+        isRepost: true,
+        original: original,
+      );
+      feed.respond(null, FeedPageResult(posts: [quote, original]));
+      await friends.activate(atTop: true);
+      expect(friends.state.rows.posts, [quote, original]);
+
+      actions.setBlocked({original.authorId});
+      friends.updateBlockedAuthors(actions.state.blocked);
+      expect(friends.state.rows.posts.single.id, quote.id);
+      expect(friends.state.rows.posts.single.original, isNull);
+      expect(friends.state.rows.posts.single.text, quote.text);
+
+      actions.setBlocked({});
+      friends.updateBlockedAuthors(actions.state.blocked);
+      expect(friends.state.rows.posts.single.original, isNull);
+      await friends.refresh(force: true);
+      expect(friends.state.rows.posts.first.original, original);
+    },
+  );
+
   List<String> ids() => [
     for (var i = 0; i < timeline.state.rows.posts.length; i++)
       timeline.state.rows.posts[i].id,

@@ -506,7 +506,14 @@ void main() {
       });
       await accounts.drainCommits();
       expect(actions.canShow(post), isFalse);
-      expect(actions.canShow(quote), isFalse);
+      expect(actions.canShow(quote), isTrue);
+      final innermost = actions
+          .visiblePost(quote)
+          ?.original
+          ?.original
+          ?.original;
+      expect(innermost?.id, quote.original?.original?.original?.id);
+      expect(innermost?.original, isNull);
       expect(actions.canShow(public), isTrue);
       expect(
         await cache.storageGroups(ownerUserId: viewer, bucket: 'feed-media'),

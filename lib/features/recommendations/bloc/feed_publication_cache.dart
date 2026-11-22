@@ -52,8 +52,18 @@ class FeedPublicationCache {
     );
   }
 
-  void removeUnavailablePosts(bool Function(FeedPost) allowed) {
-    _onDisk((store, account) => store.removeUnavailable(account, allowed));
+  void redactPosts(FeedPost? Function(FeedPost) visiblePost) {
+    for (final entry in _posts.entries.toList(growable: false)) {
+      final snapshot = entry.value;
+      final visible = visiblePost(snapshot.post);
+      if (visible == null) {
+        _posts.remove(entry.key);
+        removeComments(entry.key);
+      } else if (!identical(visible, snapshot.post)) {
+        _posts[entry.key] = (post: visible, expiresAt: snapshot.expiresAt);
+      }
+    }
+    _onDisk((store, account) => store.redactPosts(account, visiblePost));
   }
 
   void _onDisk(
@@ -169,14 +179,6 @@ class FeedPublicationCache {
 
   void removePost(String id) {
     removeComments(id);
-    final affected = _posts.entries
-        .where((entry) => entry.value.post.containsPost(id))
-        .map((entry) => entry.key)
-        .toList(growable: false);
-    for (final key in affected) {
-      _posts.remove(key);
-      removeComments(key);
-    }
-    _onDisk((store, account) => store.remove(account, id));
+    redactPosts((post) => post.retainVisible((item) => item.id != id));
   }
 }
