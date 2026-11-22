@@ -728,6 +728,41 @@ void main() {
     },
   );
 
+  testWidgets('plain addresses and linked words open their URLs from a post', (
+    tester,
+  ) async {
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    final urls = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(launcher, (call) async {
+      urls.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
+    final opened = <String>[];
+    await mount(tester, [
+      _post('first', text: 'example.com'),
+      _post(
+        'second',
+        text: 'article',
+        links: [
+          (start: 0, end: 7, url: Uri.parse('https://example.com/article')),
+        ],
+      ),
+    ], onOpen: opened.add);
+
+    for (final label in ['example.com', 'article']) {
+      final text = find.text(label);
+      final colors = Theme.of(tester.element(text)).colorScheme;
+      final span = tester.widget<Text>(text).textSpan! as TextSpan;
+      expect(span.children!.single.style!.color, colors.primary);
+      await tester.tapAt(tester.getTopLeft(text) + const Offset(8, 8));
+      await tester.pumpAndSettle();
+    }
+    expect(urls, ['https://example.com', 'https://example.com/article']);
+    expect(opened, isEmpty);
+  });
+
   testWidgets('the location opens the map and a stale tap cannot reopen it', (
     tester,
   ) async {
@@ -943,6 +978,7 @@ FeedPost _post(
   FeedRepostAttribution? repostedBy,
   List<FeedPhoto> photos = const [],
   String text = 'short post',
+  List<FeedLinkRange> links = const [],
   FeedPost? original,
   FeedReaction reaction = (version: 0, liked: true, likes: 12000),
   FeedDelivery? delivery,
@@ -951,6 +987,7 @@ FeedPost _post(
   authorId: author,
   authorName: name,
   text: text,
+  links: links,
   createdAt: DateTime.utc(2020, 7, 31),
   nearby: nearby,
   coordinates: coordinates,

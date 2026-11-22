@@ -5,11 +5,12 @@ typedef FeedLinkRange = ({int start, int end, Uri url});
 
 const feedPostTextLimit = 1000;
 const feedFormattingSpanLimit = 128;
+const feedLinkLengthLimit = 2048;
 
 Uri? parseFeedLink(String value) {
   final address = value.trim();
   if (address.isEmpty ||
-      address.length > 2048 ||
+      address.length > feedLinkLengthLimit ||
       RegExp(r'[\s\x00-\x1f\x7f\\]').hasMatch(address)) {
     return null;
   }

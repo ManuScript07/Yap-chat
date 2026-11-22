@@ -23,6 +23,8 @@ class OnboardingTextField extends StatefulWidget {
     this.lengthResolver,
     this.onChanged,
     this.onSubmitted,
+    this.autofocus = false,
+    this.showCounter = true,
   });
 
   final TextEditingController controller;
@@ -42,6 +44,8 @@ class OnboardingTextField extends StatefulWidget {
   final int Function(String value)? lengthResolver;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
+  final bool autofocus;
+  final bool showCounter;
 
   @override
   State<OnboardingTextField> createState() => _OnboardingTextFieldState();
@@ -84,7 +88,9 @@ class _OnboardingTextFieldState extends State<OnboardingTextField> {
             isFocused: _focusNode.hasFocus,
             label: widget.label,
             errorText: errorText,
-            counter: Text('$inputLength/${widget.maxLength}'),
+            counter: widget.showCounter
+                ? Text('$inputLength/${widget.maxLength}')
+                : null,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 28),
               child: Align(
@@ -110,6 +116,7 @@ class _OnboardingTextFieldState extends State<OnboardingTextField> {
                       child: TextField(
                         controller: widget.controller,
                         focusNode: _focusNode,
+                        autofocus: widget.autofocus,
                         contextMenuBuilder: buildAppTextSelectionToolbar,
                         maxLength: widget.maxLength,
                         maxLengthEnforcement: MaxLengthEnforcement.none,
@@ -361,7 +368,7 @@ class _OnboardingTextInputFrame extends StatelessWidget {
   final bool isFocused;
   final String label;
   final String? errorText;
-  final Widget counter;
+  final Widget? counter;
 
   @override
   Widget build(BuildContext context) {
@@ -408,7 +415,7 @@ class _OnboardingTextInputFrame extends StatelessWidget {
                     style: titleStyle,
                   ),
                 ),
-                if (isFocused) ...[
+                if (isFocused && counter != null) ...[
                   const SizedBox(width: 8),
                   DefaultTextStyle(
                     style:

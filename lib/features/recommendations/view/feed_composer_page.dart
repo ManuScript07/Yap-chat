@@ -455,40 +455,71 @@ class _FeedComposerPageState extends State<FeedComposerPage>
       FeedTextStyle.monospace: l10n.feedComposerMono,
     };
     final selected = _text.selectedCodePoints;
+    final savedLink = _text.explicitLinkAtSelection;
+    final linkRange =
+        selected ??
+        (savedLink == null
+            ? null
+            : (start: savedLink.start, end: savedLink.end));
     final url = _text.linkAt(_text.selection.start);
-    return buildAppTextSelectionToolbar(
-      context,
-      state,
-      buttonItems: [
-        ...state.contextMenuButtonItems,
-        if (selected != null) ...[
-          for (final entry in labels.entries)
-            ContextMenuButtonItem(
-              label: entry.value,
-              onPressed: () {
-                state.hideToolbar();
-                if (!_text.toggle(entry.key)) {
-                  _notice(l10n.feedComposerTooManyStyles);
-                }
-              },
-            ),
-          ContextMenuButtonItem(
-            label: l10n.feedComposerLink,
-            onPressed: () {
-              state.hideToolbar();
-              unawaited(_showLinkDialog(selected, url));
-            },
-          ),
-        ],
-        if (url != null)
-          ContextMenuButtonItem(
-            label: l10n.feedComposerOpenLink,
-            onPressed: () {
-              state.hideToolbar();
-              unawaited(_openLink(url));
-            },
-          ),
-      ],
+    var showStyles = false;
+    return StatefulBuilder(
+      builder: (context, setToolbarState) => KeyedSubtree(
+        key: ValueKey(showStyles),
+        child: buildAppTextSelectionToolbar(
+          context,
+          state,
+          buttonItems: showStyles
+              ? [
+                  ContextMenuButtonItem(
+                    label: MaterialLocalizations.of(
+                      context,
+                    ).backButtonTooltip.toLowerCase(),
+                    onPressed: () => setToolbarState(() => showStyles = false),
+                  ),
+                  for (final entry in labels.entries)
+                    ContextMenuButtonItem(
+                      label: entry.value,
+                      onPressed: () {
+                        state.hideToolbar();
+                        if (!_text.toggle(entry.key)) {
+                          _notice(l10n.feedComposerTooManyStyles);
+                        }
+                      },
+                    ),
+                ]
+              : [
+                  if (linkRange != null)
+                    ContextMenuButtonItem(
+                      label: l10n.feedComposerLink,
+                      onPressed: () {
+                        state.hideToolbar();
+                        unawaited(
+                          _showLinkDialog(
+                            linkRange,
+                            url,
+                            removable: savedLink != null,
+                          ),
+                        );
+                      },
+                    ),
+                  if (selected != null)
+                    ContextMenuButtonItem(
+                      label: l10n.feedComposerFormat,
+                      onPressed: () => setToolbarState(() => showStyles = true),
+                    ),
+                  ...state.contextMenuButtonItems,
+                  if (url != null)
+                    ContextMenuButtonItem(
+                      label: l10n.feedComposerOpenLink,
+                      onPressed: () {
+                        state.hideToolbar();
+                        unawaited(_openLink(url));
+                      },
+                    ),
+                ],
+        ),
+      ),
     );
   }
 
@@ -505,22 +536,19 @@ class _FeedComposerPageState extends State<FeedComposerPage>
 
   Future<void> _showLinkDialog(
     ({int start, int end}) selected,
-    Uri? current,
-  ) async {
+    Uri? current, {
+    required bool removable,
+  }) async {
     final previous = _text.value;
     final result = await showDialog<({Uri? url})>(
       context: context,
-      builder: (_) => _LinkDialog(current: current),
+      builder: (_) => _LinkDialog(current: current, removable: removable),
     );
-    if (!mounted ||
-        !_active() ||
-        _locked ||
-        result == null ||
-        _text.text != previous.text) {
+    if (!mounted || !_active() || _locked || _text.text != previous.text) {
       return;
     }
     _text.selection = previous.selection;
-    if (!_text.setLink(result.url, selected)) {
+    if (result != null && !_text.setLink(result.url, selected)) {
       _notice(context.l10n.feedComposerTooManyStyles);
     }
     _focus.requestFocus();
@@ -935,8 +963,9 @@ class _FeedComposerPageState extends State<FeedComposerPage>
 }
 
 class _LinkDialog extends StatefulWidget {
-  const _LinkDialog({this.current});
+  const _LinkDialog({this.current, required this.removable});
   final Uri? current;
+  final bool removable;
 
   @override
   State<_LinkDialog> createState() => _LinkDialogState();
@@ -956,35 +985,49 @@ class _LinkDialogState extends State<_LinkDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(context.l10n.feedComposerLink),
-    backgroundColor: context.scaffoldBackgroundColor,
-    content: TextField(
-      controller: _address,
-      autofocus: true,
-      keyboardType: TextInputType.url,
-      autocorrect: false,
-      onSubmitted: (_) => _save(),
-      contextMenuBuilder: buildAppTextSelectionToolbar,
-      decoration: InputDecoration(
-        filled: false,
-        hintText: context.l10n.feedComposerLinkAddress,
-        errorText: _invalid ? context.l10n.feedComposerBadLink : null,
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AppActionDialog(
+      title: l10n.feedComposerLink,
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OnboardingTextField(
+            controller: _address,
+            label: l10n.feedComposerLinkAddress,
+            hint: 'https://',
+            maxLength: feedLinkLengthLimit,
+            maxLines: 1,
+            tooLongText: l10n.feedComposerBadLink,
+            errorText: _invalid ? l10n.feedComposerBadLink : null,
+            autofocus: true,
+            showCounter: false,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
+            autocorrect: false,
+            onSubmitted: (_) => _save(),
+            onChanged: (_) {
+              if (_invalid) setState(() => _invalid = false);
+            },
+          ),
+          if (widget.removable)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                onPressed: () => Navigator.pop(context, (url: null as Uri?)),
+                child: Text(l10n.feedComposerRemoveLink),
+              ),
+            ),
+        ],
       ),
-    ),
-    actions: [
-      if (widget.current != null)
-        TextButton(
-          onPressed: () => Navigator.pop(context, (url: null as Uri?)),
-          child: Text(context.l10n.feedComposerRemoveLink),
-        ),
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(context.l10n.cancel.toLowerCase()),
-      ),
-      TextButton(onPressed: _save, child: Text(context.l10n.feedComposerSave)),
-    ],
-  );
+      confirmLabel: l10n.feedComposerSave,
+      cancelLabel: l10n.cancel.toLowerCase(),
+      onConfirm: _save,
+      onCancel: () => Navigator.pop(context),
+    );
+  }
 
   @override
   void dispose() {

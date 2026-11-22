@@ -9,6 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/features/recommendations/recommendations.dart';
+import 'package:yap_chat/features/recommendations/view/feed_composer_text.dart';
 import 'package:yap_chat/l10n/app_localizations.dart';
 import 'package:yap_chat/repositories/repositories.dart';
 import 'package:yap_chat/ui/ui.dart';
@@ -98,6 +99,84 @@ void main() {
         final attach = toggles.at(0);
         final audience = toggles.at(1);
         final publish = find.widgetWithText(FilledButton, 'publish');
+        if (completion == 'immediate') {
+          final editable = tester.state<EditableTextState>(
+            find.byType(EditableText),
+          );
+          final controller =
+              editable.widget.controller as FeedComposerTextController;
+          const selected = TextSelection(baseOffset: 2, extentOffset: 13);
+          Future<void> showMenu({TextSelection selection = selected}) async {
+            editable.widget.focusNode.requestFocus();
+            await tester.pump();
+            editable.userUpdateTextEditingValue(
+              controller.value.copyWith(selection: selection),
+              SelectionChangedCause.longPress,
+            );
+            await tester.pump();
+            editable.showToolbar();
+            await tester.pumpAndSettle();
+            expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
+          }
+
+          await showMenu();
+          await tester.tap(find.text('format'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('bold'));
+          await tester.pumpAndSettle();
+          expect(controller.styles.single.style, FeedTextStyle.bold);
+
+          final dialog = find.byType(AppActionDialog);
+          final address = find.descendant(of: dialog, matching: text);
+          final saveLink = find.descendant(
+            of: dialog,
+            matching: find.byType(FilledButton),
+          );
+          Future<void> openLinkDialog({
+            TextSelection selection = selected,
+          }) async {
+            await showMenu(selection: selection);
+            await tester.tap(find.text('link'));
+            await tester.pumpAndSettle();
+            expect(dialog, findsOneWidget);
+          }
+
+          await openLinkDialog();
+          await tester.enterText(address, 'javascript:alert(1)');
+          await tester.tap(saveLink);
+          await tester.pumpAndSettle();
+          expect(find.text('enter a valid web address'), findsOneWidget);
+          await tester.enterText(address, 'https://example.com/article');
+          await tester.tap(saveLink);
+          await tester.pumpAndSettle();
+          expect(controller.text, 'a publication');
+          expect(controller.selection, selected);
+          expect(
+            controller.linkAt(2),
+            Uri.parse('https://example.com/article'),
+          );
+
+          await openLinkDialog(
+            selection: const TextSelection.collapsed(offset: 5),
+          );
+          expect(
+            tester.widget<TextField>(address).controller!.text,
+            'https://example.com/article',
+          );
+          await tester.enterText(address, 'https://example.com/updated');
+          await tester.tap(saveLink);
+          await tester.pumpAndSettle();
+          expect(
+            controller.linkAt(2),
+            Uri.parse('https://example.com/updated'),
+          );
+
+          await openLinkDialog();
+          await tester.tap(find.text('remove link'));
+          await tester.pumpAndSettle();
+          expect(controller.links, isEmpty);
+          expect(controller.text, 'a publication');
+        }
         if (completion == 'background') {
           final controller = tester.widget<TextField>(text).controller!;
           controller.text = 'x' * (feedPostTextLimit + 1);

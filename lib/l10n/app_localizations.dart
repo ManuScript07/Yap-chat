@@ -236,6 +236,12 @@ abstract class AppLocalizations {
   /// **'жирный'**
   String get feedComposerBold;
 
+  /// No description provided for @feedComposerFormat.
+  ///
+  /// In ru, this message translates to:
+  /// **'формат'**
+  String get feedComposerFormat;
+
   /// No description provided for @feedComposerItalic.
   ///
   /// In ru, this message translates to:

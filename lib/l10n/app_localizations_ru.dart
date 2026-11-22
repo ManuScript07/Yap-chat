@@ -80,6 +80,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedComposerBold => 'жирный';
 
   @override
+  String get feedComposerFormat => 'формат';
+
+  @override
   String get feedComposerItalic => 'курсив';
 
   @override

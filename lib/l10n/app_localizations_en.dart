@@ -80,6 +80,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedComposerBold => 'bold';
 
   @override
+  String get feedComposerFormat => 'format';
+
+  @override
   String get feedComposerItalic => 'italic';
 
   @override

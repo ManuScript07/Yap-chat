@@ -28,14 +28,8 @@ abstract class AppColors {
   ); // Время входящего сообщения
 }
 
-/// Builds the platform text-selection toolbar with colors that contrast with
-/// the app's dark background.
-///
-/// The app intentionally uses a white `ColorScheme.surface` for some custom
-/// controls while keeping `onSurface` white for the main dark UI. Flutter's
-/// default Android selection toolbar uses those two color-scheme values for
-/// its background and labels, respectively, which makes the toolbar unreadable
-/// unless its local theme is adjusted.
+/// Keeps the adaptive toolbar's platform layout and gives it a contrasting
+/// surface in the app theme.
 Widget buildAppTextSelectionToolbar(
   BuildContext context,
   EditableTextState editableTextState, {
@@ -47,8 +41,10 @@ Widget buildAppTextSelectionToolbar(
   return Theme(
     data: appTheme.copyWith(
       colorScheme: colorScheme.copyWith(
-        surface: appTheme.scaffoldBackgroundColor,
-        onSurface: colorScheme.onSurface,
+        surface: Color.alphaBlend(
+          colorScheme.onSurface.withValues(alpha: .22),
+          appTheme.scaffoldBackgroundColor,
+        ),
       ),
     ),
     child: buttonItems == null

@@ -157,6 +157,19 @@ class FeedComposerTextController extends TextEditingController {
     return null;
   }
 
+  FeedLinkRange? get explicitLinkAtSelection {
+    if (links.isEmpty || !selection.isValid) return null;
+    final offsets = feedUtf16Offsets(text);
+    for (final link in links) {
+      if (selection.start >= offsets[link.start] &&
+          selection.start < offsets[link.end] &&
+          selection.end <= offsets[link.end]) {
+        return link;
+      }
+    }
+    return null;
+  }
+
   @override
   TextSpan buildTextSpan({
     required BuildContext context,

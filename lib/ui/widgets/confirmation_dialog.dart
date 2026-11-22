@@ -14,11 +14,53 @@ Future<bool?> showConfirmationDialog(
   bool scrollable = false,
 }) async {
   final l10n = context.l10n;
-  final colorScheme = context.colorScheme;
 
   return showDialog<bool>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (dialogContext) => AppActionDialog(
+      title: title,
+      content: Text(
+        content,
+        style: const TextStyle(
+          color: AppColors.textSecondary,
+          fontSize: 16,
+          height: 1.4,
+        ),
+      ),
+      confirmLabel: confirmLabel,
+      cancelLabel: cancelLabel ?? l10n.cancel,
+      onConfirm: () => Navigator.of(dialogContext).pop(true),
+      onCancel: showCancelButton
+          ? () => Navigator.of(dialogContext).pop(false)
+          : null,
+      scrollable: scrollable,
+    ),
+  );
+}
+
+class AppActionDialog extends StatelessWidget {
+  const AppActionDialog({
+    super.key,
+    required this.title,
+    required this.content,
+    required this.confirmLabel,
+    required this.cancelLabel,
+    required this.onConfirm,
+    this.onCancel,
+    this.scrollable = false,
+  });
+
+  final String title;
+  final Widget content;
+  final String confirmLabel, cancelLabel;
+  final VoidCallback onConfirm;
+  final VoidCallback? onCancel;
+  final bool scrollable;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = context.colorScheme;
+    return AlertDialog(
       scrollable: scrollable,
       backgroundColor: context.scaffoldBackgroundColor,
       surfaceTintColor: Colors.transparent,
@@ -37,19 +79,12 @@ Future<bool?> showConfirmationDialog(
           fontWeight: FontWeight.w600,
         ),
       ),
-      content: Text(
-        content,
-        style: const TextStyle(
-          color: AppColors.textSecondary,
-          fontSize: 16,
-          height: 1.4,
-        ),
-      ),
+      content: content,
       actionsPadding: const EdgeInsets.only(right: 16, bottom: 16),
       actions: [
-        if (showCancelButton)
+        if (onCancel != null)
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
+            onPressed: onCancel,
             style: TextButton.styleFrom(
               foregroundColor: colorScheme.onSurfaceVariant,
               textStyle: const TextStyle(
@@ -57,10 +92,10 @@ Future<bool?> showConfirmationDialog(
                 fontWeight: FontWeight.w500,
               ),
             ),
-            child: Text(cancelLabel ?? l10n.cancel),
+            child: Text(cancelLabel),
           ),
         FilledButton(
-          onPressed: () => Navigator.of(dialogContext).pop(true),
+          onPressed: onConfirm,
           style: FilledButton.styleFrom(
             backgroundColor: colorScheme.primary,
             foregroundColor: AppColors.textPrimary,
@@ -76,6 +111,6 @@ Future<bool?> showConfirmationDialog(
           child: Text(confirmLabel),
         ),
       ],
-    ),
-  );
+    );
+  }
 }
