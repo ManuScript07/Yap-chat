@@ -10,6 +10,7 @@ import 'package:yap_chat/features/profile/view/view.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/repositories.dart';
 import 'package:yap_chat/router/feed_post_route_navigation.dart';
+import 'package:yap_chat/ui/ui.dart';
 
 import 'feed_post_text.dart';
 
@@ -107,9 +108,8 @@ class _FeedPostBodyState extends State<FeedPostBody> {
 
   @override
   Widget build(BuildContext context) {
-    final style = (context.textTheme.bodyLarge ?? const TextStyle()).copyWith(
-      height: 1.3,
-    );
+    const body = AppTextStyles.feedPostBody;
+    final style = context.textTheme.bodyLarge?.merge(body) ?? body;
     final color = context.colorScheme.primary;
     if (_body == null || _style != style || _linkColor != color) {
       _style = style;

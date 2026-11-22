@@ -135,6 +135,7 @@ class FeedPostHeader extends StatelessWidget {
       post: post,
       showTimestamp: !details,
       onOpenProfile: onOpenProfile,
+      avatarSize: hasLocation ? null : avatar.size,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -158,13 +159,7 @@ class FeedPostHeader extends StatelessWidget {
                         FeedPostLocation(post: post, actions: actions),
                       ],
                     )
-                  : ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: avatar.size),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: author,
-                      ),
-                    ),
+                  : author,
             ),
             if (actions != null && !own)
               BlocSelector<
@@ -369,12 +364,14 @@ class FeedPostAuthorLine extends StatelessWidget {
     this.onOpenProfile,
     this.showTimestamp = true,
     this.fontSize = 16,
+    this.avatarSize,
   });
 
   final FeedPost post;
   final VoidCallback? onOpenProfile;
   final bool showTimestamp;
   final double fontSize;
+  final double? avatarSize;
 
   @override
   Widget build(BuildContext context) {
@@ -383,7 +380,20 @@ class FeedPostAuthorLine extends StatelessWidget {
       onOpenProfile: onOpenProfile,
       fontSize: fontSize,
     );
-    if (!showTimestamp) return author;
+    final line = showTimestamp ? _withTimestamp(context, author) : author;
+    if (avatarSize case final size?) {
+      return ConstrainedBox(
+        constraints: BoxConstraints(minHeight: size),
+        child: Align(
+          alignment: const AlignmentDirectional(-1, -.2),
+          child: line,
+        ),
+      );
+    }
+    return line;
+  }
+
+  Widget _withTimestamp(BuildContext context, Widget author) {
     final time = feedRelativeTime(context, post.createdAt);
     final timestamp = post.edited ? '$time · ${context.l10n.feedEdited}' : time;
     return LayoutBuilder(

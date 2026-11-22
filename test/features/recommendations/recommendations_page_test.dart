@@ -806,7 +806,10 @@ void main() {
     }))!;
     addTearDown(image.dispose);
     final frames = scope.actionsFor(accounts.capture())!.thumbnailFrames;
-    frames.store(post, 'thumb', 208, image);
+    const viewport = Size(500, 900);
+    final previewWidth =
+        viewport.width - PrimaryHeaderGeometry.horizontalPadding * 2 - 40 - 10;
+    frames.store(post, 'thumb', previewWidth.ceil(), image);
     final router = _FeedTabsRouter();
     addTearDown(router.dispose);
     await _mount(
@@ -814,7 +817,7 @@ void main() {
       feed,
       accounts: accounts,
       scope: scope,
-      size: const Size(500, 900),
+      size: viewport,
       router: router,
     );
     final preview = find.descendant(

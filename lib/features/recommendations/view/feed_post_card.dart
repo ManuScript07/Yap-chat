@@ -214,6 +214,7 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
   }
 
   Widget _preview(BuildContext context, FeedPost? post) {
+    const avatarSize = 28.0;
     final timeline = widget.timeline;
     final onOpenPost = widget.onOpenPost;
     final openProfile =
@@ -274,7 +275,7 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
                             post: post,
                             timeline: timeline,
                             visible: widget.visible,
-                            size: 28,
+                            size: avatarSize,
                             heroEnabled: _openingProfile,
                             onOpenProfile: openProfile,
                           ),
@@ -284,6 +285,7 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
                               post: post,
                               onOpenProfile: openProfile,
                               fontSize: 14,
+                              avatarSize: avatarSize,
                             ),
                           ),
                         ],
@@ -296,8 +298,10 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
                         child: Text.rich(
                           feedPostText(
                             post,
-                            (context.textTheme.bodyMedium ?? const TextStyle())
-                                .copyWith(fontWeight: FontWeight.w500),
+                            context.textTheme.bodyMedium?.merge(
+                                  AppTextStyles.feedQuoteBody,
+                                ) ??
+                                AppTextStyles.feedQuoteBody,
                           ),
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
@@ -497,12 +501,17 @@ class _FeedPhotosState extends State<_FeedPhotos> {
         1.0,
         constraints.maxWidth - widget.padding.horizontal - widget.leadingInset,
       );
-      final height = widget.compact
-          ? (available * .56).clamp(84.0, landscape ? 112.0 : 164.0)
-          : landscape
-          ? (media.size.height * .40).clamp(88.0, 164.0)
-          : (available * .66).clamp(144.0, 208.0);
       final maxWidth = math.min(available, landscape ? 300.0 : 460.0);
+      final singleRatio = photos.length == 1
+          ? photos.single.aspectRatio ?? 1.0
+          : null;
+      final heightLimit = _previewHeightLimit(media, available, maxWidth);
+      final height = singleRatio == null
+          ? heightLimit
+          : (maxWidth / singleRatio).clamp(
+              widget.compact ? 72.0 : 88.0,
+              heightLimit,
+            );
       final minWidth = math.min(maxWidth, height * .55);
       return SizedBox(
         height: height,
@@ -524,10 +533,12 @@ class _FeedPhotosState extends State<_FeedPhotos> {
           itemBuilder: (_, index) {
             final photo = photos[index];
             final tag = (_instance, photo.id);
-            final width = (height * (photo.aspectRatio ?? 1)).clamp(
-              minWidth,
-              maxWidth,
-            );
+            final width = singleRatio != null && !landscape
+                ? maxWidth
+                : (height * (photo.aspectRatio ?? 1.0)).clamp(
+                    minWidth,
+                    maxWidth,
+                  );
             return SizedBox(
               width: width,
               child: _FeedThumbnail(
@@ -551,6 +562,42 @@ class _FeedPhotosState extends State<_FeedPhotos> {
       );
     },
   );
+
+  double _previewHeightLimit(
+    MediaQueryData media,
+    double available,
+    double maxWidth,
+  ) {
+    final compact = widget.compact;
+    if (media.orientation == Orientation.landscape) {
+      return compact
+          ? (available * .56).clamp(84.0, 112.0)
+          : (media.size.height * .40).clamp(88.0, 164.0);
+    }
+    final photos = widget.post.photos;
+    if (photos.length == 1) {
+      return compact
+          ? (media.size.height * .43).clamp(164.0, 320.0)
+          : (media.size.height * .56).clamp(208.0, 440.0);
+    }
+
+    final baseline = compact
+        ? (available * .56).clamp(84.0, 164.0)
+        : (available * .66).clamp(144.0, 208.0);
+    var hasPortrait = false;
+    var widestRatio = 1.0;
+    for (final photo in photos) {
+      final ratio = photo.aspectRatio ?? 1.0;
+      hasPortrait = hasPortrait || ratio < 1;
+      widestRatio = math.max(widestRatio, ratio);
+    }
+    if (!hasPortrait) return baseline;
+    final taller = compact
+        ? (available * .68).clamp(84.0, 196.0)
+        : (available * .78).clamp(144.0, 232.0);
+    // Keep the shared height and preserve the wide photos' existing framing.
+    return math.min(taller, math.max(baseline, maxWidth / widestRatio));
+  }
 }
 
 class _FeedThumbnail extends StatefulWidget {

@@ -415,6 +415,8 @@ void main() {
     final tall = find.byKey(const ValueKey('tall'));
     expect(tester.getTopLeft(wide).dx, closeTo(bounds.left + 10, .01));
     expect(tester.getSize(wide).height, tester.getSize(tall).height);
+    expect(tester.getSize(wide).aspectRatio, greaterThan(1));
+    expect(tester.getSize(tall).aspectRatio, closeTo(.75, .01));
     await tester.drag(viewport, const Offset(-75, 0));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(wide).dx, lessThan(bounds.left));
@@ -430,6 +432,102 @@ void main() {
     expect(tester.getSize(viewport).height, lessThan(bounds.height));
     expect(tester.takeException(), isNull);
   });
+
+  for (final placement in ['timeline', 'details', 'repost']) {
+    testWidgets('single photos align with the text in $placement', (
+      tester,
+    ) async {
+      const viewport = Size(320, 760);
+      for (final (width, height) in [(900, 1200), (1600, 900), (900, 6000)]) {
+        final post = _post(
+          'original',
+          text: 'photo caption',
+          photos: [
+            FeedPhoto(
+              id: 'single-photo',
+              thumbnailPath: 'single-photo',
+              width: width,
+              height: height,
+            ),
+          ],
+        );
+        final card = placement == 'repost'
+            ? _post('repost', text: '', original: post)
+            : post;
+        await mount(
+          tester,
+          [card],
+          onOpen: (_) {},
+          viewport: viewport,
+          details: placement == 'details',
+        );
+        final body = find.text(post.text);
+        final photo = find.byKey(const ValueKey('single-photo'));
+        final text = tester.widget<Text>(body);
+        final style = text.textSpan?.style ?? text.style;
+        final frame = tester.getRect(photo);
+        expect(frame.left, closeTo(tester.getTopLeft(body).dx, .01));
+        expect(frame.right, closeTo(tester.getTopRight(body).dx, .01));
+        expect(style?.fontWeight, FontWeight.w500);
+        expect(style?.fontFamily, 'RobotoFlex');
+        if (height == 6000) {
+          expect(frame.height, lessThan(viewport.height * .6));
+        } else {
+          expect(frame.width / frame.height, closeTo(width / height, .01));
+        }
+
+        await mount(
+          tester,
+          [card],
+          onOpen: (_) {},
+          viewport: const Size(640, 320),
+          details: placement == 'details',
+        );
+        final landscape = tester.getSize(photo);
+        expect(landscape.height, lessThanOrEqualTo(128));
+        expect(landscape.width, lessThanOrEqualTo(300));
+        expect(landscape.aspectRatio > 1, width > height);
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+
+  testWidgets(
+    'a one-line author header sits slightly above the avatar center',
+    (tester) async {
+      final original = _post(
+        'original',
+        name: 'original author',
+        nearby: false,
+      );
+      final repost = _post(
+        'repost',
+        text: '',
+        original: original,
+        nearby: false,
+      );
+      await mount(tester, [repost], onOpen: (_) {});
+      final lines = find.byType(FeedPostAuthorLine);
+      final avatars = find.byType(FeedPostAuthorAvatar);
+      for (var index = 0; index < 2; index++) {
+        final line = lines.at(index);
+        final name = find.descendant(
+          of: line,
+          matching: find.byType(FeedPostAuthorName),
+        );
+        final time = find.descendant(
+          of: line,
+          matching: find.byType(FeedTimestamp),
+        );
+        final row = find.descendant(of: line, matching: find.byType(Row));
+        expect(_baseline(tester, time), closeTo(_baseline(tester, name), .01));
+        expect(
+          tester.getCenter(avatars.at(index)).dy - tester.getCenter(row).dy,
+          inInclusiveRange(.5, 4),
+        );
+      }
+    },
+  );
 
   testWidgets('details reuse the location and action layout of the timeline', (
     tester,
