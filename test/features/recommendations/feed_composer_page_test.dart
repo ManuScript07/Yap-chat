@@ -14,9 +14,10 @@ import 'package:yap_chat/ui/ui.dart';
 
 void main() {
   GoogleFonts.config.allowRuntimeFetching = false;
-  for (final staleDraft in [false, true]) {
+  for (final completion in ['background', 'reopened', 'immediate']) {
+    final staleDraft = completion == 'reopened';
     testWidgets(
-      'publishing uses only the current location choice (stale draft=$staleDraft)',
+      'publishing preserves the location choice and closes on $completion success',
       (tester) async {
         tester.view.physicalSize = const Size(640, 390);
         tester.view.devicePixelRatio = 1;
@@ -37,7 +38,10 @@ void main() {
                   ),
                 )
               : null,
+          finishOnEnqueue: completion == 'immediate',
         );
+        addTearDown(publisher.changes.close);
+        addTearDown(publisher.results.close);
         await tester.pumpWidget(
           MultiRepositoryProvider(
             providers: [
@@ -58,11 +62,12 @@ void main() {
           ),
         );
         final navigator = tester.state<NavigatorState>(find.byType(Navigator));
-        unawaited(
+        void open() => unawaited(
           navigator.push<void>(
             MaterialPageRoute(builder: (_) => const FeedComposerPage()),
           ),
         );
+        open();
         final text = find.byType(TextField);
         await tester.pumpAndSettle();
         expect(tester.widget<TextField>(text).enabled, isTrue);
@@ -89,7 +94,8 @@ void main() {
           expect(publisher.submission.isCompleted, isFalse);
           location.pending.complete(_point());
         }
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
         expect(publisher.submission.isCompleted, isTrue);
         final sent = await publisher.submission.future;
         expect(sent.friendsOnly, isTrue);
@@ -98,7 +104,45 @@ void main() {
           staleDraft ? (latitude: 51.0, longitude: 4.0) : null,
         );
         if (staleDraft) expect(sent.hasFreshLocation(DateTime.now()), isTrue);
+        if (completion != 'immediate') {
+          expect(tester.widget<TextField>(text).enabled, isFalse);
+          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          unawaited(navigator.maybePop());
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          expect(text, findsNothing);
+          if (staleDraft) {
+            open();
+            await tester.pump();
+            await tester.pump(const Duration(seconds: 1));
+            expect(tester.widget<TextField>(text).controller!.text, sent.text);
+            expect(tester.widget<TextField>(text).enabled, isFalse);
+            expect(tester.widget<SettingsToggleRow>(audience).value, isTrue);
+            expect(tester.widget<SettingsToggleRow>(attach).value, isTrue);
+            unawaited(
+              showDialog<void>(
+                context: tester.element(text),
+                builder: (_) => const AlertDialog(content: Text('overlay')),
+              ),
+            );
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 300));
+          }
+          publisher.finish(accounts.capture());
+          if (staleDraft) {
+            await tester.pump();
+            expect(find.text('overlay'), findsOneWidget);
+            navigator.pop();
+          }
+        }
         await tester.pumpAndSettle();
+        expect(text, findsNothing);
+        open();
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(text).controller!.text, isEmpty);
+        expect(tester.widget<TextField>(text).enabled, isTrue);
+        expect(tester.widget<SettingsToggleRow>(audience).value, isFalse);
+        expect(tester.widget<SettingsToggleRow>(attach).value, isFalse);
         expect(tester.takeException(), isNull);
       },
     );
@@ -132,20 +176,56 @@ class _Location implements ILocationRepository {
 }
 
 class _Publisher implements FeedPostPublisher {
-  _Publisher(this.draft);
+  _Publisher(this.draft, {required this.finishOnEnqueue});
 
+  final bool finishOnEnqueue;
   FeedSubmission? draft;
+  FeedSubmission? pending;
   final submission = Completer<FeedSubmission>();
+  final changes = StreamController<AccountSessionSnapshot>.broadcast();
+  final results = StreamController<FeedPostDelivery>.broadcast();
+
+  @override
+  Stream<AccountSessionSnapshot> get queueChanges => changes.stream;
+
+  @override
+  Stream<FeedPostDelivery> get deliveries => results.stream;
+
+  void finish(AccountSessionSnapshot account) {
+    final sent = pending!;
+    pending = null;
+    changes.add(account);
+    results.add((
+      account: account,
+      operationId: sent.id,
+      submission: sent,
+      post: FeedPost(
+        id: sent.id,
+        authorId: account.userId,
+        authorName: 'viewer',
+        text: sent.text,
+        createdAt: DateTime.now(),
+      ),
+      failure: null,
+      retryable: false,
+    ));
+  }
 
   @override
   Future<Directory> directoryFor(AccountSessionSnapshot account) async =>
       Directory.systemTemp;
 
   @override
-  Future<FeedSubmission?> loadDraft(
+  Future<FeedComposerState> loadComposer(
     AccountSessionSnapshot account,
     String key,
-  ) async => draft;
+  ) async => (
+    draft: draft,
+    pending: pending == null
+        ? null
+        : (operationId: pending!.id, submission: pending!),
+    retry: null,
+  );
 
   @override
   Future<void> saveDraft(
@@ -160,7 +240,11 @@ class _Publisher implements FeedPostPublisher {
     AccountSessionSnapshot account,
     FeedSubmission data,
   ) async {
+    pending = data;
+    draft = null;
+    changes.add(account);
     submission.complete(data);
+    if (finishOnEnqueue) finish(account);
   }
 
   @override

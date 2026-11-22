@@ -152,6 +152,29 @@ void main() {
         ),
       );
       expect(await repository.getPost(stale.id, account), isNull);
+
+      final photo = reopened.photos.first;
+      final bucket = admin.storage.from('feed-media');
+      final path = photo.path!;
+      final folder = path.substring(0, path.lastIndexOf('/'));
+      expect(await bucket.list(path: folder), hasLength(2));
+      await repository.deletePost(reopened.id, account);
+      expect(await repository.getPost(reopened.id, account), isNull);
+      await expectLater(
+        client.storage.from('feed-media').download(path),
+        throwsA(isA<StorageException>()),
+      );
+      final cleanupDeadline = DateTime.now().add(const Duration(seconds: 25));
+      var remaining = await bucket.list(path: folder);
+      while (remaining.isNotEmpty && DateTime.now().isBefore(cleanupDeadline)) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        remaining = await bucket.list(path: folder);
+      }
+      expect(
+        remaining,
+        isEmpty,
+        reason: 'the media worker must clean up both files',
+      );
     },
     skip: !const bool.fromEnvironment('FEED_PUBLICATION_LOCAL_TEST'),
     timeout: const Timeout(Duration(seconds: 90)),

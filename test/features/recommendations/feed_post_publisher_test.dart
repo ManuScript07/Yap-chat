@@ -42,23 +42,48 @@ void main() {
       await first.saveDraft(account, draft);
       expect((await first.loadDraft(account, 'new'))!.links, draft.links);
       await jpg.delete();
-      await first.enqueue(account, draft);
+      final accepted = first.enqueue(account, draft);
+      final blocked = expectLater(
+        first.enqueue(
+          account,
+          const FeedSubmission(
+            id: 'other-post',
+            text: 'another publication',
+            language: 'en',
+            originalId: 'original',
+          ),
+        ),
+        throwsA(
+          isA<FeedSubmissionRejected>().having(
+            (error) => error.code,
+            'code',
+            'queue_busy',
+          ),
+        ),
+      );
+      await Future.wait([accepted, blocked]);
       await first.enqueue(account, draft);
       await first.dispose();
       expect(remote.sent, isEmpty);
 
       final second = open();
       addTearDown(second.dispose);
+      final reopened = await second.loadComposer(account, 'quote:original');
+      expect(reopened.pending?.operationId, draft.id);
+      expect(reopened.pending?.submission.photos.single.id, photo.id);
+      expect((await second.loadComposer(account, 'edit:post')).pending, isNull);
       final delivered = second.deliveries.first.timeout(
         const Duration(seconds: 5),
       );
       online.value = true;
       final result = await delivered;
+      expect(result.operationId, draft.id);
       expect(result.post!.id, draft.id);
       expect(remote.sent.map((item) => item.id), [draft.id]);
       expect(remote.sent.single.friendsOnly, isTrue);
       expect(remote.photoBytes, [255, 216, 255, 0, 0, 0, 0, 0, 0]);
       expect(await second.loadDraft(account, 'new'), isNull);
+      expect((await second.loadComposer(account, 'new')).pending, isNull);
       final savedDirectory = await second.directoryFor(account);
       expect(
         await FeedPostPublisher.photoFile(savedDirectory, photo).exists(),

@@ -14,10 +14,19 @@ import 'feed_submission.dart';
 
 typedef FeedPostDelivery = ({
   AccountSessionSnapshot account,
+  String operationId,
   FeedSubmission submission,
   FeedPost? post,
   String? failure,
   bool retryable,
+});
+
+typedef FeedPublicationJob = ({String operationId, FeedSubmission submission});
+
+typedef FeedComposerState = ({
+  FeedSubmission? draft,
+  FeedPublicationJob? pending,
+  FeedPublicationJob? retry,
 });
 
 /// A persistent account-scoped queue, independent of any composer route.
@@ -48,12 +57,14 @@ class FeedPostPublisher {
   final ValueListenable<bool?>? _online;
   final DateTime Function() _now;
   final _events = StreamController<FeedPostDelivery>.broadcast();
+  final _queueChanges = StreamController<AccountSessionSnapshot>.broadcast();
   Timer? _timer;
   Future<void>? _run;
   bool _rerun = false;
   bool _closed = false;
 
   Stream<FeedPostDelivery> get deliveries => _events.stream;
+  Stream<AccountSessionSnapshot> get queueChanges => _queueChanges.stream;
 
   Future<Directory> directoryFor(AccountSessionSnapshot account) async {
     final directory = await _directory(account.userId);
@@ -109,6 +120,31 @@ class FeedPostPublisher {
     () async => (await _read(await _directory(account.userId))).drafts[key],
   );
 
+  Future<FeedComposerState> loadComposer(
+    AccountSessionSnapshot account,
+    String key,
+  ) => _accounts.commit(account, () async {
+    final manifest = await _read(await _directory(account.userId));
+    final draft = manifest.drafts[key];
+    FeedPublicationJob? pending;
+    FeedPublicationJob? retry;
+    for (final job in manifest.jobs) {
+      if (key.startsWith('edit:')
+          ? job.data.draftKey != key
+          : job.data.isEditable) {
+        continue;
+      }
+      if (!job.stopped) {
+        pending = job.publication;
+        break;
+      }
+      if (draft == null && job.data.draftKey == key && job.canRetry) {
+        retry ??= job.publication;
+      }
+    }
+    return (draft: draft, pending: pending, retry: retry);
+  });
+
   Future<void> saveDraft(
     AccountSessionSnapshot account,
     FeedSubmission draft,
@@ -129,6 +165,9 @@ class FeedPostPublisher {
   ) async {
     await _edit(account, (state) {
       if (state.jobs.any((job) => job.data.id == submission.id)) return;
+      if (!submission.isEditable && state.hasActiveCreation) {
+        throw const FeedSubmissionRejected('queue_busy');
+      }
       if (submission.originalId != null &&
           submission.text.isEmpty &&
           state.jobs.any(
@@ -146,6 +185,7 @@ class FeedPostPublisher {
       state.jobs.add(_PublishJob(submission));
       state.drafts.remove(submission.draftKey);
     });
+    _notifyQueue(account);
     _wake();
   }
 
@@ -155,8 +195,17 @@ class FeedPostPublisher {
   ) async {
     await _edit(account, (state) {
       final index = state.jobs.indexWhere((job) => job.data.id == submissionId);
-      if (index >= 0) state.jobs[index] = _PublishJob(state.jobs[index].data);
+      if (index < 0 || !state.jobs[index].canRetry) return;
+      final submission = state.jobs[index].data;
+      if (!submission.isEditable && state.hasActiveCreation) {
+        throw const FeedSubmissionRejected('queue_busy');
+      }
+      state.jobs[index] = _PublishJob(
+        submission,
+        operationId: state.jobs[index].operationId,
+      );
     });
+    _notifyQueue(account);
     _wake();
   }
 
@@ -187,6 +236,10 @@ class FeedPostPublisher {
 
   bool _current(AccountSessionSnapshot account) =>
       !_closed && _accounts.isCurrent(account);
+
+  void _notifyQueue(AccountSessionSnapshot account) {
+    if (_current(account)) _queueChanges.add(account);
+  }
 
   Future<void> _drain(AccountSessionSnapshot account) async {
     final dir = await _directory(account.userId);
@@ -230,6 +283,7 @@ class FeedPostPublisher {
       );
       next = _PublishJob(
         job.data,
+        operationId: job.operationId,
         renewals: job.renewals,
         polls: job.polls + 1,
         next: _now().add(delay),
@@ -252,6 +306,7 @@ class FeedPostPublisher {
           job.renewals == 0) {
         next = _PublishJob(
           job.data.renewExpiredUpload(_uuid.v4()),
+          operationId: job.operationId,
           renewals: 1,
         );
       } else if (retryable && tries < OutboxRetryPolicy.maxAutomaticAttempts) {
@@ -262,6 +317,7 @@ class FeedPostPublisher {
         );
         next = _PublishJob(
           job.data,
+          operationId: job.operationId,
           attempts: tries,
           renewals: job.renewals,
           polls: job.polls,
@@ -272,6 +328,7 @@ class FeedPostPublisher {
         if (retryable) {
           next = _PublishJob(
             job.data,
+            operationId: job.operationId,
             attempts: tries,
             renewals: job.renewals,
             stopped: true,
@@ -286,15 +343,19 @@ class FeedPostPublisher {
       if (failure != null && !retryable) {
         if (state.drafts.containsKey(job.data.draftKey) ||
             state.drafts.length >= _maxDrafts) {
-          state.jobs.add(_PublishJob(job.data, stopped: true));
+          state.jobs.add(
+            _PublishJob(job.data, operationId: job.operationId, stopped: true),
+          );
         } else {
           state.drafts[job.data.draftKey] = job.data;
         }
       }
     });
     if (_current(account) && (post != null || failure != null)) {
+      _notifyQueue(account);
       _events.add((
         account: account,
+        operationId: job.operationId,
         submission: job.data,
         post: post,
         failure: failure,
@@ -365,6 +426,7 @@ class FeedPostPublisher {
     _accounts.generationChanges.removeListener(_wake);
     _online?.removeListener(_wake);
     await _run;
+    await _queueChanges.close();
     await _events.close();
   }
 }
@@ -386,6 +448,9 @@ class _Manifest {
   final Map<String, FeedSubmission> drafts;
   final List<_PublishJob> jobs;
 
+  bool get hasActiveCreation =>
+      jobs.any((job) => !job.stopped && !job.data.isEditable);
+
   List<FeedDraftPhoto> get photos => [
     for (final draft in drafts.values) ...draft.photos,
     for (final job in jobs) ...job.data.photos,
@@ -400,15 +465,18 @@ class _Manifest {
 class _PublishJob {
   _PublishJob(
     this.data, {
+    String? operationId,
     this.attempts = 0,
     this.polls = 0,
     this.renewals = 0,
     DateTime? next,
     this.stopped = false,
-  }) : next = next ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+  }) : operationId = operationId ?? data.id,
+       next = next ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
   factory _PublishJob.fromJson(Map<String, dynamic> json) => _PublishJob(
     FeedSubmission.fromJson(json['data'] as Map<String, dynamic>),
+    operationId: json['operationId'] as String?,
     attempts: json['attempts'] as int,
     polls: json['polls'] as int,
     renewals: json['renewals'] as int? ?? 0,
@@ -417,12 +485,17 @@ class _PublishJob {
   );
 
   final FeedSubmission data;
+  final String operationId;
+  FeedPublicationJob get publication =>
+      (operationId: operationId, submission: data);
   final int attempts, polls, renewals;
   final DateTime next;
   final bool stopped;
+  bool get canRetry => stopped && attempts > 0;
 
   Map<String, Object> toJson() => {
     'data': data.toJson(),
+    if (operationId != data.id) 'operationId': operationId,
     'attempts': attempts,
     'polls': polls,
     'renewals': renewals,

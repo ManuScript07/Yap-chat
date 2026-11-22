@@ -48,10 +48,16 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     originalId: widget.repost?.id,
   );
   Directory? _directory;
+  StreamSubscription<AccountSessionSnapshot>? _queueChanges;
+  StreamSubscription<FeedPostDelivery>? _deliveries;
+  FeedPublicationJob? _pending;
+  FeedPublicationJob? _retry;
+  String? _operationId;
   FeedCoordinates? _point;
   DateTime? _pointAt;
   Timer? _autosave;
   var _pointRequest = 0;
+  var _restoreRequest = 0;
   var _ready = false;
   var _revision = 0;
   var _savedRevision = 0;
@@ -60,7 +66,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   var _friendsOnly = false;
   var _picking = false;
   var _submitting = false;
-  var _submitted = false;
+  var _published = false;
   var _closing = false;
   var _leaveWithoutSaving = false;
   String? _lastText;
@@ -69,6 +75,12 @@ class _FeedComposerPageState extends State<FeedComposerPage>
 
   bool _active() => mounted && _accounts.isCurrent(_account);
   bool get _isEdit => widget.edit != null;
+  bool get _locked =>
+      _published ||
+      _submitting ||
+      _operationId != null ||
+      _pending != null ||
+      _retry != null;
   bool get _canUsePhotos => !_isEdit && widget.repost == null;
   bool get _duplicate => switch (widget.repost) {
     final post? => _timeline.actions?.alreadyReposted(post) ?? post.reposted,
@@ -77,7 +89,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   int get _length => _text.text.runes.length;
   bool get _canSubmit =>
       _ready &&
-      !_submitting &&
+      !_locked &&
       !_picking &&
       !_locating &&
       _length <= feedPostTextLimit &&
@@ -92,16 +104,67 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     WidgetsBinding.instance.addObserver(this);
     _accounts.generationChanges.addListener(_accountChanged);
     _text.addListener(_textChanged);
+    _queueChanges = _publisher.queueChanges.listen((account) {
+      if (_active() && account.generation == _account.generation) {
+        unawaited(_restore());
+      }
+    });
+    _deliveries = _publisher.deliveries.listen(_onDelivery);
     unawaited(_restore());
   }
 
-  Future<void> _restore() async {
+  void _onDelivery(FeedPostDelivery delivery) {
+    final id = delivery.operationId;
+    if (!_active() ||
+        !_accounts.isCurrent(delivery.account) ||
+        _published ||
+        (id != _operationId &&
+            id != _pending?.operationId &&
+            id != _retry?.operationId)) {
+      return;
+    }
+    _operationId = null;
+    if (delivery.post == null) {
+      unawaited(_restore(submitted: true));
+      return;
+    }
+    _autosave?.cancel();
+    setState(() => _published = true);
+  }
+
+  Future<void> _restore({bool submitted = false}) async {
+    if (_published || _closing) return;
+    final request = ++_restoreRequest;
+    bool current() =>
+        _active() && !_closing && !_published && request == _restoreRequest;
     try {
-      final draft = await _publisher.loadDraft(_account, _draftKey);
-      final directory = await _publisher.directoryFor(_account);
-      if (!mounted || !mounted || !_active()) return;
+      final directory = _directory ?? await _publisher.directoryFor(_account);
+      final state = await _publisher.loadComposer(_account, _draftKey);
+      if (!current()) return;
+      final pending = state.pending;
+      final retry = pending == null ? state.retry : null;
+      if (_ready &&
+          !submitted &&
+          _pending?.submission.id == pending?.submission.id &&
+          _retry?.submission.id == retry?.submission.id) {
+        return;
+      }
+      if (!_locked && (pending != null || retry != null)) {
+        await _saveDraft();
+        if (!current()) return;
+      }
+      final draft = pending?.submission ?? retry?.submission ?? state.draft;
+      _autosave?.cancel();
+      _focus.unfocus();
+      _pointRequest++;
+      _locating = false;
+      _ready = false;
       _directory = directory;
-      _photos.addAll(draft?.photos ?? const []);
+      _pending = pending;
+      _retry = retry;
+      _photos
+        ..clear()
+        ..addAll(draft?.photos ?? const []);
       _friendsOnly = draft?.friendsOnly ?? false;
       _point = draft?.location;
       _pointAt = draft?.locationCapturedAt;
@@ -112,6 +175,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
         draft?.formatting ?? edit?.formatting ?? const [],
         draft?.links ?? edit?.links ?? const [],
       );
+      _savedRevision = _revision;
       setState(() => _ready = true);
     } catch (_) {
       if (mounted && _active()) _notice(context.l10n.feedComposerFailed);
@@ -162,8 +226,8 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     links: List.unmodifiable(_text.links),
     photos: List.unmodifiable(_photos),
     friendsOnly: _friendsOnly,
-    location: _point,
-    locationCapturedAt: _pointAt,
+    location: _locationEnabled ? _point : null,
+    locationCapturedAt: _locationEnabled ? _pointAt : null,
     locationRequested: _locationEnabled,
     originalId: widget.repost?.id,
     editId: widget.edit?.id,
@@ -173,11 +237,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   Future<void> _saveDraft() async {
     _autosave?.cancel();
     final revision = _revision;
-    if (revision == _savedRevision ||
-        !_active() ||
-        !_ready ||
-        _submitting ||
-        _submitted) {
+    if (revision == _savedRevision || !_active() || !_ready || _locked) {
       return;
     }
     final draft = _snapshot();
@@ -194,6 +254,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   }
 
   Future<void> _saveQuietly() async {
+    if (_closing) return;
     try {
       await _saveDraft();
     } catch (_) {
@@ -202,21 +263,33 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   }
 
   Future<void> _close({bool save = true}) async {
-    if (_closing || !mounted || _submitting && save) return;
+    if (_closing ||
+        !mounted ||
+        (_submitting && save) ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
     _closing = true;
+    var popped = false;
     try {
       if (save) await _saveDraft();
-      if (mounted) Navigator.of(context).pop();
+      if (mounted && ModalRoute.of(context)?.isCurrent != false) {
+        Navigator.of(context).pop();
+        popped = true;
+      }
     } catch (_) {
       if (mounted && _active()) _notice(context.l10n.feedComposerFailed);
       if (mounted) setState(() => _leaveWithoutSaving = true);
     } finally {
-      _closing = false;
+      if (!popped) _closing = false;
     }
   }
 
   Future<void> _pickPhotos() async {
-    if (_picking || !_ready || _photos.length >= FeedPostPublisher.maxPhotos) {
+    if (_picking ||
+        !_ready ||
+        _locked ||
+        _photos.length >= FeedPostPublisher.maxPhotos) {
       return;
     }
     setState(() => _picking = true);
@@ -225,10 +298,14 @@ class _FeedComposerPageState extends State<FeedComposerPage>
         FeedPostPublisher.maxPhotos - _photos.length,
       );
       for (final path in paths) {
-        if (!_active() || _photos.length >= FeedPostPublisher.maxPhotos) return;
+        if (!_active() ||
+            _locked ||
+            _photos.length >= FeedPostPublisher.maxPhotos) {
+          return;
+        }
         try {
           final photo = await _publisher.stagePhoto(_account, File(path));
-          if (!mounted || !_active()) return;
+          if (!_active() || _locked) return;
           _photos.add(photo);
           _changed();
         } on FeedSubmissionRejected {
@@ -245,6 +322,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   }
 
   void _toggleLocation(bool value) {
+    if (_locked || _closing || _locationEnabled == value) return;
     _locationEnabled = value;
     if (!value) {
       _pointRequest++;
@@ -262,7 +340,12 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     if (_locating) return false;
     final repository = context.read<ILocationRepository>();
     final request = ++_pointRequest;
-    bool current() => _active() && request == _pointRequest && _locationEnabled;
+    bool current() =>
+        _active() &&
+        !_closing &&
+        !_locked &&
+        request == _pointRequest &&
+        _locationEnabled;
     setState(() => _locating = true);
     try {
       final position = await repository.getCurrentPosition().timeout(
@@ -314,24 +397,34 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     if (!_canSubmit) return;
     var snapshot = _snapshot();
     if (_locationEnabled && !snapshot.hasFreshLocation(DateTime.now())) {
-      if (!await _captureLocation() || !mounted || !_active() || _closing) {
+      if (!await _captureLocation() || !_active() || _closing || _locked) {
         return;
       }
       snapshot = _snapshot();
     }
-    setState(() => _submitting = true);
+    await _queue(snapshot.id, () => _publisher.enqueue(_account, snapshot));
+  }
+
+  Future<void> _queue(
+    String operationId,
+    Future<void> Function() enqueue,
+  ) async {
+    _autosave?.cancel();
+    setState(() {
+      _submitting = true;
+      _operationId = operationId;
+    });
     try {
-      await _publisher.enqueue(_account, snapshot);
-      _submitted = true;
-      _autosave?.cancel();
-      if (!mounted || !_active()) return;
-      if (context.read<AppConnectionStatus?>()?.networkAvailability.value ==
-          false) {
-        showAppSnackBar(context, message: context.l10n.feedComposerQueued);
-      }
-      await _close(save: false);
+      await enqueue();
+      if (_active()) await _restore(submitted: true);
     } on FeedSubmissionRejected catch (error) {
+      _operationId = null;
       if (mounted && _active()) {
+        if (error.code == 'queue_busy') {
+          setState(() => _submitting = false);
+          await _restore();
+          return;
+        }
         _notice(
           error.code == 'plain_repost_already_exists'
               ? context.l10n.feedComposerDuplicate
@@ -339,6 +432,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
         );
       }
     } catch (_) {
+      _operationId = null;
       if (mounted && _active()) _notice(context.l10n.feedComposerFailed);
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -417,6 +511,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     );
     if (!mounted ||
         !_active() ||
+        _locked ||
         result == null ||
         _text.text != previous.text) {
       return;
@@ -435,12 +530,20 @@ class _FeedComposerPageState extends State<FeedComposerPage>
 
   @override
   Widget build(BuildContext context) {
+    if (_published && ModalRoute.isCurrentOf(context) != false) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_close(save: false));
+      });
+    }
     final l10n = context.l10n;
     final colors = context.colorScheme;
     final title = _isEdit ? l10n.feedComposerEdit : l10n.feedNewPost;
     final user = context.read<AuthBloc?>()?.state.profile;
-    final original = widget.repost?.repostTarget;
-    final source = widget.repost;
+    final queued = (_pending ?? _retry)?.submission;
+    final source = queued == null || queued.originalId == widget.repost?.id
+        ? widget.repost
+        : null;
+    final original = source?.repostTarget;
     final style =
         context.textTheme.bodyLarge?.merge(AppTextStyles.feedPostBody) ??
         AppTextStyles.feedPostBody;
@@ -502,7 +605,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                       child: TextField(
                         controller: _text,
                         focusNode: _focus,
-                        enabled: _ready && !_submitting,
+                        enabled: _ready && !_locked,
                         style: style,
                         minLines: 2,
                         maxLines: null,
@@ -545,7 +648,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                               onPressed:
                                   _ready &&
                                       !_picking &&
-                                      !_submitting &&
+                                      !_locked &&
                                       _photos.length <
                                           FeedPostPublisher.maxPhotos
                                   ? _pickPhotos
@@ -580,7 +683,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                           enableActions: false,
                         ),
                       ),
-                    if (_duplicate && _text.text.trim().isEmpty)
+                    if (!_locked && _duplicate && _text.text.trim().isEmpty)
                       Padding(
                         padding: insets.add(const EdgeInsets.only(top: 12)),
                         child: Text(
@@ -592,24 +695,41 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                       ),
                     if (!_isEdit) ...[
                       SettingsToggleRow(
+                        key: const ValueKey('feedLocation'),
                         icon: Icons.location_on_rounded,
                         title: l10n.feedComposerAttachLocation,
                         value: _locationEnabled,
-                        onChanged: _ready && !_submitting
-                            ? _toggleLocation
-                            : null,
+                        onChanged: _ready && !_locked ? _toggleLocation : null,
                       ),
-                      if (_locating)
-                        Padding(
-                          padding: insets,
-                          child: const LinearProgressIndicator(),
+                      Padding(
+                        padding: insets,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 180),
+                          transitionBuilder: (child, animation) =>
+                              SizeTransition(
+                                sizeFactor: animation,
+                                child: FadeTransition(
+                                  opacity: animation,
+                                  child: child,
+                                ),
+                              ),
+                          child: _locating
+                              ? const LinearProgressIndicator()
+                              : const SizedBox.shrink(),
                         ),
+                      ),
                       SettingsToggleRow(
+                        key: const ValueKey('feedAudience'),
                         icon: Icons.people_rounded,
                         title: l10n.feedComposerFriendsOnly,
                         value: _friendsOnly,
-                        onChanged: _ready && !_submitting
+                        onChanged: _ready && !_locked
                             ? (value) {
+                                if (_locked ||
+                                    _closing ||
+                                    _friendsOnly == value) {
+                                  return;
+                                }
                                 _friendsOnly = value;
                                 _changed();
                               }
@@ -620,15 +740,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                       padding: insets.add(const EdgeInsets.only(top: 12)),
                       child: Align(
                         alignment: AlignmentDirectional.centerEnd,
-                        child: FilledButton(
-                          style: RetryPillButton.style(context),
-                          onPressed: _canSubmit ? _submit : null,
-                          child: Text(
-                            _isEdit
-                                ? l10n.feedComposerSave
-                                : l10n.feedComposerPublish,
-                          ),
-                        ),
+                        child: _submitButton(context),
                       ),
                     ),
                   ],
@@ -637,6 +749,57 @@ class _FeedComposerPageState extends State<FeedComposerPage>
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _submitButton(BuildContext context) {
+    final l10n = context.l10n;
+    final retry = _retry;
+    final busy =
+        _published || _submitting || _operationId != null || _pending != null;
+    final label = retry != null
+        ? l10n.feedRetry
+        : _isEdit
+        ? l10n.feedComposerSave
+        : l10n.feedComposerPublish;
+    return FilledButton(
+      style: RetryPillButton.style(context),
+      onPressed: busy
+          ? null
+          : retry != null
+          ? () => _queue(
+              retry.operationId,
+              () => _publisher.retry(_account, retry.submission.id),
+            )
+          : _canSubmit
+          ? _submit
+          : null,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          AnimatedOpacity(
+            opacity: busy ? 0 : 1,
+            duration: const Duration(milliseconds: 180),
+            child: ExcludeSemantics(excluding: busy, child: Text(label)),
+          ),
+          Positioned.fill(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: busy
+                  ? Center(
+                      child: SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          semanticsLabel: l10n.feedComposerQueued,
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -651,7 +814,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
       onReorderStart: (_) => _photoFeedback.start(),
       onReorderEnd: (_) => _photoFeedback.finish(),
       onReorderItem: (oldIndex, newIndex) {
-        if (_submitting) return;
+        if (_locked) return;
         _photos.insert(newIndex, _photos.removeAt(oldIndex));
         _changed();
       },
@@ -666,7 +829,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
             onPointerCancel: (_) => _photoFeedback.finish(),
             child: ReorderableDelayedDragStartListener(
               index: index,
-              enabled: !_submitting,
+              enabled: !_locked,
               child: SizedBox(
                 width: 112,
                 child: Stack(
@@ -690,7 +853,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                       child: IconButton.filled(
                         tooltip: context.l10n.feedComposerRemovePhoto,
                         icon: const Icon(Icons.close, size: 18),
-                        onPressed: _submitting
+                        onPressed: _locked
                             ? null
                             : () {
                                 _photos.remove(photo);
@@ -711,6 +874,8 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   @override
   void dispose() {
     _autosave?.cancel();
+    unawaited(_queueChanges?.cancel());
+    unawaited(_deliveries?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     _accounts.generationChanges.removeListener(_accountChanged);
     _text.dispose();
