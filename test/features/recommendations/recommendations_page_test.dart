@@ -563,6 +563,74 @@ void main() {
     expect(find.text('no posts yet'), findsOneWidget);
   });
 
+  testWidgets('first online opening pulls cached rows before swapping them', (
+    tester,
+  ) async {
+    final feed = _Feed();
+    final accounts = AccountSessionController(initialUserId: 'viewer');
+    final store = _PreparedTimelineStore((
+      posts: [
+        FeedPost(
+          id: 'cached',
+          authorId: 'author',
+          authorName: 'Test author',
+          text: 'cached row',
+          createdAt: DateTime.utc(2026, 11, 13),
+        ),
+      ],
+      loadedAt: DateTime.now(),
+      cursor: null,
+      cursorExpiresAt: null,
+    ));
+    final scope = FeedAccountScope(accounts, feed, timelines: store);
+    addTearDown(scope.dispose);
+    final pending = Completer<FeedPageResult>();
+    feed.next = pending.future;
+    await _mount(tester, feed, accounts: accounts, scope: scope, settle: false);
+    final old = find.ancestor(
+      of: find.text('cached row'),
+      matching: find.byType(Card),
+    );
+    final rest = tester.getTopLeft(old).dy;
+    final tabs = find.byType(PrimarySegmentedControl);
+    final header = tester.getRect(tabs);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 85));
+    expect(tester.getTopLeft(old).dy, greaterThan(rest + 36));
+    expect(tester.getRect(tabs), header);
+    final ring = find.byKey(const ValueKey('feed_pull_indicator'));
+    expect(tester.widget<PullRefreshIndicator>(ring).spinning, isTrue);
+    expect(tester.getBottomLeft(ring).dy, lessThan(tester.getTopLeft(old).dy));
+    expect(feed.calls, [FeedTab.forYou]);
+
+    pending.complete(
+      FeedPageResult(
+        posts: [
+          FeedPost(
+            id: 'fresh',
+            authorId: 'author',
+            authorName: 'Test author',
+            text: 'fresh row',
+            createdAt: DateTime.utc(2026, 11, 13),
+          ),
+        ],
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(old, findsOneWidget);
+    expect(find.text('fresh row'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(old, findsNothing);
+    final fresh = find.ancestor(
+      of: find.text('fresh row'),
+      matching: find.byType(Card),
+    );
+    expect(tester.getTopLeft(fresh).dy, greaterThan(rest + 60));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(fresh).dy, closeTo(rest, .01));
+    expect(tester.getRect(tabs), header);
+  });
+
   testWidgets(
     'account replacement clears old posts while the new account loads',
     (tester) async {
@@ -616,10 +684,106 @@ void main() {
       style.backgroundColor!.resolve({}),
       Theme.of(tester.element(button)).colorScheme.primary,
     );
+    final replacement = Completer<FeedPageResult>();
+    feed.next = replacement.future;
     await tester.tap(button);
+    await tester.tap(button);
+    await tester.pump();
+    await tester.dragFrom(const Offset(180, 290), const Offset(0, 400));
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(feed.calls, [FeedTab.forYou, FeedTab.friends, FeedTab.friends]);
+    final running = tester
+        .widgetList<PullRefreshIndicator>(
+          find.byKey(const ValueKey('feed_pull_indicator')),
+        )
+        .where((indicator) => indicator.spinning);
+    expect(running, hasLength(1));
+    expect(button.hitTestable(), findsNothing);
+    replacement.complete(
+      FeedPageResult(
+        posts: [
+          FeedPost(
+            id: 'friend',
+            authorId: 'author',
+            authorName: 'Test author',
+            text: 'friends post 0',
+            createdAt: DateTime.utc(2026, 11, 13),
+          ),
+        ],
+      ),
+    );
     await tester.pumpAndSettle();
     expect(feed.calls, [FeedTab.forYou, FeedTab.friends, FeedTab.friends]);
     expect(find.text('friends post 0'), findsOneWidget);
+  });
+
+  testWidgets('failed continuation retries in place with the same cursor', (
+    tester,
+  ) async {
+    const cursor = (sessionId: 'feed', token: 'next', position: null);
+    final feed = _Feed()
+      ..next = Future.value(
+        FeedPageResult(
+          posts: [
+            FeedPost(
+              id: 'anchor',
+              authorId: 'author',
+              authorName: 'Test author',
+              text: 'anchor row',
+              createdAt: DateTime.utc(2026, 11, 13),
+            ),
+          ],
+          nextCursor: cursor,
+        ),
+      );
+    await _mount(tester, feed);
+    final failed = Completer<FeedPageResult>();
+    feed.next = failed.future;
+    await tester.tap(find.text('load more'));
+    await tester.pump();
+    failed.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+
+    final button = find.widgetWithText(FilledButton, 'try again');
+    final buttonLocation = tester.getCenter(button);
+    final anchor = find.text('anchor row');
+    final anchorLocation = tester.getTopLeft(anchor);
+    final controller = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    final offset = controller.offset;
+    final retry = Completer<FeedPageResult>();
+    feed.next = retry.future;
+    await tester.tap(button);
+    await tester.tap(button);
+    await tester.pump();
+    retry.complete(
+      FeedPageResult(
+        posts: [
+          FeedPost(
+            id: 'continued',
+            authorId: 'author',
+            authorName: 'Test author',
+            text: 'continued row',
+            createdAt: DateTime.utc(2026, 11, 13),
+          ),
+        ],
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    final ring = find.byKey(const ValueKey('feed_footer_retry_indicator'));
+    expect(tester.widget<PullRefreshIndicator>(ring).spinning, isTrue);
+    expect(tester.getCenter(ring), buttonLocation);
+    expect(tester.getTopLeft(anchor), anchorLocation);
+    expect(controller.offset, offset);
+    expect(button.hitTestable(), findsNothing);
+    expect(feed.cursors, [null, cursor, cursor]);
+
+    expect(find.text('continued row'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text('anchor row'), findsOneWidget);
+    expect(find.text('continued row'), findsOneWidget);
+    expect(button, findsNothing);
   });
 }
 
@@ -632,6 +796,7 @@ Future<AccountSessionController> _mount(
   AccountSessionController? accounts,
   FeedAccountScope? scope,
   RootStackRouter? router,
+  bool settle = true,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -662,7 +827,7 @@ Future<AccountSessionController> _mount(
             ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
   return accounts;
 }
 
@@ -685,8 +850,29 @@ class _Location implements ILocationRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _PreparedTimelineStore extends Fake implements FeedTimelineStore {
+  _PreparedTimelineStore(this.snapshot);
+
+  final FeedTimelineSnapshot snapshot;
+
+  @override
+  Map<String, FeedTimelineSnapshot> takeRecommendations(
+    AccountSessionSnapshot account,
+  ) => {FeedTimelineStore.recommendationKey(FeedTab.forYou): snapshot};
+
+  @override
+  Future<void> write(
+    AccountSessionSnapshot account,
+    String key,
+    FeedTimelineSnapshot snapshot, {
+    required bool Function() allowed,
+    FeedCursor? after,
+  }) async {}
+}
+
 class _Feed implements IFeedRepository {
   final calls = <FeedTab>[];
+  final cursors = <FeedCursor?>[];
   Future<FeedPageResult>? next;
 
   @override
@@ -696,6 +882,7 @@ class _Feed implements IFeedRepository {
     FeedCursor? cursor,
   }) async {
     calls.add(tab);
+    cursors.add(cursor);
     final pending = next;
     next = null;
     return pending ??

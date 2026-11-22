@@ -15,6 +15,8 @@ class FeedRows {
 
 typedef FeedFooter = ({
   bool loading,
+  bool refreshing,
+  bool retryingAppend,
   bool loaded,
   bool empty,
   bool canContinue,
@@ -27,6 +29,7 @@ class FeedState {
     this.expandedIds = const {},
     this.loading = false,
     this.appending = false,
+    this.retryingAppend = false,
     this.loaded = false,
     this.canContinue = false,
     this.failure,
@@ -36,12 +39,17 @@ class FeedState {
   final Set<String> expandedIds;
   final bool loading;
   final bool appending;
+  final bool retryingAppend;
   final bool loaded;
   final bool canContinue;
   final Object? failure;
 
+  bool get refreshing => loading && !appending;
+
   FeedFooter get footer => (
     loading: appending,
+    refreshing: refreshing,
+    retryingAppend: retryingAppend,
     loaded: loaded,
     empty: rows.posts.isEmpty,
     canContinue: canContinue,

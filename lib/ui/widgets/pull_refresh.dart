@@ -21,7 +21,8 @@ class PullRefresh extends StatefulWidget {
     this.useSliverInset = false,
     this.showExternalProgress = false,
     this.reserveExternalSpace = false,
-  });
+    this.showIndicatorInGap = false,
+  }) : assert(!showIndicatorInGap || useSliverInset);
 
   final double indicatorTop;
   final Future<void> Function() onRefresh;
@@ -34,7 +35,9 @@ class PullRefresh extends StatefulWidget {
   final bool useSliverInset;
   final bool showExternalProgress;
   final bool reserveExternalSpace;
+  final bool showIndicatorInGap;
 
+  static const minimumFeedbackDuration = Duration(milliseconds: 280);
   static const physics = BouncingScrollPhysics(
     parent: AlwaysScrollableScrollPhysics(),
   );
@@ -47,7 +50,6 @@ class _PullRefreshState extends State<PullRefresh> {
   static const _refreshTriggerExtent = 42.0;
   static const _refreshRevealStart = 14.0;
   static const _refreshGap = 76.0;
-  static const _minimumRefreshIndicatorDuration = Duration(milliseconds: 280);
 
   bool _isSnapping = false;
   var _pullExtent = 0.0;
@@ -185,7 +187,7 @@ class _PullRefreshState extends State<PullRefresh> {
       await widget.onRefresh();
     } finally {
       final remaining =
-          _minimumRefreshIndicatorDuration -
+          PullRefresh.minimumFeedbackDuration -
           DateTime.now().difference(startedAt);
       if (!remaining.isNegative) await Future<void>.delayed(remaining);
       if (mounted) {
@@ -218,43 +220,56 @@ class _PullRefreshState extends State<PullRefresh> {
         },
         child: widget.child,
       ),
-      builder: (context, inset, child) => Stack(
-        children: [
-          if (widget.useSliverInset)
-            _PullRefreshInset(inset: inset, child: child!)
-          else
-            Transform.translate(offset: Offset(0, inset), child: child),
-          Positioned(
-            top: widget.indicatorTop + (inset - 36) / 2,
-            left: 0,
-            right: 0,
-            child: IgnorePointer(
-              child: PullRefreshIndicator(
-                key: widget.indicatorKey,
-                opacity: _shouldShowIndicator
-                    ? (_isRefreshRunning || _isArmed ? 1 : _dragProgress)
-                    : 0,
-                progress: _dragProgress,
-                spinning: _isRefreshRunning || _externalProgress,
-              ),
-            ),
+      builder: (context, inset, child) {
+        final indicator = IgnorePointer(
+          child: PullRefreshIndicator(
+            key: widget.indicatorKey,
+            opacity: _shouldShowIndicator
+                ? (_isRefreshRunning || _isArmed ? 1 : _dragProgress)
+                : 0,
+            progress: _dragProgress,
+            spinning: _isRefreshRunning || _externalProgress,
           ),
-          if (widget.overlayBuilder case final builder?)
-            builder(_isRefreshRunning),
-        ],
-      ),
+        );
+        return Stack(
+          children: [
+            if (widget.useSliverInset)
+              _PullRefreshInset(
+                inset: inset,
+                indicator: widget.showIndicatorInGap ? indicator : null,
+                child: child!,
+              )
+            else
+              Transform.translate(offset: Offset(0, inset), child: child),
+            if (!widget.showIndicatorInGap)
+              Positioned(
+                top: widget.indicatorTop + (inset - 36) / 2,
+                left: 0,
+                right: 0,
+                child: indicator,
+              ),
+            if (widget.overlayBuilder case final builder?)
+              builder(_isRefreshRunning),
+          ],
+        );
+      },
     ),
   );
 }
 
 class _PullRefreshInset extends InheritedWidget {
-  const _PullRefreshInset({required this.inset, required super.child});
+  const _PullRefreshInset({
+    required this.inset,
+    required this.indicator,
+    required super.child,
+  });
 
   final double inset;
+  final Widget? indicator;
 
   @override
   bool updateShouldNotify(_PullRefreshInset oldWidget) =>
-      inset != oldWidget.inset;
+      inset != oldWidget.inset || indicator != oldWidget.indicator;
 }
 
 /// Reserves pull-to-refresh space after a pinned header.
@@ -268,18 +283,31 @@ class SliverPullRefreshGap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final height =
-        context
-            .dependOnInheritedWidgetOfExactType<_PullRefreshInset>()
-            ?.inset ??
-        0.0;
-    if (preserveOffscreenPosition) return _PreservingRefreshGap(height);
-    return SliverToBoxAdapter(child: SizedBox(height: height));
+    final refresh = context
+        .dependOnInheritedWidgetOfExactType<_PullRefreshInset>();
+    final height = refresh?.inset ?? 0.0;
+    final indicator = refresh?.indicator;
+    final gap = SizedBox(
+      height: height,
+      child: indicator == null
+          ? null
+          : ClipRect(
+              child: OverflowBox(
+                minHeight: 36,
+                maxHeight: 36,
+                child: indicator,
+              ),
+            ),
+    );
+    if (preserveOffscreenPosition) {
+      return _PreservingRefreshGap(height, child: gap);
+    }
+    return SliverToBoxAdapter(child: gap);
   }
 }
 
 class _PreservingRefreshGap extends SliverToBoxAdapter {
-  _PreservingRefreshGap(this.height) : super(child: SizedBox(height: height));
+  const _PreservingRefreshGap(this.height, {required super.child});
 
   final double height;
 

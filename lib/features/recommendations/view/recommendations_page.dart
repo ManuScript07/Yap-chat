@@ -149,6 +149,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
           actions: _actions,
           store: store,
           cached: _cachedTab(cached, tab),
+          minimumLoadFeedback: PullRefresh.minimumFeedbackDuration,
           isCurrentAccount: () => accounts.isCurrent(account),
         ),
     };

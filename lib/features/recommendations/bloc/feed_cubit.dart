@@ -19,6 +19,7 @@ class FeedCubit extends Cubit<FeedState> {
     FeedActionsCubit? actions,
     FeedTimelineStore? store,
     FutureOr<FeedTimelineSnapshot?>? cached,
+    Duration minimumLoadFeedback = Duration.zero,
     DateTime Function()? now,
   }) : this.timeline(
          (cursor) => repository.fetch(tab, account: account, cursor: cursor),
@@ -30,6 +31,7 @@ class FeedCubit extends Cubit<FeedState> {
          actions: actions,
          store: store,
          cached: cached,
+         minimumLoadFeedback: minimumLoadFeedback,
          now: now,
        );
 
@@ -43,6 +45,7 @@ class FeedCubit extends Cubit<FeedState> {
     this.actions,
     this.store,
     FutureOr<FeedTimelineSnapshot?>? cached,
+    this.minimumLoadFeedback = Duration.zero,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now,
        super(const FeedState()) {
@@ -65,6 +68,7 @@ class FeedCubit extends Cubit<FeedState> {
   final AccountSessionSnapshot account;
   final FeedActionsCubit? actions;
   final FeedTimelineStore? store;
+  final Duration minimumLoadFeedback;
   final bool Function() isCurrentAccount;
   final DateTime Function() _now;
   final _posts = <FeedPost>[];
@@ -81,11 +85,13 @@ class FeedCubit extends Cubit<FeedState> {
   Future<void>? _refresh;
   Future<void>? _append;
   Future<void>? _restoring;
+  ({Timer timer, Completer<void> completion})? _loadFeedback;
   Timer? _restoredExpiry;
   DateTime? _restoredUntil;
   Set<String> _restoredIds = const {};
   Object? _failure;
   bool _failedRefresh = false;
+  bool _retryingAppend = false;
   bool _active = false;
   bool _loaded = false;
   bool _restricted = false;
@@ -137,7 +143,10 @@ class FeedCubit extends Cubit<FeedState> {
     _publish();
   }
 
-  void deactivate() => _active = false;
+  void deactivate() {
+    _active = false;
+    _endLoadFeedback();
+  }
 
   Future<void> activate({required bool atTop}) {
     if (isClosed) return Future.value();
@@ -178,6 +187,7 @@ class FeedCubit extends Cubit<FeedState> {
       return Future.value();
     }
     _lastRefresh = now;
+    _endLoadFeedback();
     _append = null;
     final generation = ++_generation;
     return _run(generation, replacing: true, startsAtHead: true);
@@ -211,6 +221,14 @@ class FeedCubit extends Cubit<FeedState> {
     required bool replacing,
     required bool startsAtHead,
   }) {
+    // A fast response still lets the refresh gap or retry indicator appear
+    // before the result changes the list. Requests start immediately.
+    _retryingAppend = !replacing && _failure != null;
+    final feedback =
+        (_retryingAppend ||
+            replacing && (_posts.isNotEmpty || _failure != null))
+        ? _startLoadFeedback()
+        : null;
     _failure = null;
     _failedRefresh = false;
     final operation = Future<void>.microtask(() async {
@@ -220,14 +238,17 @@ class FeedCubit extends Cubit<FeedState> {
             generation,
             replacing: replacing,
             startsAtHead: startsAtHead,
+            feedback: feedback,
           );
         }
       } finally {
+        if (feedback != null) await feedback;
         if (_isCurrent(generation)) {
           if (replacing) {
             _refresh = null;
           } else {
             _append = null;
+            _retryingAppend = false;
           }
           _publish();
         }
@@ -242,10 +263,29 @@ class FeedCubit extends Cubit<FeedState> {
     return operation;
   }
 
+  Future<void>? _startLoadFeedback() {
+    if (minimumLoadFeedback == Duration.zero) return null;
+    final completion = Completer<void>();
+    _loadFeedback = (
+      timer: Timer(minimumLoadFeedback, _endLoadFeedback),
+      completion: completion,
+    );
+    return completion.future;
+  }
+
+  void _endLoadFeedback() {
+    final feedback = _loadFeedback;
+    if (feedback == null) return;
+    _loadFeedback = null;
+    feedback.timer.cancel();
+    feedback.completion.complete();
+  }
+
   Future<void> _fetchPages(
     int generation, {
     required bool replacing,
     required bool startsAtHead,
+    required Future<void>? feedback,
   }) async {
     var cursor = startsAtHead ? null : _cursor;
     final previousCursor = cursor;
@@ -313,6 +353,10 @@ class FeedCubit extends Cubit<FeedState> {
           !page.posts.any(_canShow)) {
         cursor = _cursor;
         continue;
+      }
+      if (feedback != null) {
+        await feedback;
+        if (!_isCurrent(generation)) return;
       }
       final previousLength = _posts.length;
       final changed = _apply(page.posts, replace: replaceRows);
@@ -435,9 +479,11 @@ class FeedCubit extends Cubit<FeedState> {
   }
 
   void _invalidateNearbyRequest() {
+    _endLoadFeedback();
     _generation++;
     _refresh = null;
     _append = null;
+    _retryingAppend = false;
     _cursor = null;
     _restart = false;
     _loaded = false;
@@ -499,6 +545,7 @@ class FeedCubit extends Cubit<FeedState> {
       expandedIds: _expandedIds,
       loading: _refresh != null || _append != null,
       appending: _append != null,
+      retryingAppend: _retryingAppend,
       loaded: _loaded,
       canContinue: _canContinue,
       failure: _failure,
@@ -507,6 +554,7 @@ class FeedCubit extends Cubit<FeedState> {
 
   @override
   Future<void> close() {
+    _endLoadFeedback();
     _clearRestoreExpiry();
     return super.close();
   }

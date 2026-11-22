@@ -103,6 +103,14 @@ class _FeedTabViewState extends State<FeedTabView>
     }
   }
 
+  Future<void> _refreshHead() {
+    final timeline = widget.timeline;
+    final state = timeline.state;
+    return timeline.refresh(
+      force: state.rows.posts.isEmpty && state.failure != null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -141,12 +149,8 @@ class _FeedTabViewState extends State<FeedTabView>
     return BlocSelector<FeedCubit, FeedState, bool>(
       bloc: timeline,
       selector: (state) =>
-          widget.visible &&
-          !requiresLocation &&
-          !state.loaded &&
-          state.rows.posts.isEmpty &&
-          state.failure == null,
-      builder: (context, initialLoad) => FeedAttentionRegion(
+          widget.visible && !requiresLocation && state.refreshing,
+      builder: (context, refreshing) => FeedAttentionRegion(
         actions: timeline.actions,
         visible: widget.visible && !requiresLocation,
         visibleBounds: (size) => Rect.fromLTRB(
@@ -156,12 +160,14 @@ class _FeedTabViewState extends State<FeedTabView>
           size.height - widget.navigationHeight,
         ),
         child: PullRefresh(
-          refreshing: initialLoad,
+          refreshing: refreshing,
           showExternalProgress: true,
+          reserveExternalSpace: true,
+          showIndicatorInGap: true,
           indicatorTop: widget.headerExtent,
           indicatorKey: const ValueKey('feed_pull_indicator'),
           useSliverInset: true,
-          onRefresh: timeline.refresh,
+          onRefresh: _refreshHead,
           onScroll: _onScroll,
           child: CustomScrollView(
             key: PageStorageKey((
@@ -173,7 +179,7 @@ class _FeedTabViewState extends State<FeedTabView>
             scrollCacheExtent: const ScrollCacheExtent.pixels(160),
             slivers: [
               SliverToBoxAdapter(child: SizedBox(height: widget.headerExtent)),
-              const SliverPullRefreshGap(),
+              const SliverPullRefreshGap(preserveOffscreenPosition: true),
               _FeedRows(
                 timeline: timeline,
                 visible: widget.visible && !requiresLocation,
@@ -207,12 +213,16 @@ class _FeedTabViewState extends State<FeedTabView>
     final l10n = context.l10n;
     final failure = state.failure;
     final empty = state.empty;
+    final retryingAppend = state.retryingAppend && !empty;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
     if (failure == FeedFailure.locationRequired) {
       return const SliverToBoxAdapter();
     }
     Widget content = const SizedBox.shrink(key: ValueKey('feed_footer_idle'));
     // PullRefresh owns first-load feedback under the header.
-    if (state.loading && (!empty || state.loaded)) {
+    if (state.loading && !retryingAppend && (!empty || state.loaded)) {
       content = const Padding(
         key: ValueKey('feed_footer_loading'),
         padding: EdgeInsets.all(16),
@@ -224,23 +234,54 @@ class _FeedTabViewState extends State<FeedTabView>
           strokeWidth: 3,
         ),
       );
-    } else if (failure != null) {
+    } else if (!state.refreshing && (failure != null || retryingAppend)) {
       content = Column(
         key: const ValueKey('feed_footer_error'),
         mainAxisSize: MainAxisSize.min,
         children: [
           EmptyChatState(message: l10n.feedLoadFailed, showImage: false),
           const SizedBox(height: 8),
-          RetryPillButton(onPressed: timeline.retry, label: l10n.feedRetry),
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              IgnorePointer(
+                ignoring: retryingAppend,
+                child: ExcludeFocus(
+                  excluding: retryingAppend,
+                  child: AnimatedOpacity(
+                    opacity: retryingAppend ? 0 : 1,
+                    duration: duration,
+                    child: RetryPillButton(
+                      onPressed: empty ? _refreshHead : timeline.retry,
+                      label: l10n.feedRetry,
+                    ),
+                  ),
+                ),
+              ),
+              if (!empty)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: PullRefreshIndicator(
+                      key: const ValueKey('feed_footer_retry_indicator'),
+                      opacity: retryingAppend ? 1 : 0,
+                      progress: 1,
+                      spinning: retryingAppend,
+                      size: 24,
+                      strokeWidth: 3,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       );
-    } else if (state.canContinue) {
+    } else if (!state.refreshing && state.canContinue) {
       content = TextButton(
         key: const ValueKey('feed_footer_more'),
         onPressed: timeline.loadMore,
         child: Text(l10n.feedLoadMore),
       );
-    } else if (empty && state.loaded) {
+    } else if (!state.refreshing && empty && state.loaded) {
       content = EmptyChatState(
         key: const ValueKey('feed_footer_empty'),
         message: l10n.feedEmpty,
@@ -250,12 +291,13 @@ class _FeedTabViewState extends State<FeedTabView>
 
     final body = Padding(
       padding: EdgeInsets.fromLTRB(24, 12, 24, widget.bottomPadding),
-      child: AnimatedStatusSwitcher(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 180),
-        scaleTransition: false,
-        child: content,
+      child: IgnorePointer(
+        ignoring: state.refreshing,
+        child: AnimatedStatusSwitcher(
+          duration: duration,
+          scaleTransition: false,
+          child: content,
+        ),
       ),
     );
     return empty
