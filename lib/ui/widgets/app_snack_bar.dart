@@ -13,6 +13,7 @@ void showAppSnackBar(
   Duration duration = const Duration(seconds: 3),
   double bottomMargin = 12,
   DismissDirection? dismissDirection,
+  bool? persist,
   String? actionLabel,
   VoidCallback? onActionPressed,
 }) {
@@ -34,6 +35,7 @@ void showAppSnackBar(
       elevation: 6,
       behavior: SnackBarBehavior.floating,
       dismissDirection: dismissDirection,
+      persist: persist,
       margin: EdgeInsets.only(
         left: systemPadding.left + 16,
         top: 12,

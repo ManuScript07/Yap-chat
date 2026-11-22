@@ -100,6 +100,8 @@ class _FeedPublishingFeedbackState extends State<FeedPublishingFeedback> {
       type: type,
       bottomMargin: 4,
       dismissDirection: DismissDirection.horizontal,
+      persist:
+          onActionPressed != null && MediaQuery.accessibleNavigationOf(context),
       actionLabel: actionLabel,
       onActionPressed: onActionPressed,
     );

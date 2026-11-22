@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:uuid/uuid.dart';
 import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/auth/bloc/bloc.dart';
+import 'package:yap_chat/features/chat/widgets/widgets.dart' show SizeReporter;
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/repositories.dart';
 import 'package:yap_chat/router/feed_post_route_navigation.dart';
@@ -33,6 +35,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   final _focus = FocusNode();
   final _photoFeedback = PhotoReorderFeedback();
   final _photos = <FeedDraftPhoto>[];
+  final _submitHeight = ValueNotifier<double>(48);
   late final _accounts = context.read<AccountSessionController>();
   late final _account = _accounts.capture();
   late final _publisher = context.read<FeedPostPublisher>();
@@ -528,6 +531,11 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     unawaited(openFeedPostRoute(context.router, id));
   }
 
+  static double _bottomInsetOf(BuildContext context) => math.max(
+    MediaQuery.viewPaddingOf(context).bottom,
+    MediaQuery.viewInsetsOf(context).bottom,
+  );
+
   @override
   Widget build(BuildContext context) {
     if (_published && ModalRoute.isCurrentOf(context) != false) {
@@ -548,61 +556,63 @@ class _FeedComposerPageState extends State<FeedComposerPage>
         context.textTheme.bodyLarge?.merge(AppTextStyles.feedPostBody) ??
         AppTextStyles.feedPostBody;
     _text.linkColor = colors.primary;
-    final insets = EdgeInsets.symmetric(
-      horizontal: PrimaryHeaderGeometry.horizontalPadding,
-    );
+    final safe = MediaQuery.paddingOf(context);
+    final headerExtent = FeedScreenHeader.extentOf(context);
+    const gutter = PrimaryHeaderGeometry.horizontalPadding;
+    const insets = EdgeInsets.symmetric(horizontal: gutter);
+    const bottomGap = 12.0;
+    final overLimit = _length > feedPostTextLimit;
+    final submitButton = _submitButton(context);
     return PopScope(
       canPop: _leaveWithoutSaving,
       onPopInvokedWithResult: (popped, _) {
         if (!popped) unawaited(_close());
       },
       child: Scaffold(
-        body: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: insets,
-                child: FeedScreenHeader(
-                  title: title,
-                  onBack: () => unawaited(_close(save: !_leaveWithoutSaving)),
-                ),
-              ),
-              Expanded(
-                child: ListView(
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.manual,
-                  padding: const EdgeInsets.only(top: 10, bottom: 12),
-                  children: [
-                    Padding(
-                      padding: insets,
-                      child: Row(
-                        children: [
-                          FeedAuthorAvatar(
-                            authorId: _account.userId,
-                            timeline: _timeline,
-                            size: 40,
-                            heroEnabled: false,
-                            avatarUrl: user?.avatarUrl,
-                            avatarPath: user?.avatarStoragePath,
-                            avatarImage: user?.avatarBytes == null
-                                ? null
-                                : MemoryImage(user!.avatarBytes!),
-                            avatarRevision: user?.avatarUpdatedAt
-                                ?.toIso8601String(),
+        resizeToAvoidBottomInset: false,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            SafeArea(
+              top: false,
+              bottom: false,
+              child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.manual,
+                padding: EdgeInsets.only(top: headerExtent + 10),
+                children: [
+                  Padding(
+                    padding: insets,
+                    child: Row(
+                      children: [
+                        FeedAuthorAvatar(
+                          authorId: _account.userId,
+                          timeline: _timeline,
+                          size: 40,
+                          heroEnabled: false,
+                          avatarUrl: user?.avatarUrl,
+                          avatarPath: user?.avatarStoragePath,
+                          avatarImage: user?.avatarBytes == null
+                              ? null
+                              : MemoryImage(user!.avatarBytes!),
+                          avatarRevision: user?.avatarUpdatedAt
+                              ?.toIso8601String(),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: FeedPostAuthorName(
+                            name: user?.displayName ?? user?.username,
+                            onOpenProfile: null,
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: FeedPostAuthorName(
-                              name: user?.displayName ?? user?.username,
-                              onOpenProfile: null,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                    Padding(
-                      padding: insets,
-                      child: TextField(
+                  ),
+                  Padding(
+                    padding: insets,
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: _submitHeight,
+                      builder: (context, submitHeight, _) => TextField(
                         controller: _text,
                         focusNode: _focus,
                         enabled: _ready && !_locked,
@@ -610,6 +620,13 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                         minLines: 2,
                         maxLines: null,
                         keyboardType: TextInputType.multiline,
+                        scrollPadding: EdgeInsets.only(
+                          top: headerExtent + 12,
+                          bottom:
+                              _bottomInsetOf(context) +
+                              submitHeight +
+                              bottomGap * 2,
+                        ),
                         textCapitalization: TextCapitalization.none,
                         contextMenuBuilder: _toolbar,
                         onTap: () {
@@ -637,117 +654,148 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                         ),
                       ),
                     ),
+                  ),
+                  Padding(
+                    padding: insets,
+                    child: Row(
+                      children: [
+                        if (_canUsePhotos)
+                          IconButton(
+                            tooltip: l10n.feedComposerPhoto,
+                            color: colors.outline,
+                            padding: EdgeInsets.zero,
+                            alignment: AlignmentDirectional.centerStart,
+                            onPressed:
+                                _ready &&
+                                    !_picking &&
+                                    !_locked &&
+                                    _photos.length < FeedPostPublisher.maxPhotos
+                                ? _pickPhotos
+                                : null,
+                            icon: const Icon(
+                              Icons.add_photo_alternate_rounded,
+                              size: 27,
+                            ),
+                          ),
+                        const Spacer(),
+                        Text(
+                          '$_length/$feedPostTextLimit',
+                          style: context.textTheme.bodySmall?.copyWith(
+                            color: overLimit
+                                ? AppColors.inputError
+                                : colors.outline,
+                            fontWeight: overLimit ? FontWeight.w700 : null,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeInOut,
+                    alignment: Alignment.topCenter,
+                    child: _photos.isNotEmpty && _directory != null
+                        ? _photoStrip(insets)
+                        : const SizedBox.shrink(),
+                  ),
+                  if (source != null)
                     Padding(
                       padding: insets,
-                      child: Row(
-                        children: [
-                          if (_canUsePhotos)
-                            IconButton(
-                              tooltip: l10n.feedComposerPhoto,
-                              color: colors.outline,
-                              onPressed:
-                                  _ready &&
-                                      !_picking &&
-                                      !_locked &&
-                                      _photos.length <
-                                          FeedPostPublisher.maxPhotos
-                                  ? _pickPhotos
-                                  : null,
-                              icon: const Icon(
-                                Icons.add_photo_alternate_rounded,
-                                size: 27,
-                              ),
-                            ),
-                          const Spacer(),
-                          Text(
-                            '$_length/$feedPostTextLimit',
-                            style: context.textTheme.bodySmall?.copyWith(
-                              color: _length > feedPostTextLimit
-                                  ? colors.error
-                                  : colors.outline,
-                            ),
-                          ),
-                        ],
+                      child: FeedQuotePreview(
+                        post: original,
+                        timeline: _timeline,
+                        containingPost: source,
+                        onOpenPost: _openOriginal,
+                        enableActions: false,
                       ),
                     ),
-                    if (_photos.isNotEmpty && _directory != null)
-                      _photoStrip(insets),
-                    if (source != null)
-                      Padding(
-                        padding: insets,
-                        child: FeedQuotePreview(
-                          post: original,
-                          timeline: _timeline,
-                          containingPost: source,
-                          onOpenPost: _openOriginal,
-                          enableActions: false,
-                        ),
-                      ),
-                    if (!_locked && _duplicate && _text.text.trim().isEmpty)
-                      Padding(
-                        padding: insets.add(const EdgeInsets.only(top: 12)),
-                        child: Text(
-                          l10n.feedComposerDuplicate,
-                          style: context.textTheme.bodySmall?.copyWith(
-                            color: colors.outline,
-                          ),
-                        ),
-                      ),
-                    if (!_isEdit) ...[
-                      SettingsToggleRow(
-                        key: const ValueKey('feedLocation'),
-                        icon: Icons.location_on_rounded,
-                        title: l10n.feedComposerAttachLocation,
-                        value: _locationEnabled,
-                        onChanged: _ready && !_locked ? _toggleLocation : null,
-                      ),
-                      Padding(
-                        padding: insets,
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 180),
-                          transitionBuilder: (child, animation) =>
-                              SizeTransition(
-                                sizeFactor: animation,
-                                child: FadeTransition(
-                                  opacity: animation,
-                                  child: child,
-                                ),
-                              ),
-                          child: _locating
-                              ? const LinearProgressIndicator()
-                              : const SizedBox.shrink(),
-                        ),
-                      ),
-                      SettingsToggleRow(
-                        key: const ValueKey('feedAudience'),
-                        icon: Icons.people_rounded,
-                        title: l10n.feedComposerFriendsOnly,
-                        value: _friendsOnly,
-                        onChanged: _ready && !_locked
-                            ? (value) {
-                                if (_locked ||
-                                    _closing ||
-                                    _friendsOnly == value) {
-                                  return;
-                                }
-                                _friendsOnly = value;
-                                _changed();
-                              }
-                            : null,
-                      ),
-                    ],
+                  if (!_locked && _duplicate && _text.text.trim().isEmpty)
                     Padding(
                       padding: insets.add(const EdgeInsets.only(top: 12)),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: _submitButton(context),
+                      child: Text(
+                        l10n.feedComposerDuplicate,
+                        style: context.textTheme.bodySmall?.copyWith(
+                          color: colors.outline,
+                        ),
                       ),
                     ),
+                  if (!_isEdit) ...[
+                    SettingsToggleRow(
+                      key: const ValueKey('feedLocation'),
+                      icon: Icons.location_on_rounded,
+                      title: l10n.feedComposerAttachLocation,
+                      value: _locationEnabled,
+                      onChanged: _ready && !_locked ? _toggleLocation : null,
+                    ),
+                    Padding(
+                      padding: insets,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        transitionBuilder: (child, animation) => SizeTransition(
+                          sizeFactor: animation,
+                          child: FadeTransition(
+                            opacity: animation,
+                            child: child,
+                          ),
+                        ),
+                        child: _locating
+                            ? const LinearProgressIndicator()
+                            : const SizedBox.shrink(),
+                      ),
+                    ),
+                    SettingsToggleRow(
+                      key: const ValueKey('feedAudience'),
+                      icon: Icons.people_rounded,
+                      title: l10n.feedComposerFriendsOnly,
+                      value: _friendsOnly,
+                      onChanged: _ready && !_locked
+                          ? (value) {
+                              if (_locked ||
+                                  _closing ||
+                                  _friendsOnly == value) {
+                                return;
+                              }
+                              _friendsOnly = value;
+                              _changed();
+                            }
+                          : null,
+                    ),
                   ],
+                  ValueListenableBuilder<double>(
+                    valueListenable: _submitHeight,
+                    builder: (context, height, _) => SizedBox(
+                      height: _bottomInsetOf(context) + height + bottomGap * 2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: FeedScreenHeader(
+                title: title,
+                onBack: () => unawaited(_close(save: !_leaveWithoutSaving)),
+              ),
+            ),
+            Builder(
+              builder: (context) => Positioned(
+                left: safe.left + gutter,
+                right: safe.right + gutter,
+                bottom: _bottomInsetOf(context) + bottomGap,
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: SizeReporter(
+                    onSizeChanged: (size) {
+                      if (mounted) _submitHeight.value = size.height;
+                    },
+                    child: submitButton,
+                  ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -880,6 +928,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     _accounts.generationChanges.removeListener(_accountChanged);
     _text.dispose();
     _focus.dispose();
+    _submitHeight.dispose();
     unawaited(_timeline.close());
     super.dispose();
   }

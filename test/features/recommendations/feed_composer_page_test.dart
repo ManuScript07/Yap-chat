@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
@@ -14,15 +15,31 @@ import 'package:yap_chat/ui/ui.dart';
 
 void main() {
   GoogleFonts.config.allowRuntimeFetching = false;
-  for (final completion in ['background', 'reopened', 'immediate']) {
+  for (final completion in [
+    'background',
+    'reopened',
+    'immediate',
+    'accessible',
+  ]) {
     final staleDraft = completion == 'reopened';
+    final accessible = completion == 'accessible';
+    final immediate = completion == 'immediate' || accessible;
     testWidgets(
       'publishing preserves the location choice and closes on $completion success',
       (tester) async {
-        tester.view.physicalSize = const Size(640, 390);
+        tester.view.physicalSize = completion == 'background'
+            ? const Size(640, 680)
+            : const Size(640, 390);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
+        if (accessible) {
+          tester.platformDispatcher.accessibilityFeaturesTestValue =
+              const FakeAccessibilityFeatures(accessibleNavigation: true);
+          addTearDown(
+            tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+          );
+        }
         final accounts = AccountSessionController(initialUserId: 'viewer');
         final location = _Location();
         final publisher = _Publisher(
@@ -38,10 +55,11 @@ void main() {
                   ),
                 )
               : null,
-          finishOnEnqueue: completion == 'immediate',
+          finishOnEnqueue: immediate,
         );
         addTearDown(publisher.changes.close);
         addTearDown(publisher.results.close);
+        String? openedPost;
         await tester.pumpWidget(
           MultiRepositoryProvider(
             providers: [
@@ -57,6 +75,10 @@ void main() {
             child: MaterialApp(
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
+              builder: (_, child) => FeedPublishingFeedback(
+                openPost: (id) => openedPost = id,
+                child: child!,
+              ),
               home: const Scaffold(body: SizedBox.shrink()),
             ),
           ),
@@ -76,6 +98,73 @@ void main() {
         final attach = toggles.at(0);
         final audience = toggles.at(1);
         final publish = find.widgetWithText(FilledButton, 'publish');
+        if (completion == 'background') {
+          final controller = tester.widget<TextField>(text).controller!;
+          controller.text = 'x' * (feedPostTextLimit + 1);
+          await tester.pumpAndSettle();
+          final count = tester.widget<Text>(
+            find.text('${feedPostTextLimit + 1}/$feedPostTextLimit'),
+          );
+          expect(count.style?.color, AppColors.inputError);
+          expect(count.style?.fontWeight, FontWeight.w700);
+          expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+          await tester.enterText(text, 'a publication');
+          await tester.pumpAndSettle();
+
+          tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+          tester.view.padding = const FakeViewPadding(bottom: 24);
+          await tester.pump();
+          final initialButtonBottom = tester.getBottomRight(publish).dy;
+          final form = find.byType(ListView).first;
+          final formSize = tester.getSize(form);
+          for (final inset in [12.0, 24.0, 198.0, 208.0, 210.0]) {
+            tester.view.viewInsets = FakeViewPadding(bottom: inset);
+            await tester.pump();
+            expect(tester.getSize(form), formSize);
+            expect(
+              tester.getBottomRight(publish).dy,
+              initialButtonBottom - (inset > 24 ? inset - 24 : 0),
+            );
+          }
+          final keyboardButtonBottom = tester.getBottomRight(publish).dy;
+          tester.view.resetPadding();
+          await tester.pump();
+          expect(tester.getBottomRight(publish).dy, keyboardButtonBottom);
+          tester.view.resetViewInsets();
+          tester.view.resetViewPadding();
+          await tester.pumpAndSettle();
+
+          const picker = MethodChannel('plugins.flutter.io/image_picker');
+          final messenger = tester.binding.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(picker, (call) async {
+            expect(call.method, 'pickMultiImage');
+            return ['selected.jpg'];
+          });
+          addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+          double audienceTop() => tester.getTopLeft(audience).dy;
+          final emptyTop = audienceTop();
+          await tester.tap(find.byIcon(Icons.add_photo_alternate_rounded));
+          await tester.pump();
+          expect(audienceTop(), emptyTop);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(
+            audienceTop(),
+            allOf(greaterThan(emptyTop), lessThan(emptyTop + 128)),
+          );
+          await tester.pumpAndSettle();
+          expect(audienceTop(), emptyTop + 128);
+
+          await tester.tap(find.byIcon(Icons.close));
+          await tester.pump();
+          expect(audienceTop(), emptyTop + 128);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(
+            audienceTop(),
+            allOf(greaterThan(emptyTop), lessThan(emptyTop + 128)),
+          );
+          await tester.pumpAndSettle();
+          expect(audienceTop(), emptyTop);
+        }
         tester.widget<SettingsToggleRow>(audience).onChanged!(true);
         await tester.pump();
         if (!staleDraft) {
@@ -104,9 +193,28 @@ void main() {
           staleDraft ? (latitude: 51.0, longitude: 4.0) : null,
         );
         if (staleDraft) expect(sent.hasFreshLocation(DateTime.now()), isTrue);
-        if (completion != 'immediate') {
+        if (!immediate) {
           expect(tester.widget<TextField>(text).enabled, isFalse);
           expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          final audienceSwitch = find.descendant(
+            of: audience,
+            matching: find.byType(Switch),
+          );
+          final sendingSwitch = tester.widget<Switch>(audienceSwitch);
+          expect(sendingSwitch.value, isTrue);
+          expect(sendingSwitch.onChanged, isNull);
+          final colors = Theme.of(tester.element(audienceSwitch)).colorScheme;
+          expect(
+            sendingSwitch.trackColor!.resolve({
+              WidgetState.disabled,
+              WidgetState.selected,
+            }),
+            colors.outline.withValues(alpha: .32),
+          );
+          expect(
+            sendingSwitch.thumbColor!.resolve({WidgetState.disabled}),
+            colors.outline,
+          );
           unawaited(navigator.maybePop());
           await tester.pump();
           await tester.pump(const Duration(seconds: 1));
@@ -137,12 +245,43 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(text, findsNothing);
+        final success = find.text('post published');
+        expect(success, findsOneWidget);
+        if (immediate) {
+          if (accessible) {
+            await tester.pump(const Duration(seconds: 4));
+            await tester.pumpAndSettle();
+            expect(success, findsOneWidget);
+          }
+          await tester.tap(find.widgetWithText(TextButton, 'open'));
+          await tester.pumpAndSettle();
+          expect(openedPost, sent.id);
+        } else {
+          await tester.pump(const Duration(seconds: 3));
+          await tester.pumpAndSettle();
+          expect(openedPost, isNull);
+        }
+        expect(success, findsNothing);
         open();
         await tester.pumpAndSettle();
         expect(tester.widget<TextField>(text).controller!.text, isEmpty);
         expect(tester.widget<TextField>(text).enabled, isTrue);
         expect(tester.widget<SettingsToggleRow>(audience).value, isFalse);
         expect(tester.widget<SettingsToggleRow>(attach).value, isFalse);
+        if (completion == 'immediate') {
+          publisher.results.add((
+            account: accounts.capture(),
+            operationId: sent.id,
+            submission: sent,
+            post: null,
+            failure: 'submission_failed',
+            retryable: true,
+          ));
+          await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(TextButton, 'try again'));
+          await tester.pumpAndSettle();
+          expect(publisher.retriedId, sent.id);
+        }
         expect(tester.takeException(), isNull);
       },
     );
@@ -181,6 +320,7 @@ class _Publisher implements FeedPostPublisher {
   final bool finishOnEnqueue;
   FeedSubmission? draft;
   FeedSubmission? pending;
+  String? retriedId;
   final submission = Completer<FeedSubmission>();
   final changes = StreamController<AccountSessionSnapshot>.broadcast();
   final results = StreamController<FeedPostDelivery>.broadcast();
@@ -216,6 +356,16 @@ class _Publisher implements FeedPostPublisher {
       Directory.systemTemp;
 
   @override
+  Future<FeedDraftPhoto> stagePhoto(
+    AccountSessionSnapshot account,
+    File source,
+  ) async => const FeedDraftPhoto(
+    '10000000-0000-4000-8000-000000000001',
+    'image/jpeg',
+    8,
+  );
+
+  @override
   Future<FeedComposerState> loadComposer(
     AccountSessionSnapshot account,
     String key,
@@ -233,6 +383,14 @@ class _Publisher implements FeedPostPublisher {
     FeedSubmission draft,
   ) async {
     this.draft = draft;
+  }
+
+  @override
+  Future<void> retry(
+    AccountSessionSnapshot account,
+    String submissionId,
+  ) async {
+    retriedId = submissionId;
   }
 
   @override

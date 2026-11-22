@@ -22,12 +22,12 @@ class SettingsToggleRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
+    final onToggle = isLoading || isSaving ? null : onChanged;
+    final inactiveTrack = colorScheme.outline.withValues(alpha: .32);
     return Material(
       color: colorScheme.surface.withValues(alpha: 0),
       child: InkWell(
-        onTap: isLoading || isSaving || onChanged == null
-            ? null
-            : () => onChanged!(!value),
+        onTap: onToggle == null ? null : () => onToggle(!value),
         borderRadius: BorderRadius.zero,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
@@ -55,20 +55,25 @@ class SettingsToggleRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              IgnorePointer(
-                ignoring: isLoading || isSaving || onChanged == null,
-                child: Switch(
-                  value: value,
-                  onChanged: onChanged,
-                  activeTrackColor: colorScheme.primary,
-                  activeThumbColor: colorScheme.onPrimary,
-                  inactiveTrackColor: colorScheme.surface.withValues(
-                    alpha: .18,
-                  ),
-                  inactiveThumbColor: colorScheme.onSurfaceVariant,
-                  trackOutlineColor: WidgetStatePropertyAll(
-                    colorScheme.surface.withValues(alpha: 0),
-                  ),
+              Switch(
+                value: value,
+                onChanged: onToggle,
+                activeTrackColor: colorScheme.primary,
+                activeThumbColor: colorScheme.onPrimary,
+                inactiveTrackColor: inactiveTrack,
+                inactiveThumbColor: colorScheme.onSurfaceVariant,
+                trackColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.disabled)
+                      ? inactiveTrack
+                      : null,
+                ),
+                thumbColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.disabled)
+                      ? colorScheme.outline
+                      : null,
+                ),
+                trackOutlineColor: WidgetStatePropertyAll(
+                  colorScheme.surface.withValues(alpha: 0),
                 ),
               ),
             ],

@@ -140,9 +140,7 @@ class _FeedPostDetailsPageState extends State<FeedPostDetailsPage> {
   @override
   Widget build(BuildContext context) {
     final accounts = _accounts;
-    final padding = MediaQuery.paddingOf(context);
-    const gutter = PrimaryHeaderGeometry.horizontalPadding;
-    final top = padding.top + FeedScreenHeader.height;
+    final top = FeedScreenHeader.extentOf(context);
     return Scaffold(
       resizeToAvoidBottomInset: false,
       body: Stack(
@@ -158,30 +156,9 @@ class _FeedPostDetailsPageState extends State<FeedPostDetailsPage> {
             top: 0,
             left: 0,
             right: 0,
-            height: top,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    context.scaffoldBackgroundColor.withValues(alpha: .88),
-                    context.scaffoldBackgroundColor.withValues(alpha: 0),
-                  ],
-                ),
-              ),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  padding.left + gutter,
-                  padding.top,
-                  padding.right + gutter,
-                  0,
-                ),
-                child: FeedScreenHeader(
-                  title: context.l10n.feedPublication,
-                  onBack: () => Navigator.of(context).maybePop(),
-                ),
-              ),
+            child: FeedScreenHeader(
+              title: context.l10n.feedPublication,
+              onBack: () => Navigator.of(context).maybePop(),
             ),
           ),
         ],

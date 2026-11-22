@@ -11,6 +11,7 @@ abstract class AppColors {
   static const Color textSecondary = Color(0xFFAAAAAA); // Второстепенный текст
   static const Color brandPrimary = Color(0xFF03A6E1); // Основной бренд цвет
   static const Color onBrandPrimary = Color(0xFF000000);
+  static const Color inputError = Colors.red;
 
   // Подложки и инпуты
   static const Color surfaceOverlay = Color(0xFFFFFFFF);

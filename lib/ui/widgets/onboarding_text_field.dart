@@ -368,7 +368,7 @@ class _OnboardingTextInputFrame extends StatelessWidget {
     final colorScheme = context.colorScheme;
     final titleColor = errorText == null
         ? colorScheme.onSurface
-        : Color.lerp(colorScheme.error, Colors.red, 1)!;
+        : AppColors.inputError;
     final titleStyle = context.textTheme.labelLarge?.copyWith(
       color: titleColor,
       fontSize: 15,

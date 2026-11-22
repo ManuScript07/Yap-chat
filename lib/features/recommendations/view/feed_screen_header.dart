@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 class FeedScreenHeader extends StatelessWidget {
@@ -8,40 +9,66 @@ class FeedScreenHeader extends StatelessWidget {
     required this.onBack,
   });
 
-  static const height = 64.0;
+  static const _height = 64.0;
+  static double extentOf(BuildContext context) =>
+      MediaQuery.paddingOf(context).top + _height;
   final String title;
   final VoidCallback onBack;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: height,
-    child: Stack(
-      alignment: Alignment.center,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: MediaGalleryHeader.buttonSize + 12,
-          ),
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-          ),
+  Widget build(BuildContext context) {
+    final safe = MediaQuery.paddingOf(context);
+    final background = context.scaffoldBackgroundColor;
+    const gutter = PrimaryHeaderGeometry.horizontalPadding;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            background.withValues(alpha: .88),
+            background.withValues(alpha: 0),
+          ],
         ),
-        PositionedDirectional(
-          start: 0,
-          child: Tooltip(
-            message: MaterialLocalizations.of(
-              context,
-            ).backButtonTooltip.toLowerCase(),
-            child: MediaGalleryHeader.backButton(onBack),
-          ),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          safe.left + gutter,
+          safe.top,
+          safe.right + gutter,
+          0,
         ),
-      ],
-    ),
+        child: SizedBox(height: _height, child: _content(context)),
+      ),
+    );
+  }
+
+  Widget _content(BuildContext context) => Stack(
+    alignment: Alignment.center,
+    children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: MediaGalleryHeader.buttonSize + 12,
+        ),
+        child: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: Theme.of(
+            context,
+          ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+        ),
+      ),
+      PositionedDirectional(
+        start: 0,
+        child: Tooltip(
+          message: MaterialLocalizations.of(
+            context,
+          ).backButtonTooltip.toLowerCase(),
+          child: MediaGalleryHeader.backButton(onBack),
+        ),
+      ),
+    ],
   );
 }
