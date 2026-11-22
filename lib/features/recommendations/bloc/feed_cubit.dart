@@ -488,7 +488,7 @@ class FeedCubit extends Cubit<FeedState> {
   Future<void> locationUpdated() {
     setLocationAllowed(true, newerPublication: true);
     if (_refresh == null) _loadHeadOnActivation = true;
-    return refresh(force: true);
+    return activate();
   }
 
   void _clearRows() {

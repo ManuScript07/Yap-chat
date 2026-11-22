@@ -83,7 +83,7 @@ void main() {
         final scope = FeedAccountScope(accounts, feed, timelines: cached);
         addTearDown(scope.dispose);
         final check = Completer<CachedTrackedLocation?>();
-        final location = _Location()..nextSnapshot = check.future;
+        final location = _Location();
         await _mount(
           tester,
           feed,
@@ -91,6 +91,7 @@ void main() {
           scope: scope,
           location: location,
         );
+        location.nextSnapshot = check.future;
 
         await tester.tap(find.text('nearby'));
         await tester.pump();
@@ -279,6 +280,156 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
     await tracking.dispose();
   });
+
+  testWidgets(
+    'a prepared point reveals cached nearby rows during the tab transition',
+    (tester) async {
+      final feed = _Feed();
+      final location = _Location()..publishedAt = DateTime.now();
+      final accounts = AccountSessionController(initialUserId: 'viewer');
+      final scope = FeedAccountScope(
+        accounts,
+        feed,
+        timelines: _PreparedTimelineStore((
+          posts: [
+            FeedPost(
+              id: 'cached-nearby',
+              authorId: 'author',
+              authorName: 'Test author',
+              text: 'prepared nearby post',
+              createdAt: DateTime.utc(2026),
+            ),
+          ],
+          loadedAt: DateTime.now(),
+          cursor: null,
+          cursorExpiresAt: null,
+        ), tab: FeedTab.nearby),
+      );
+      addTearDown(scope.dispose);
+      await _mount(
+        tester,
+        feed,
+        accounts: accounts,
+        scope: scope,
+        location: location,
+      );
+      expect(location.maxAge, nearbyLocationMaxAge);
+
+      await tester.tap(find.text('nearby'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      final cachedRow = find.text('prepared nearby post');
+      expect(cachedRow, findsOneWidget);
+      expect(
+        find.ancestor(
+          of: cachedRow,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Opacity && widget.opacity == 0,
+          ),
+        ),
+        findsNothing,
+      );
+      expect(find.byType(LocationRequiredBackdrop), findsNothing);
+      expect(feed.calls, [FeedTab.forYou]);
+      await tester.pumpAndSettle();
+      expect(feed.calls, [FeedTab.forYou, FeedTab.nearby]);
+    },
+  );
+
+  testWidgets('uncached nearby keeps one top indicator into the first page', (
+    tester,
+  ) async {
+    final feed = _Feed();
+    final location = _Location()..publishedAt = DateTime.now();
+    await _mount(tester, feed, location: location);
+    final page = Completer<FeedPageResult>();
+    feed.next = page.future;
+
+    await tester.tap(find.text('nearby'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    final indicator = find.byKey(const ValueKey('feed_nearby_location_check'));
+    final paintedIndicator = tester.element(indicator);
+    expect(feed.calls, [FeedTab.forYou]);
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump();
+    expect(feed.calls, [FeedTab.forYou, FeedTab.nearby]);
+    expect(tester.element(indicator), same(paintedIndicator));
+    expect(find.byType(LocationRequiredBackdrop), findsNothing);
+
+    page.complete(const FeedPageResult(posts: []));
+    await tester.pumpAndSettle();
+    expect(indicator, findsNothing);
+    expect(find.text('no posts yet'), findsOneWidget);
+  });
+
+  testWidgets(
+    'nearby keeps the update indicator through resume and until the first page',
+    (tester) async {
+      final binding = tester.binding;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      addTearDown(
+        () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+      );
+      final feed = _Feed();
+      final location = _Location();
+      final tracking = LocationTrackingCoordinator(
+        locationRepository: location,
+        talker: Talker(),
+      );
+      await tracking.setAuthenticatedUser('viewer');
+      addTearDown(tracking.dispose);
+      await _mount(tester, feed, location: location, tracking: tracking);
+      await tester.tap(find.text('nearby'));
+      await tester.pumpAndSettle();
+
+      final publication = Completer<TrackedLocationRefreshResult>();
+      final page = Completer<FeedPageResult>();
+      location.nextInteractiveRefresh = publication.future;
+      feed.next = page.future;
+      await tester.tap(find.widgetWithText(FilledButton, 'update'));
+      await tester.pump();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      location.publishedAt = DateTime.now();
+      publication.complete(TrackedLocationRefreshResult.updated);
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(feed.calls, [FeedTab.forYou]);
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      final indicator = find.byKey(const ValueKey('location_update_progress'));
+      expect(indicator, findsOneWidget);
+      expect(find.byType(LocationRequiredOverlay), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('feed_nearby_location_check')),
+        findsNothing,
+      );
+      expect(feed.calls, [FeedTab.forYou, FeedTab.nearby]);
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(indicator, findsOneWidget);
+
+      page.complete(
+        FeedPageResult(
+          posts: [
+            FeedPost(
+              id: 'nearby-first',
+              authorId: 'author',
+              authorName: 'Test author',
+              text: 'first nearby article',
+              createdAt: DateTime.utc(2026),
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      expect(find.text('first nearby article').hitTestable(), findsOneWidget);
+      expect(indicator, findsNothing);
+      expect(feed.calls, [FeedTab.forYou, FeedTab.nearby]);
+      expect(location.interactiveRefreshes, 1);
+      await tracking.dispose();
+    },
+  );
 
   testWidgets(
     'long text expands inline without starting another feed request',

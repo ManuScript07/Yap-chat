@@ -120,12 +120,19 @@ class _FeedTabViewState extends State<FeedTabView>
     super.build(context);
     final timeline = widget.timeline;
     if (!timeline.locationBound) return _scroll();
-    return BlocSelector<FeedCubit, FeedState, bool>(
+    return BlocSelector<FeedCubit, FeedState, (bool, bool)>(
       bloc: timeline,
-      selector: (state) => state.failure == FeedFailure.locationRequired,
-      builder: (context, requiresLocation) {
+      selector: (state) => (
+        state.failure == FeedFailure.locationRequired,
+        !state.loaded && state.rows.posts.isEmpty && state.failure == null,
+      ),
+      builder: (context, status) {
+        final (requiresLocation, waitingForFirstPage) = status;
         final pending = widget.locationPending;
-        final blocked = requiresLocation || pending;
+        final showGate =
+            widget.updatingLocation || requiresLocation && !pending;
+        final showProgress = !showGate && (pending || waitingForFirstPage);
+        final blocked = showGate || showProgress;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -142,7 +149,7 @@ class _FeedTabViewState extends State<FeedTabView>
                 ),
               ),
             ),
-            if (pending && widget.visible)
+            if (showProgress)
               Positioned(
                 top:
                     widget
@@ -155,24 +162,16 @@ class _FeedTabViewState extends State<FeedTabView>
                     16,
                 left: 0,
                 right: 0,
-                child: IgnorePointer(
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: 1),
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 240),
-                    builder: (context, opacity, child) =>
-                        Opacity(opacity: opacity, child: child),
-                    child: const PullRefreshIndicator(
-                      key: ValueKey('feed_nearby_location_check'),
-                      opacity: 1,
-                      progress: 1,
-                      spinning: true,
-                    ),
+                child: const IgnorePointer(
+                  child: PullRefreshIndicator(
+                    key: ValueKey('feed_nearby_location_check'),
+                    opacity: 1,
+                    progress: 1,
+                    spinning: true,
                   ),
                 ),
               )
-            else if (!pending && requiresLocation) ...[
+            else if (showGate) ...[
               const ClipRect(child: LocationRequiredBackdrop()),
               LocationRequiredOverlay(
                 bottomInset: widget.bottomPadding,

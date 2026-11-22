@@ -57,6 +57,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
   _nearbyPublicationSubscription;
   bool _nearbyLocationPending = true;
   bool _updatingLocation = false;
+  bool _refreshAfterLocationUpdate = false;
   DateTime? _nearbyPublicationAt;
   Timer? _nearbyExpiry;
 
@@ -127,6 +128,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     _nearbyPublicationSubscription = null;
     _nearbyLocationPending = true;
     _updatingLocation = false;
+    _refreshAfterLocationUpdate = false;
     _nearbyPublicationAt = null;
     _cancelNearbyExpiry();
     final accounts = _accounts;
@@ -164,6 +166,9 @@ class _RecommendationsPageState extends State<RecommendationsPage>
           isCurrentAccount: () => accounts.isCurrent(account),
         ),
     };
+    if (_location != null) {
+      unawaited(_activateNearby(_timelines[FeedTab.nearby]!, prepare: true));
+    }
     if (_actions case final actions?) {
       FeedActionsState? previous;
       void apply(FeedActionsState state) {
@@ -246,19 +251,26 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     final timeline = _timelines[_selected];
     if (!active || timeline == null) return;
     if (_selected == FeedTab.nearby && _location != null) {
-      unawaited(_activateNearby(timeline));
+      unawaited(
+        _refreshAfterLocationUpdate
+            ? _finishLocationUpdate(timeline)
+            : _activateNearby(timeline),
+      );
     } else {
       unawaited(timeline.activate());
     }
   }
 
-  Future<void> _activateNearby(FeedCubit timeline) async {
+  Future<void> _activateNearby(
+    FeedCubit timeline, {
+    bool prepare = false,
+  }) async {
     if (_nearbyCheck != null ||
         _updatingLocation ||
-        !_isActiveNearby(timeline)) {
+        !(prepare ? _isCurrentNearby(timeline) : _isActiveNearby(timeline))) {
       return;
     }
-    final check = _checkNearbyLocation(timeline);
+    final check = _checkNearbyLocation(timeline, prepare: prepare);
     _nearbyCheck = check;
     try {
       await check;
@@ -267,11 +279,20 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     }
   }
 
-  Future<void> _checkNearbyLocation(FeedCubit timeline) async {
+  Future<void> _checkNearbyLocation(
+    FeedCubit timeline, {
+    required bool prepare,
+  }) async {
     final userId = timeline.account.userId;
     final pendingBeforeRead = _tracking?.pendingPublicationFor(userId);
     var location = await _readNearbyLocation();
-    if (!_isActiveNearby(timeline) || _updatingLocation) return;
+    if (!_isCurrentNearby(timeline) || _updatingLocation) return;
+    if (!_isActiveNearby(timeline)) {
+      if (prepare && _nearbyTimeLeft(location?.updatedAt) > Duration.zero) {
+        _applyNearbyLocation(timeline, location);
+      }
+      return;
+    }
     if ((pendingBeforeRead ?? _tracking?.pendingPublicationFor(userId))
         case final pending?
         when _nearbyTimeLeft(location?.updatedAt) <= Duration.zero &&
@@ -449,17 +470,18 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     if (!mounted || !timeline.isCurrentAccount()) return;
     final location = await _readNearbyLocation();
     await feedback;
-    if (!mounted || !identical(_timelines[FeedTab.nearby], timeline)) return;
-    setState(() => _updatingLocation = false);
-    if (!_isActiveNearby(timeline)) return;
+    if (!_isCurrentNearby(timeline)) return;
     _applyNearbyLocation(timeline, location);
     if (result != TrackedLocationRefreshResult.unavailable &&
-        location != null &&
+        _nearbyTimeLeft(location?.updatedAt) > Duration.zero &&
         (result == TrackedLocationRefreshResult.updated ||
             timeline.state.failure != FeedFailure.locationRequired)) {
-      await timeline.locationUpdated();
+      _refreshAfterLocationUpdate = true;
+      await _finishLocationUpdate(timeline);
       return;
     }
+    setState(() => _updatingLocation = false);
+    if (!mounted || !_isActiveNearby(timeline)) return;
     final locations = _location;
     if (issue != null && locations != null) {
       final disabled = issue == LocationAccessStatus.serviceDisabled;
@@ -474,6 +496,20 @@ class _RecommendationsPageState extends State<RecommendationsPage>
             ? locations.openLocationSettings
             : locations.openAppSettings,
       );
+    }
+  }
+
+  Future<void> _finishLocationUpdate(FeedCubit timeline) async {
+    if (!_refreshAfterLocationUpdate || !_isActiveNearby(timeline)) return;
+    _refreshAfterLocationUpdate = false;
+    try {
+      if (_nearbyTimeLeft(_nearbyPublicationAt) > Duration.zero) {
+        await timeline.locationUpdated();
+      } else {
+        _applyNearbyLocation(timeline, null);
+      }
+    } finally {
+      if (_isCurrentNearby(timeline)) setState(() => _updatingLocation = false);
     }
   }
 
