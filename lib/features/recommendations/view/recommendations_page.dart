@@ -13,7 +13,12 @@ import 'feed_tab_view.dart';
 
 @RoutePage()
 class RecommendationsPage extends StatefulWidget {
-  const RecommendationsPage({super.key});
+  const RecommendationsPage({super.key}) : _now = DateTime.now;
+
+  @visibleForTesting
+  const RecommendationsPage.withClock(this._now, {super.key});
+
+  final DateTime Function() _now;
 
   @override
   State<RecommendationsPage> createState() => _RecommendationsPageState();
@@ -23,6 +28,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     with WidgetsBindingObserver {
   static const _nearbyCacheReadTimeout = Duration(milliseconds: 500);
   static const _nearbyPublicationGrace = Duration(seconds: 1);
+  static const _newPostsAge = Duration(minutes: 5);
 
   var _storage = PageStorageBucket();
   final _pages = SwipeTabController();
@@ -50,6 +56,9 @@ class _RecommendationsPageState extends State<RecommendationsPage>
   FeedTab _selected = FeedTab.forYou;
   bool _activeRoute = false;
   bool _foreground = true;
+  bool _wasBackgrounded = false;
+  DateTime? _resumedAt;
+  final _newPostsDismissedAt = <FeedTab, DateTime>{};
   bool _visibilityCheckScheduled = false;
   Future<void>? _nearbyCheck;
   Future<TrackedLocationRefreshResult>? _overdueNearbyPublication;
@@ -121,6 +130,8 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     _account = null;
     _storage = PageStorageBucket();
     _selected = FeedTab.forYou;
+    _resumedAt = null;
+    _newPostsDismissedAt.clear();
     _headerHiddenFraction.value = 0;
     _nearbyCheck = null;
     _overdueNearbyPublication = null;
@@ -162,6 +173,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
           actions: _actions,
           store: store,
           cached: _cachedTab(cached, tab),
+          now: widget._now,
           minimumLoadFeedback: PullRefresh.minimumFeedbackDuration,
           isCurrentAccount: () => accounts.isCurrent(account),
         ),
@@ -206,10 +218,18 @@ class _RecommendationsPageState extends State<RecommendationsPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _wasBackgrounded = true;
+    }
     final foreground = state == AppLifecycleState.resumed;
     if (_foreground == foreground) return;
     setState(() {
       _foreground = foreground;
+      if (foreground && _wasBackgrounded) {
+        _wasBackgrounded = false;
+        _resumedAt = widget._now();
+      }
       if (foreground &&
           _timelines[FeedTab.nearby]?.state.failure !=
               FeedFailure.locationRequired &&
@@ -442,6 +462,94 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     _scheduleVisibilityCheck();
   }
 
+  void _onTabPressed(int index) {
+    if (index == _selected.index && _pages.progress == index) {
+      _scrollToTop();
+    } else {
+      _pages.select(index);
+    }
+  }
+
+  void _scrollToTop() {
+    unawaited(
+      context.read<NavigationScrollToTopController?>()?.scrollToTop(
+        NavigationScrollTarget.recommendations,
+      ),
+    );
+  }
+
+  Widget _newPostsShortcut(bool visible) {
+    final tab = _selected;
+    final resumedAt = _resumedAt;
+    final dismissedAt = _newPostsDismissedAt[tab];
+    final waitingForLocation =
+        tab == FeedTab.nearby &&
+        (_updatingLocation || _location != null && _nearbyLocationPending);
+    return BlocSelector<FeedCubit, FeedState, bool>(
+      bloc: _timelines[tab]!,
+      selector: (state) {
+        final updatedAt = state.headLoadedAt;
+        return visible &&
+            resumedAt != null &&
+            !waitingForLocation &&
+            (dismissedAt == null ||
+                resumedAt.difference(dismissedAt) >= _newPostsAge) &&
+            updatedAt != null &&
+            resumedAt.difference(updatedAt) >= _newPostsAge &&
+            !state.refreshing &&
+            state.failure != FeedFailure.locationRequired;
+      },
+      builder: (context, show) => ValueListenableBuilder<double>(
+        valueListenable: _headerHiddenFraction,
+        child: Center(
+          heightFactor: 1,
+          child: IgnorePointer(
+            ignoring: !show,
+            child: ExcludeSemantics(
+              excluding: !show,
+              child: AnimatedStatusSwitcher(
+                scaleTransition: false,
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                child: show
+                    ? FilledButton(
+                        key: const ValueKey('feed_new_posts_shortcut'),
+                        style: RetryPillButton.style(context),
+                        onPressed: () {
+                          setState(
+                            () => _newPostsDismissedAt[tab] = widget._now(),
+                          );
+                          _scrollToTop();
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.arrow_upward_rounded, size: 18),
+                            const SizedBox(width: 8),
+                            Flexible(child: Text(context.l10n.feedNewPosts)),
+                          ],
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ),
+        builder: (context, hidden, child) => Positioned(
+          left: 0,
+          right: 0,
+          top:
+              (_headerExtent * (1 - hidden))
+                  .clamp(MediaQuery.paddingOf(context).top, double.infinity)
+                  .toDouble() +
+              8,
+          child: SafeArea(top: false, bottom: false, child: child!),
+        ),
+      ),
+    );
+  }
+
   Future<void> _updateLocation() async {
     final tracking = _tracking;
     final timeline = _timelines[FeedTab.nearby];
@@ -553,7 +661,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
       applySafeArea: !landscape,
       selectedIndex: _selected.index,
       pages: hasAccount ? _pages : null,
-      onChanged: _pages.select,
+      onChanged: _onTabPressed,
       items: [
         PrimarySegmentItem(label: l10n.feedForYou),
         PrimarySegmentItem(label: l10n.feedNearby),
@@ -658,6 +766,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
                           ),
                       ],
                     ),
+                    _newPostsShortcut(visible),
                     Positioned(
                       top: 0,
                       left: 0,

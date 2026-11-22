@@ -50,6 +50,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedNewPost => 'новый пост';
 
   @override
+  String get feedNewPosts => 'новые посты';
+
+  @override
   String get feedComingSoon => 'скоро появится';
 
   @override

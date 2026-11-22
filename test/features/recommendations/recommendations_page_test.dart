@@ -966,6 +966,191 @@ void main() {
     );
   });
 
+  for (final stale in [false, true]) {
+    testWidgets(
+      'new posts on resume reflects freshness and scrolls a long feed (stale=$stale)',
+      (tester) async {
+        final binding = tester.binding;
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        addTearDown(
+          () =>
+              binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+        );
+        final accounts = AccountSessionController(initialUserId: 'viewer');
+        final navigation = NavigationScrollToTopController();
+        addTearDown(navigation.dispose);
+        final feed = _Feed();
+        final first = Completer<FeedPageResult>();
+        feed.next = first.future;
+        final scope = FeedAccountScope(
+          accounts,
+          feed,
+          timelines: _PreparedTimelineStore((
+            posts: _longFeed(),
+            loadedAt: DateTime.now().subtract(Duration(minutes: stale ? 5 : 4)),
+            cursor: null,
+            cursorExpiresAt: null,
+          )),
+        );
+        addTearDown(scope.dispose);
+        await _mount(
+          tester,
+          feed,
+          accounts: accounts,
+          scope: scope,
+          navigation: navigation,
+          settle: false,
+        );
+        await tester.pump();
+        first.completeError(StateError('offline'));
+        await tester.pumpAndSettle();
+        final shortcut = find.byKey(const ValueKey('feed_new_posts_shortcut'));
+        expect(shortcut, findsNothing);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(shortcut, findsNothing);
+
+        final list = find.byType(CustomScrollView);
+        final controller = tester.widget<CustomScrollView>(list).controller!;
+        controller.jumpTo(16000);
+        await tester.pumpAndSettle();
+        final start = controller.offset;
+        expect(start, greaterThan(10000));
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+
+        expect(feed.calls, [FeedTab.forYou]);
+        expect(controller.offset, start);
+        if (!stale) {
+          expect(shortcut, findsNothing);
+          return;
+        }
+        final button = tester.widget<FilledButton>(shortcut);
+        expect(button.style!.shape!.resolve({}), isA<StadiumBorder>());
+        expect(
+          button.style!.textStyle!.resolve({})!.fontWeight,
+          FontWeight.w800,
+        );
+        final icon = tester.getRect(find.byIcon(Icons.arrow_upward_rounded));
+        final label = tester.getRect(find.text('new posts'));
+        final center = tester.getCenter(shortcut);
+        expect(icon.right, lessThan(label.left));
+        expect(icon.center.dy, closeTo(label.center.dy, .01));
+        expect(icon.expandToInclude(label).center.dx, closeTo(center.dx, .01));
+        expect(center.dx, closeTo(180, .01));
+
+        await tester.tap(shortcut);
+        await tester.pump();
+        await _expectSmoothScrollToStart(tester, controller);
+        expect(find.text('long feed 0'), findsOneWidget);
+        expect(shortcut, findsNothing);
+        expect(feed.calls, [FeedTab.forYou]);
+      },
+    );
+  }
+
+  testWidgets('new posts fades and waits for a return after the cooldown', (
+    tester,
+  ) async {
+    final binding = tester.binding;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    addTearDown(
+      () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+    );
+    final feed = _Feed();
+    var now = DateTime.utc(2026, 11, 22);
+    await _mount(tester, feed, now: () => now);
+    final shortcut = find.byKey(const ValueKey('feed_new_posts_shortcut'));
+    final transition = find
+        .ancestor(of: shortcut, matching: find.byType(FadeTransition))
+        .first;
+    double opacity() => tester.widget<FadeTransition>(transition).opacity.value;
+
+    Future<void> returnFromBackground() async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    }
+
+    now = now.add(const Duration(minutes: 5));
+    await tester.pumpAndSettle();
+    expect(shortcut, findsNothing);
+    await returnFromBackground();
+    expect(opacity(), 0);
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(opacity(), allOf(greaterThan(0), lessThan(1)));
+    await tester.pumpAndSettle();
+    expect(opacity(), 1);
+
+    await tester.tap(shortcut);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(opacity(), allOf(greaterThan(0), lessThan(1)));
+    expect(shortcut.hitTestable(), findsNothing);
+    await tester.pumpAndSettle();
+    expect(shortcut, findsNothing);
+
+    now = now.add(const Duration(minutes: 4, seconds: 59));
+    await returnFromBackground();
+    await tester.pumpAndSettle();
+    expect(shortcut, findsNothing);
+    now = now.add(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(shortcut, findsNothing);
+    await returnFromBackground();
+    await tester.pumpAndSettle();
+    expect(shortcut, findsOneWidget);
+    expect(feed.calls, [FeedTab.forYou]);
+
+    await tester.dragFrom(const Offset(180, 300), const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(feed.calls, [FeedTab.forYou, FeedTab.forYou]);
+    expect(shortcut, findsNothing);
+    now = now.add(const Duration(minutes: 4, seconds: 59));
+    await returnFromBackground();
+    await tester.pumpAndSettle();
+    expect(shortcut, findsNothing);
+    now = now.add(const Duration(seconds: 1));
+    await returnFromBackground();
+    await tester.pumpAndSettle();
+    expect(shortcut, findsOneWidget);
+    expect(feed.calls, [FeedTab.forYou, FeedTab.forYou]);
+  });
+
+  testWidgets('tapping the selected upper tab scrolls it to the start', (
+    tester,
+  ) async {
+    final navigation = NavigationScrollToTopController();
+    addTearDown(navigation.dispose);
+    final feed = _Feed()
+      ..next = Future.value(FeedPageResult(posts: _longFeed()));
+    await _mount(tester, feed, navigation: navigation);
+    final controller = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    controller.jumpTo(16000);
+    await tester.pumpAndSettle();
+    await tester.timedDragFrom(
+      const Offset(180, 335),
+      const Offset(0, 185),
+      const Duration(milliseconds: 650),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.offset, greaterThan(10000));
+    final selectedTab = find.text('for you').hitTestable();
+    expect(selectedTab, findsOneWidget);
+    await tester.tap(selectedTab);
+    await tester.pump();
+    await _expectSmoothScrollToStart(tester, controller);
+    expect(find.text('long feed 0'), findsOneWidget);
+    expect(feed.calls, [FeedTab.forYou]);
+  });
+
   testWidgets('first online opening pulls cached rows before swapping them', (
     tester,
   ) async {
@@ -1210,6 +1395,7 @@ Future<AccountSessionController> _mount(
   AccountSessionController? accounts,
   FeedAccountScope? scope,
   RootStackRouter? router,
+  DateTime Function()? now,
   bool settle = true,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -1232,7 +1418,9 @@ Future<AccountSessionController> _mount(
               locale: const Locale('en'),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: const RecommendationsPage(),
+              home: now == null
+                  ? const RecommendationsPage()
+                  : RecommendationsPage.withClock(now),
             )
           : MaterialApp.router(
               locale: const Locale('en'),
@@ -1318,6 +1506,34 @@ class _PreparedTimelineStore extends Fake implements FeedTimelineStore {
     required bool Function() allowed,
     FeedCursor? after,
   }) async {}
+}
+
+List<FeedPost> _longFeed() => [
+  for (var i = 0; i < 160; i++)
+    FeedPost(
+      id: 'long-$i',
+      authorId: 'author',
+      authorName: 'Test author',
+      text: i.isEven ? 'long feed $i' : 'long feed $i\nsecond line',
+      createdAt: DateTime.utc(2026),
+    ),
+];
+
+Future<void> _expectSmoothScrollToStart(
+  WidgetTester tester,
+  ScrollController controller,
+) async {
+  var previous = controller.offset;
+  var intermediateFrames = 0;
+  for (var frame = 0; frame < 42 && controller.offset > 0; frame++) {
+    await tester.pump(const Duration(milliseconds: 16));
+    final offset = controller.offset;
+    expect(offset, lessThanOrEqualTo(previous));
+    if (offset > 0 && offset < previous) intermediateFrames++;
+    previous = offset;
+  }
+  expect(intermediateFrames, greaterThan(5));
+  expect(controller.offset, 0);
 }
 
 class _Feed implements IFeedRepository {

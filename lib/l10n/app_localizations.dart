@@ -176,6 +176,12 @@ abstract class AppLocalizations {
   /// **'новый пост'**
   String get feedNewPost;
 
+  /// No description provided for @feedNewPosts.
+  ///
+  /// In ru, this message translates to:
+  /// **'новые посты'**
+  String get feedNewPosts;
+
   /// No description provided for @feedComingSoon.
   ///
   /// In ru, this message translates to:

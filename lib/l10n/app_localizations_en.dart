@@ -50,6 +50,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedNewPost => 'new post';
 
   @override
+  String get feedNewPosts => 'new posts';
+
+  @override
   String get feedComingSoon => 'coming soon';
 
   @override

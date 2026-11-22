@@ -15,22 +15,24 @@ class RetryPillButton extends StatelessWidget {
       .labelLarge!
       .copyWith(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: .5);
 
-  @override
-  Widget build(BuildContext context) {
+  static ButtonStyle style(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return FilledButton(
-      style: FilledButton.styleFrom(
-        backgroundColor: colors.primary,
-        foregroundColor: colors.onPrimary,
-        textStyle: labelStyle(context),
-        minimumSize: const Size(64, 36),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        shape: const StadiumBorder(),
-        tapTargetSize: MaterialTapTargetSize.padded,
-        visualDensity: VisualDensity.standard,
-      ),
-      onPressed: onPressed,
-      child: Text(label),
+    return FilledButton.styleFrom(
+      backgroundColor: colors.primary,
+      foregroundColor: colors.onPrimary,
+      textStyle: labelStyle(context),
+      minimumSize: const Size(64, 36),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      shape: const StadiumBorder(),
+      tapTargetSize: MaterialTapTargetSize.padded,
+      visualDensity: VisualDensity.standard,
     );
   }
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+    style: style(context),
+    onPressed: onPressed,
+    child: Text(label),
+  );
 }

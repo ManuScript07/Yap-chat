@@ -14,6 +14,7 @@
   "feedFriends": "друзья",
   "feedInbox": "входящие",
   "feedNewPost": "новый пост",
+  "feedNewPosts": "новые посты",
   "feedComingSoon": "скоро появится",
   "feedEmpty": "пока нет публикаций",
   "feedLoadFailed": "не удалось загрузить публикации",
