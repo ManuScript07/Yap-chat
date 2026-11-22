@@ -40,6 +40,7 @@
   "feedComposerOpen": "open",
   "feedComposerDuplicate": "you’ve already reposted this. add text to quote it",
   "feedComposerLocationExpired": "location expired. reopen the draft and update it",
+  "feedComposerLocationClockMismatch": "device and server clocks differ. check the date and time, then update the location in your draft",
   "feedComposerLocationFailed": "couldn’t get a fresh location",
   "feedComposerPhotoInvalid": "choose a jpeg or png photo up to 5 mb",
   "feedComposerPhotoRejected": "couldn’t prepare a photo. reopen the draft and replace it",

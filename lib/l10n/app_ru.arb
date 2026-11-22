@@ -40,6 +40,7 @@
   "feedComposerOpen": "открыть",
   "feedComposerDuplicate": "обычный репост уже есть. добавьте текст, чтобы создать цитату",
   "feedComposerLocationExpired": "геометка устарела. откройте черновик и обновите точку",
+  "feedComposerLocationClockMismatch": "время на устройстве и сервере различается. проверьте дату и время, затем обновите геометку в черновике",
   "feedComposerLocationFailed": "не удалось получить актуальную геопозицию",
   "feedComposerPhotoInvalid": "нужно фото jpeg или png до 5 мб",
   "feedComposerPhotoRejected": "не удалось подготовить фото. откройте черновик и замените его",

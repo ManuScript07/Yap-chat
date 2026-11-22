@@ -53,8 +53,7 @@ class _FeedPublishingFeedbackState extends State<FeedPublishingFeedback> {
             actions.recordPlainRepost(post);
           }
         }
-        showAppSnackBar(
-          context,
+        _notice(
           message: event.submission.isEditable
               ? l10n.feedComposerSaved
               : l10n.feedComposerPublished,
@@ -68,6 +67,8 @@ class _FeedPublishingFeedbackState extends State<FeedPublishingFeedback> {
       }
       final message = switch (event.failure) {
         'post_location_expired' => l10n.feedComposerLocationExpired,
+        'post_location_clock_mismatch' =>
+          l10n.feedComposerLocationClockMismatch,
         'photo_reservation_expired' ||
         'photo_rejected' ||
         'photo_missing' => l10n.feedComposerPhotoRejected,
@@ -76,8 +77,7 @@ class _FeedPublishingFeedbackState extends State<FeedPublishingFeedback> {
         'plain_repost_already_exists' => l10n.feedComposerDuplicate,
         _ => l10n.feedComposerFailed,
       };
-      showAppSnackBar(
-        context,
+      _notice(
         message: message,
         type: SnackBarType.error,
         actionLabel: event.retryable ? l10n.feedRetry : null,
@@ -88,6 +88,23 @@ class _FeedPublishingFeedbackState extends State<FeedPublishingFeedback> {
     });
   }
 
+  void _notice({
+    required String message,
+    required SnackBarType type,
+    String? actionLabel,
+    VoidCallback? onActionPressed,
+  }) {
+    showAppSnackBar(
+      context,
+      message: message,
+      type: type,
+      bottomMargin: 4,
+      dismissDirection: DismissDirection.horizontal,
+      actionLabel: actionLabel,
+      onActionPressed: onActionPressed,
+    );
+  }
+
   Future<void> _retry(
     FeedPostPublisher publisher,
     FeedPostDelivery event,
@@ -96,8 +113,7 @@ class _FeedPublishingFeedbackState extends State<FeedPublishingFeedback> {
       await publisher.retry(event.account, event.submission.id);
     } catch (_) {
       if (mounted) {
-        showAppSnackBar(
-          context,
+        _notice(
           message: context.l10n.feedComposerFailed,
           type: SnackBarType.error,
         );

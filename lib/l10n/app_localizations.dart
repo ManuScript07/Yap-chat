@@ -332,6 +332,12 @@ abstract class AppLocalizations {
   /// **'геометка устарела. откройте черновик и обновите точку'**
   String get feedComposerLocationExpired;
 
+  /// No description provided for @feedComposerLocationClockMismatch.
+  ///
+  /// In ru, this message translates to:
+  /// **'время на устройстве и сервере различается. проверьте дату и время, затем обновите геометку в черновике'**
+  String get feedComposerLocationClockMismatch;
+
   /// No description provided for @feedComposerLocationFailed.
   ///
   /// In ru, this message translates to:

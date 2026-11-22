@@ -130,6 +130,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'геометка устарела. откройте черновик и обновите точку';
 
   @override
+  String get feedComposerLocationClockMismatch =>
+      'время на устройстве и сервере различается. проверьте дату и время, затем обновите геометку в черновике';
+
+  @override
   String get feedComposerLocationFailed =>
       'не удалось получить актуальную геопозицию';
 

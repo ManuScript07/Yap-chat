@@ -130,6 +130,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'location expired. reopen the draft and update it';
 
   @override
+  String get feedComposerLocationClockMismatch =>
+      'device and server clocks differ. check the date and time, then update the location in your draft';
+
+  @override
   String get feedComposerLocationFailed => 'couldn’t get a fresh location';
 
   @override

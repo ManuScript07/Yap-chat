@@ -21,6 +21,8 @@ declare
     'captured_at', to_char((statement_timestamp() - interval '29 minutes') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
   stale jsonb := jsonb_set(fresh, '{captured_at}', to_jsonb(
     to_char((statement_timestamp() - interval '31 minutes') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
+  future_point jsonb := jsonb_set(fresh, '{captured_at}', to_jsonb(
+    to_char((statement_timestamp() + interval '2 minutes 38 seconds') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
   value jsonb;
 begin
   if has_function_privilege('anon', 'public.create_feed_repost(uuid,uuid,text,text,text,jsonb,jsonb)', 'execute') then
@@ -33,6 +35,12 @@ begin
     raise exception 'Stale location accepted';
   exception when invalid_parameter_value then
     if sqlerrm <> 'post_location_expired' then raise; end if;
+  end;
+  begin
+    perform public.publish_feed_post(post, body, 'public', 'en', '{}', future_point, styles);
+    raise exception 'Future location accepted';
+  exception when invalid_parameter_value then
+    if sqlerrm <> 'post_location_clock_mismatch' then raise; end if;
   end;
   begin
     perform public.publish_feed_post(post, body, 'public', 'en', '{}', null,
@@ -61,6 +69,12 @@ begin
     raise exception 'Stale quote location accepted';
   exception when invalid_parameter_value then
     if sqlerrm <> 'post_location_expired' then raise; end if;
+  end;
+  begin
+    perform public.create_feed_repost(quoted, post, body, 'public', 'en', styles, future_point);
+    raise exception 'Future quote location accepted';
+  exception when invalid_parameter_value then
+    if sqlerrm <> 'post_location_clock_mismatch' then raise; end if;
   end;
   perform public.create_feed_repost(quoted, post, body, 'friends', 'en', styles, fresh);
   value := public.get_feed_post(quoted);
