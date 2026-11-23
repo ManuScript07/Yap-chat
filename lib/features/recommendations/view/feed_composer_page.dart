@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import 'package:yap_chat/router/feed_post_route_navigation.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 import 'feed_composer_text.dart';
+import 'feed_photo_preview_layout.dart';
 import 'feed_post_card.dart';
 import 'feed_post_controls.dart';
 import 'feed_screen_header.dart';
@@ -35,6 +37,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   final _focus = FocusNode();
   final _photoFeedback = PhotoReorderFeedback();
   final _photos = <FeedDraftPhoto>[];
+  final _photoRatios = <String, double?>{};
   final _submitHeight = ValueNotifier<double>(48);
   late final _accounts = context.read<AccountSessionController>();
   late final _account = _accounts.capture();
@@ -157,6 +160,24 @@ class _FeedComposerPageState extends State<FeedComposerPage>
         if (!current()) return;
       }
       final draft = pending?.submission ?? retry?.submission ?? state.draft;
+      final photos = draft?.photos ?? const <FeedDraftPhoto>[];
+      final missingRatios = photos.where(
+        (photo) => !_photoRatios.containsKey(photo.id),
+      );
+      final ratios = <String, double?>{
+        for (final photo in photos) photo.id: _photoRatios[photo.id],
+      };
+      if (missingRatios.isNotEmpty) {
+        final loaded = await Future.wait([
+          for (final photo in missingRatios)
+            _readPhotoRatio(
+              directory,
+              photo,
+            ).then((ratio) => MapEntry(photo.id, ratio)),
+        ]);
+        if (!current()) return;
+        ratios.addEntries(loaded);
+      }
       _autosave?.cancel();
       _focus.unfocus();
       _pointRequest++;
@@ -167,7 +188,10 @@ class _FeedComposerPageState extends State<FeedComposerPage>
       _retry = retry;
       _photos
         ..clear()
-        ..addAll(draft?.photos ?? const []);
+        ..addAll(photos);
+      _photoRatios
+        ..clear()
+        ..addAll(ratios);
       _friendsOnly = draft?.friendsOnly ?? false;
       _point = draft?.location;
       _pointAt = draft?.locationCapturedAt;
@@ -308,7 +332,10 @@ class _FeedComposerPageState extends State<FeedComposerPage>
         }
         try {
           final photo = await _publisher.stagePhoto(_account, File(path));
-          if (!_active() || _locked) return;
+          if (!_active() || _locked || _closing) return;
+          final ratio = await _readPhotoRatio(_directory!, photo);
+          if (!_active() || _locked || _closing) return;
+          _photoRatios[photo.id] = ratio;
           _photos.add(photo);
           _changed();
         } on FeedSubmissionRejected {
@@ -321,6 +348,25 @@ class _FeedComposerPageState extends State<FeedComposerPage>
       if (mounted && _active()) _notice(context.l10n.feedComposerPhotoInvalid);
     } finally {
       if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  static Future<double?> _readPhotoRatio(
+    Directory directory,
+    FeedDraftPhoto photo,
+  ) async {
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    try {
+      final file = FeedPostPublisher.photoFile(directory, photo);
+      buffer = await ui.ImmutableBuffer.fromFilePath(file.path);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      return descriptor.width / descriptor.height;
+    } catch (_) {
+      return null;
+    } finally {
+      descriptor?.dispose();
+      buffer?.dispose();
     }
   }
 
@@ -869,71 +915,94 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     );
   }
 
-  Widget _photoStrip(EdgeInsets padding) => SizedBox(
-    height: 128,
-    child: ReorderableListView.builder(
-      scrollDirection: Axis.horizontal,
-      padding: padding,
-      buildDefaultDragHandles: false,
-      itemCount: _photos.length,
-      onReorderStart: (_) => _photoFeedback.start(),
-      onReorderEnd: (_) => _photoFeedback.finish(),
-      onReorderItem: (oldIndex, newIndex) {
-        if (_locked) return;
-        _photos.insert(newIndex, _photos.removeAt(oldIndex));
-        _changed();
-      },
-      itemBuilder: (context, index) {
-        final photo = _photos[index];
-        return Padding(
-          key: ValueKey(photo.id),
-          padding: const EdgeInsetsDirectional.only(end: 10),
-          child: Listener(
-            onPointerMove: _photoFeedback.move,
-            onPointerUp: (_) => _photoFeedback.finish(),
-            onPointerCancel: (_) => _photoFeedback.finish(),
-            child: ReorderableDelayedDragStartListener(
-              index: index,
-              enabled: !_locked,
-              child: SizedBox(
-                width: 112,
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: Image.file(
-                          FeedPostPublisher.photoFile(_directory!, photo),
-                          fit: BoxFit.cover,
-                          cacheWidth: 360,
-                          errorBuilder: (context, _, _) => const Center(
-                            child: Icon(Icons.image_not_supported_outlined),
+  Widget _photoStrip(EdgeInsets padding) => LayoutBuilder(
+    builder: (context, constraints) {
+      final photos = List.of(_photos);
+      final media = MediaQuery.of(context);
+      final layout = FeedPhotoPreviewLayout(
+        media: media,
+        contentWidth: constraints.maxWidth - padding.horizontal,
+        aspectRatios: photos.map((photo) => _photoRatios[photo.id]),
+      );
+      return SizedBox(
+        height: layout.height,
+        child: ReorderableListView.builder(
+          scrollDirection: Axis.horizontal,
+          padding: padding,
+          buildDefaultDragHandles: false,
+          autoScrollerVelocityScalar: 70,
+          proxyDecorator: photoReorderProxy,
+          itemCount: photos.length,
+          onReorderStart: (_) => _photoFeedback.start(),
+          onReorderEnd: (_) => _photoFeedback.finish(),
+          onReorderItem: (oldIndex, newIndex) {
+            if (_locked) return;
+            _photos.insert(newIndex, _photos.removeAt(oldIndex));
+            _changed();
+          },
+          itemBuilder: (context, index) {
+            final photo = photos[index];
+            final width = layout.widths[index];
+            // Fit into a square decode budget without stretching portrait photos.
+            final decodeSize = layout.decodeSizeAt(index);
+            return Padding(
+              key: ValueKey(photo.id),
+              padding: EdgeInsetsDirectional.only(
+                end: index == photos.length - 1 ? 0 : feedPhotoPreviewGap,
+              ),
+              child: PhotoReorderHandle(
+                index: index,
+                feedback: _photoFeedback,
+                enabled: !_locked,
+                child: SizedBox(
+                  width: width,
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            feedPhotoPreviewRadius,
+                          ),
+                          child: Image(
+                            image: ResizeImage(
+                              FileImage(
+                                FeedPostPublisher.photoFile(_directory!, photo),
+                              ),
+                              width: decodeSize,
+                              height: decodeSize,
+                              policy: ResizeImagePolicy.fit,
+                            ),
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                            errorBuilder: (context, _, _) => const Center(
+                              child: Icon(Icons.image_not_supported_outlined),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    PositionedDirectional(
-                      top: 3,
-                      end: 3,
-                      child: IconButton.filled(
-                        tooltip: context.l10n.feedComposerRemovePhoto,
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: _locked
-                            ? null
-                            : () {
-                                _photos.remove(photo);
-                                _changed();
-                              },
+                      PositionedDirectional(
+                        top: 0,
+                        end: 0,
+                        child: PhotoRemoveButton(
+                          tooltip: context.l10n.feedComposerRemovePhoto,
+                          onPressed: _locked
+                              ? null
+                              : () {
+                                  _photos.remove(photo);
+                                  _photoRatios.remove(photo.id);
+                                  _changed();
+                                },
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ),
-        );
-      },
-    ),
+            );
+          },
+        ),
+      );
+    },
   );
 
   @override

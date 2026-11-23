@@ -12,7 +12,7 @@ import 'package:yap_chat/features/recommendations/data/feed_media_frames.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 import 'package:yap_chat/ui/ui.dart';
 
-const feedPhotoPreviewRadius = 16.0;
+import 'feed_photo_preview_layout.dart';
 
 // A valid file may have a one-pixel short edge. Keep that edge visible even
 // when fitting the long edge would make it smaller than one screen pixel.

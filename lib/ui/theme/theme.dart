@@ -1,5 +1,6 @@
 export 'app_text_styles.dart';
 export 'ambient_glow_style.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -46,6 +47,8 @@ final ThemeData theme = ThemeData(
 
   // Настройка текстовых стилей по умолчанию
   textTheme: GoogleFonts.robotoTextTheme(ThemeData.dark().textTheme),
+
+  snackBarTheme: const SnackBarThemeData(backgroundColor: AppColors.background),
 
   // Настройка полей ввода (TextField)
   inputDecorationTheme: InputDecorationTheme(

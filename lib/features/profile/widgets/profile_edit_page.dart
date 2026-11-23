@@ -322,13 +322,7 @@ class _ProfileEditPageState extends State<_ProfileEditPage> {
         footer: Align(child: _addPhotoTile()),
         itemCount: _photos.length,
         onReorderItem: _reorderPhoto,
-        proxyDecorator: (child, _, animation) => FadeTransition(
-          opacity: animation.drive(Tween(begin: .76, end: 1)),
-          child: ScaleTransition(
-            scale: animation.drive(Tween(begin: 1.0, end: 1.03)),
-            child: child,
-          ),
-        ),
+        proxyDecorator: photoReorderProxy,
         itemBuilder: (context, index) {
           final photo = _photos[index];
           final isRemoving = photo.identity == _removingPhotoIdentity;
@@ -351,15 +345,10 @@ class _ProfileEditPageState extends State<_ProfileEditPage> {
               alignment: Alignment.centerLeft,
               child: Padding(
                 padding: const EdgeInsets.only(right: 12),
-                child: Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerMove: _photoFeedback.move,
-                  onPointerUp: (_) => _photoFeedback.finish(),
-                  onPointerCancel: (_) => _photoFeedback.finish(),
-                  child: ReorderableDelayedDragStartListener(
-                    index: index,
-                    child: _photoTile(photo, index),
-                  ),
+                child: PhotoReorderHandle(
+                  index: index,
+                  feedback: _photoFeedback,
+                  child: _photoTile(photo, index),
                 ),
               ),
             ),
@@ -387,19 +376,10 @@ class _ProfileEditPageState extends State<_ProfileEditPage> {
           Positioned(
             right: 0,
             top: 0,
-            child: IconButton.filled(
+            child: PhotoRemoveButton(
               onPressed: _removingPhotoIdentity == null
                   ? () => _removePhoto(index)
                   : null,
-              style: IconButton.styleFrom(
-                minimumSize: const Size.square(32),
-                maximumSize: const Size.square(32),
-                backgroundColor: context.colorScheme.surface,
-                foregroundColor: context.colorScheme.onPrimary,
-                padding: EdgeInsets.zero,
-                shape: const CircleBorder(),
-              ),
-              icon: const Icon(Icons.close_rounded, size: 21),
             ),
           ),
           if (index == 0)

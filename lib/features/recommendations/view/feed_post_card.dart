@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -14,6 +13,7 @@ import 'package:yap_chat/ui/ui.dart';
 import 'feed_post_body.dart';
 import 'feed_post_controls.dart';
 import 'feed_post_gallery.dart';
+import 'feed_photo_preview_layout.dart';
 
 class FeedPostCard extends StatefulWidget {
   const FeedPostCard({
@@ -495,25 +495,17 @@ class _FeedPhotosState extends State<_FeedPhotos> {
     builder: (context, constraints) {
       final photos = widget.post.photos;
       final media = MediaQuery.of(context);
-      final landscape = media.orientation == Orientation.landscape;
-      final available = math.max(
-        1.0,
-        constraints.maxWidth - widget.padding.horizontal - widget.leadingInset,
+      final layout = FeedPhotoPreviewLayout(
+        media: media,
+        contentWidth:
+            constraints.maxWidth -
+            widget.padding.horizontal -
+            widget.leadingInset,
+        aspectRatios: photos.map((photo) => photo.aspectRatio),
+        compact: widget.compact,
       );
-      final maxWidth = math.min(available, landscape ? 300.0 : 460.0);
-      final singleRatio = photos.length == 1
-          ? photos.single.aspectRatio ?? 1.0
-          : null;
-      final heightLimit = _previewHeightLimit(media, available, maxWidth);
-      final height = singleRatio == null
-          ? heightLimit
-          : (maxWidth / singleRatio).clamp(
-              widget.compact ? 72.0 : 88.0,
-              heightLimit,
-            );
-      final minWidth = math.min(maxWidth, height * .55);
       return SizedBox(
-        height: height,
+        height: layout.height,
         child: ListView.separated(
           key: widget.compact
               ? PageStorageKey((
@@ -528,16 +520,12 @@ class _FeedPhotosState extends State<_FeedPhotos> {
             EdgeInsetsDirectional.only(start: widget.leadingInset),
           ),
           itemCount: photos.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 6),
+          separatorBuilder: (_, _) =>
+              const SizedBox(width: feedPhotoPreviewGap),
           itemBuilder: (_, index) {
             final photo = photos[index];
             final tag = (_instance, photo.id);
-            final width = singleRatio != null && !landscape
-                ? maxWidth
-                : (height * (photo.aspectRatio ?? 1.0)).clamp(
-                    minWidth,
-                    maxWidth,
-                  );
+            final width = layout.widths[index];
             return SizedBox(
               width: width,
               child: _FeedThumbnail(
@@ -547,9 +535,7 @@ class _FeedPhotosState extends State<_FeedPhotos> {
                 containingPost: widget.containingPost,
                 photo: photo,
                 visible: widget.visible,
-                decodeSize: (math.max(width, height) * media.devicePixelRatio)
-                    .ceil()
-                    .clamp(1, 900),
+                decodeSize: layout.decodeSizeAt(index),
                 heroTag: tag,
                 onOpen: widget.interactive
                     ? (image) => _open(index, tag, image)
@@ -561,42 +547,6 @@ class _FeedPhotosState extends State<_FeedPhotos> {
       );
     },
   );
-
-  double _previewHeightLimit(
-    MediaQueryData media,
-    double available,
-    double maxWidth,
-  ) {
-    final compact = widget.compact;
-    if (media.orientation == Orientation.landscape) {
-      return compact
-          ? (available * .56).clamp(84.0, 112.0)
-          : (media.size.height * .40).clamp(88.0, 164.0);
-    }
-    final photos = widget.post.photos;
-    if (photos.length == 1) {
-      return compact
-          ? (media.size.height * .43).clamp(164.0, 320.0)
-          : (media.size.height * .56).clamp(208.0, 440.0);
-    }
-
-    final baseline = compact
-        ? (available * .56).clamp(84.0, 164.0)
-        : (available * .66).clamp(144.0, 208.0);
-    var hasPortrait = false;
-    var widestRatio = 1.0;
-    for (final photo in photos) {
-      final ratio = photo.aspectRatio ?? 1.0;
-      hasPortrait = hasPortrait || ratio < 1;
-      widestRatio = math.max(widestRatio, ratio);
-    }
-    if (!hasPortrait) return baseline;
-    final taller = compact
-        ? (available * .68).clamp(84.0, 196.0)
-        : (available * .78).clamp(144.0, 232.0);
-    // Keep the shared height and preserve the wide photos' existing framing.
-    return math.min(taller, math.max(baseline, maxWidth / widestRatio));
-  }
 }
 
 class _FeedThumbnail extends StatefulWidget {

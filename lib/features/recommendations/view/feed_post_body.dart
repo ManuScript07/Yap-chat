@@ -124,9 +124,11 @@ class _FeedPostBodyState extends State<FeedPostBody> {
         timeline.isCurrentAccount() &&
         (result == MessageTextActionResult.failed ||
             result == MessageTextActionResult.unavailable)) {
-      ScaffoldMessenger.of(
+      showAppSnackBar(
         context,
-      ).showSnackBar(SnackBar(content: Text(context.l10n.feedActionFailed)));
+        message: context.l10n.feedActionFailed,
+        type: SnackBarType.error,
+      );
     }
   }
 

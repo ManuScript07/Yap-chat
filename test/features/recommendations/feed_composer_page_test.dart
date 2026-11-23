@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image/image.dart' as image;
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/features/recommendations/recommendations.dart';
 import 'package:yap_chat/features/recommendations/view/feed_composer_text.dart';
@@ -43,6 +44,12 @@ void main() {
         }
         final accounts = AccountSessionController(initialUserId: 'viewer');
         final location = _Location();
+        final previewDirectory = completion == 'background'
+            ? Directory.systemTemp.createTempSync('feed-composer-preview-')
+            : null;
+        if (previewDirectory != null) {
+          addTearDown(() => previewDirectory.deleteSync(recursive: true));
+        }
         final publisher = _Publisher(
           staleDraft
               ? FeedSubmission(
@@ -57,6 +64,7 @@ void main() {
                 )
               : null,
           finishOnEnqueue: immediate,
+          previewDirectory: previewDirectory,
         );
         addTearDown(publisher.changes.close);
         addTearDown(publisher.results.close);
@@ -241,31 +249,104 @@ void main() {
 
           const picker = MethodChannel('plugins.flutter.io/image_picker');
           final messenger = tester.binding.defaultBinaryMessenger;
+          final directory = publisher.directory;
+          final stagedPhoto = FeedPostPublisher.photoFile(
+            directory,
+            _Publisher.photo,
+          );
+          stagedPhoto.writeAsBytesSync(
+            image.encodePng(image.Image(width: 100, height: 60)),
+          );
+          FeedPostPublisher.photoFile(
+            directory,
+            _Publisher.portrait,
+          ).writeAsBytesSync(
+            image.encodePng(image.Image(width: 60, height: 100)),
+          );
+          var nextPhoto = 'horizontal.png';
           messenger.setMockMethodCallHandler(picker, (call) async {
             expect(call.method, 'pickMultiImage');
-            return ['selected.jpg'];
+            return [nextPhoto];
           });
           addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
           double audienceTop() => tester.getTopLeft(audience).dy;
           final emptyTop = audienceTop();
-          await tester.tap(find.byIcon(Icons.add_photo_alternate_rounded));
-          await tester.pump();
+          final previews = find.byType(PhotoReorderHandle);
+          Future<void> pickPhoto(int expected) => tester.runAsync(() async {
+            await tester.tap(find.byIcon(Icons.add_photo_alternate_rounded));
+            for (var attempt = 0; attempt < 100; attempt++) {
+              await tester.pump();
+              if (previews.evaluate().length == expected) return;
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
+            fail('photo preview did not open');
+          });
+          await pickPhoto(1);
+          const previewHeight = 276.0;
           expect(audienceTop(), emptyTop);
           await tester.pump(const Duration(milliseconds: 100));
           expect(
             audienceTop(),
-            allOf(greaterThan(emptyTop), lessThan(emptyTop + 128)),
+            allOf(greaterThan(emptyTop), lessThan(emptyTop + previewHeight)),
           );
           await tester.pumpAndSettle();
-          expect(audienceTop(), emptyTop + 128);
+          expect(audienceTop(), emptyTop + previewHeight);
+          expect(tester.getSize(previews).width, 460);
 
-          await tester.tap(find.byIcon(Icons.close));
+          nextPhoto = 'portrait.png';
+          await pickPhoto(2);
+          await tester.pumpAndSettle();
+          final horizontal = find.descendant(
+            of: find.byKey(const ValueKey(_Publisher.photoId)),
+            matching: previews,
+          );
+          final portrait = find.descendant(
+            of: find.byKey(const ValueKey(_Publisher.portraitId)),
+            matching: previews,
+          );
+          expect(tester.getSize(horizontal).height, 232);
+          expect(
+            tester.getSize(horizontal).width,
+            closeTo(232 * 100 / 60, .01),
+          );
+          expect(tester.getSize(portrait), const Size(139.2, 232));
+
+          tester.view.physicalSize = const Size(680, 640);
+          await tester.pumpAndSettle();
+          expect(tester.getSize(horizontal).height, 164);
+          expect(
+            tester.getSize(horizontal).width,
+            closeTo(164 * 100 / 60, .01),
+          );
+          expect(tester.getSize(portrait).height, 164);
+          expect(tester.getSize(portrait).width, closeTo(164 * .60, .01));
+          final carousel = tester.widget<ReorderableListView>(
+            find.byType(ReorderableListView),
+          );
+          expect(carousel.proxyDecorator, photoReorderProxy);
+          carousel.onReorderItem!(1, 0);
+          await tester.pumpAndSettle();
+          expect(
+            tester.getTopLeft(portrait).dx,
+            lessThan(tester.getTopLeft(horizontal).dx),
+          );
+          await tester.tap(
+            find.descendant(
+              of: portrait,
+              matching: find.byType(PhotoRemoveButton),
+            ),
+          );
+          await tester.pumpAndSettle();
+          tester.view.physicalSize = const Size(640, 680);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byType(PhotoRemoveButton));
           await tester.pump();
-          expect(audienceTop(), emptyTop + 128);
+          expect(audienceTop(), emptyTop + previewHeight);
           await tester.pump(const Duration(milliseconds: 100));
           expect(
             audienceTop(),
-            allOf(greaterThan(emptyTop), lessThan(emptyTop + 128)),
+            allOf(greaterThan(emptyTop), lessThan(emptyTop + previewHeight)),
           );
           await tester.pumpAndSettle();
           expect(audienceTop(), emptyTop);
@@ -420,7 +501,11 @@ class _Location implements ILocationRepository {
 }
 
 class _Publisher implements FeedPostPublisher {
-  _Publisher(this.draft, {required this.finishOnEnqueue});
+  _Publisher(
+    this.draft, {
+    required this.finishOnEnqueue,
+    Directory? previewDirectory,
+  }) : directory = previewDirectory ?? Directory.systemTemp;
 
   final bool finishOnEnqueue;
   FeedSubmission? draft;
@@ -429,6 +514,11 @@ class _Publisher implements FeedPostPublisher {
   final submission = Completer<FeedSubmission>();
   final changes = StreamController<AccountSessionSnapshot>.broadcast();
   final results = StreamController<FeedPostDelivery>.broadcast();
+  final Directory directory;
+  static const photoId = '10000000-0000-4000-8000-000000000001';
+  static const portraitId = '10000000-0000-4000-8000-000000000002';
+  static const photo = FeedDraftPhoto(photoId, 'image/png', 8);
+  static const portrait = FeedDraftPhoto(portraitId, 'image/png', 8);
 
   @override
   Stream<AccountSessionSnapshot> get queueChanges => changes.stream;
@@ -458,17 +548,13 @@ class _Publisher implements FeedPostPublisher {
 
   @override
   Future<Directory> directoryFor(AccountSessionSnapshot account) async =>
-      Directory.systemTemp;
+      directory;
 
   @override
   Future<FeedDraftPhoto> stagePhoto(
     AccountSessionSnapshot account,
     File source,
-  ) async => const FeedDraftPhoto(
-    '10000000-0000-4000-8000-000000000001',
-    'image/jpeg',
-    8,
-  );
+  ) async => source.path == 'portrait.png' ? portrait : photo;
 
   @override
   Future<FeedComposerState> loadComposer(

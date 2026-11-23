@@ -22,6 +22,7 @@ import 'package:yap_chat/features/recommendations/view/feed_post_card.dart';
 import 'package:yap_chat/features/recommendations/view/feed_post_details.dart';
 import 'package:yap_chat/features/recommendations/view/feed_post_controls.dart';
 import 'package:yap_chat/features/recommendations/view/feed_post_gallery.dart';
+import 'package:yap_chat/features/recommendations/view/feed_photo_preview_layout.dart';
 import 'package:yap_chat/l10n/app_localizations.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 import 'package:yap_chat/router/feed_post_route_navigation.dart';
