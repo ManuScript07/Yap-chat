@@ -130,6 +130,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(notice, findsNothing);
   });
+
+  testWidgets('a downward swipe travels past the system navigation inset', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.reset);
+    const navigation = ValueKey('bottom-navigation');
+    final context = await _page(
+      tester,
+      bottomNavigationBar: const SizedBox(key: navigation, height: 62),
+    );
+    showAppSnackBar(context, message: 'saved');
+    await tester.pumpAndSettle();
+    final notice = find.text('saved');
+    final rest = tester.getTopLeft(notice).dy;
+    final gesture = await tester.startGesture(tester.getCenter(notice));
+    await gesture.moveBy(const Offset(0, 24));
+    await tester.pump(const Duration(milliseconds: 16));
+    await gesture.moveBy(const Offset(0, 30));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getTopLeft(notice).dy, greaterThan(rest));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(
+      tester.getTopLeft(notice).dy,
+      greaterThan(tester.getTopLeft(find.byKey(navigation)).dy),
+    );
+    await tester.pump(const Duration(milliseconds: 140));
+    expect(tester.getTopLeft(notice).dy, greaterThanOrEqualTo(640));
+    await tester.pumpAndSettle();
+    expect(notice, findsNothing);
+  });
 }
 
 Finder _motionFor(String text) => find.ancestor(

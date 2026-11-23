@@ -34,6 +34,7 @@ class _NativeAndroidSelectionMenuState extends State<NativeAndroidSelectionMenu>
   static Future<void>? _queue;
   static _NativeAndroidSelectionMenuState? _owner;
   static const _styledChannel = MethodChannel('com.yapchat.app/selection_menu');
+  static int _nextStyledRequest = 0;
 
   StreamSubscription<int>? _actions;
   StreamSubscription<void>? _dismissals;
@@ -119,10 +120,23 @@ class _NativeAndroidSelectionMenuState extends State<NativeAndroidSelectionMenu>
           !field.mounted ||
           !_focus.hasFocus ||
           controller.value.text != value.text ||
-          controller.value.selection != value.selection ||
           index < 0 ||
           index >= items.length) {
         return;
+      }
+      final selection = controller.selection;
+      if (selection != value.selection) {
+        final original = value.selection;
+        final sameRange =
+            selection.start == original.start && selection.end == original.end;
+        final collapsedAtEdge =
+            !original.isCollapsed &&
+            selection.isCollapsed &&
+            (selection.start == original.start ||
+                selection.start == original.end);
+        // Android can move the caret to an edge when its floating menu closes.
+        if (!_usesStyledMenu || (!sameRange && !collapsedAtEdge)) return;
+        controller.selection = original;
       }
       _handled = true;
       field.hideToolbar(false);
@@ -145,16 +159,19 @@ class _NativeAndroidSelectionMenuState extends State<NativeAndroidSelectionMenu>
     _usesStyledMenu = items.any((item) => item is StyledSelectionMenuItem);
     final bool shown;
     if (_usesStyledMenu) {
+      final requestId = ++_nextStyledRequest;
       _styledChannel.setMethodCallHandler((call) async {
-        switch (call.method) {
-          case 'onAction':
-            if (call.arguments case final int index) onAction(index);
-          case 'onDismiss':
-            onDismiss();
+        if (call.method != 'onMenuClosed') return;
+        if (call.arguments
+            case {'requestId': final int source, 'index': final int? index}
+            when source == requestId) {
+          if (index != null) onAction(index);
+          onDismiss();
         }
       });
       final dpr = View.of(context).devicePixelRatio;
       shown = await _showStyledMenu({
+        'requestId': requestId,
         'rect': [
           (anchor.left * dpr).round(),
           (anchor.top * dpr).round(),

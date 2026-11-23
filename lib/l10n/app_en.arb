@@ -37,6 +37,8 @@
   "feedComposerSaved": "post updated",
   "feedComposerQueued": "post queued",
   "feedComposerFailed": "couldn’t send the post",
+  "feedComposerHourlyLimit": "you’ve reached the hourly post limit. your draft is saved",
+  "feedComposerOriginalUnavailable": "the original post is unavailable",
   "feedComposerMediaBusy": "photo processing is temporarily unavailable. try again later",
   "feedComposerOpen": "open",
   "feedComposerDuplicate": "you’ve already reposted this. add text to quote it",

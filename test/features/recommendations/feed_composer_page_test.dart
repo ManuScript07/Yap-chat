@@ -222,6 +222,52 @@ void main() {
           expect(count.style?.fontWeight, FontWeight.w700);
           expect(tester.widget<FilledButton>(publish).onPressed, isNull);
           await tester.enterText(text, 'a publication');
+          await tester.pump();
+          final publishLabel = tester.element(find.text('publish'));
+          expect(
+            DefaultTextStyle.of(publishLabel).style.color,
+            Theme.of(publishLabel).colorScheme.onPrimary,
+          );
+          final photoIcon = find.byIcon(Icons.add_photo_alternate_rounded);
+          final counter = find.text('13/$feedPostTextLimit');
+          final editableField = find.byType(EditableText);
+          void expectContentEdges() {
+            final left = tester.getTopLeft(editableField).dx;
+            final right = tester.getTopRight(editableField).dx;
+            expect(tester.getTopLeft(photoIcon).dx, left);
+            expect(tester.getTopRight(counter).dx, right);
+            // Compare the painted glyph edges using the Material Icons bearings.
+            final photoInkLeft = left + 3.375;
+            final locationInkLeft =
+                tester.getTopLeft(find.byIcon(Icons.location_on_rounded)).dx +
+                5.3125;
+            final audienceInkLeft =
+                tester.getTopLeft(find.byIcon(Icons.people_rounded)).dx +
+                1.3125;
+            expect(locationInkLeft, closeTo(photoInkLeft, .1));
+            expect(audienceInkLeft, closeTo(photoInkLeft, .1));
+            for (final toggle in [attach, audience]) {
+              final switchControl = find.descendant(
+                of: toggle,
+                matching: find.byType(Switch),
+              );
+              expect(tester.getTopRight(switchControl).dx, right);
+              expect(
+                tester.widget<Switch>(switchControl).padding,
+                EdgeInsets.zero,
+              );
+            }
+          }
+
+          expectContentEdges();
+          tester.view.physicalSize = const Size(680, 640);
+          tester.view.viewPadding = const FakeViewPadding(left: 24, right: 12);
+          tester.view.padding = const FakeViewPadding(left: 24, right: 12);
+          await tester.pumpAndSettle();
+          expectContentEdges();
+          tester.view.physicalSize = const Size(640, 680);
+          tester.view.resetViewPadding();
+          tester.view.resetPadding();
           await tester.pumpAndSettle();
 
           tester.view.viewPadding = const FakeViewPadding(bottom: 24);
@@ -330,13 +376,22 @@ void main() {
             tester.getTopLeft(portrait).dx,
             lessThan(tester.getTopLeft(horizontal).dx),
           );
+          final horizontalStart = tester.getTopLeft(horizontal).dx;
           await tester.tap(
             find.descendant(
               of: portrait,
               matching: find.byType(PhotoRemoveButton),
             ),
           );
+          await tester.pump();
+          expect(tester.getTopLeft(horizontal).dx, horizontalStart);
+          await tester.pump(const Duration(milliseconds: 140));
+          expect(portrait, findsOneWidget);
+          final middle = tester.getTopLeft(horizontal).dx;
+          expect(middle, lessThan(horizontalStart));
           await tester.pumpAndSettle();
+          expect(portrait, findsNothing);
+          expect(tester.getTopLeft(horizontal).dx, lessThan(middle));
           tester.view.physicalSize = const Size(640, 680);
           await tester.pumpAndSettle();
 

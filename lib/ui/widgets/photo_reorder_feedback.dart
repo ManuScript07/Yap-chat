@@ -41,6 +41,49 @@ Widget photoReorderProxy(
   ),
 );
 
+class AnimatedPhotoStripTile extends StatelessWidget {
+  const AnimatedPhotoStripTile({
+    super.key,
+    required this.extent,
+    required this.removing,
+    required this.child,
+    this.animateInsertion = false,
+  });
+
+  static const duration = Duration(milliseconds: 280);
+  final double extent;
+  final bool removing;
+  final bool animateInsertion;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    duration: duration,
+    curve: Curves.easeInOutCubic,
+    tween: Tween(
+      begin: animateInsertion ? 0 : extent,
+      end: removing ? 0 : extent,
+    ),
+    builder: (context, width, child) {
+      final progress = (width / extent).clamp(0.0, 1.0);
+      final fading = removing || animateInsertion;
+      return SizedBox(
+        width: width,
+        child: ClipRect(
+          child: Opacity(
+            opacity: fading ? progress : 1,
+            child: Transform.scale(
+              scale: fading ? .94 + .06 * progress : 1,
+              child: child,
+            ),
+          ),
+        ),
+      );
+    },
+    child: child,
+  );
+}
+
 class PhotoReorderHandle extends StatelessWidget {
   const PhotoReorderHandle({
     super.key,

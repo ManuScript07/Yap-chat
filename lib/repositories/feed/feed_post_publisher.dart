@@ -304,7 +304,11 @@ class FeedPostPublisher {
             'PT429',
             'media_capacity_exceeded',
           }.contains(error.code);
-      retryable = rateLimited || _transient(error);
+      // A per-account hourly cap needs a new window. Release the queue and
+      // restore the draft instead of keeping its editor blocked by retries.
+      retryable =
+          code != 'post_hourly_rate_limited' &&
+          (rateLimited || _transient(error));
       final tries = job.attempts + 1;
       if (code == 'photo_reservation_expired' &&
           job.data.photos.isNotEmpty &&

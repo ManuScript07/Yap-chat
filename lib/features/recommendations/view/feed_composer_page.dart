@@ -38,6 +38,8 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   final _photoFeedback = PhotoReorderFeedback();
   final _photos = <FeedDraftPhoto>[];
   final _photoRatios = <String, double?>{};
+  ({FeedDraftPhoto photo, int index})? _outgoingPhoto;
+  Timer? _photoRemoval;
   final _submitHeight = ValueNotifier<double>(48);
   late final _accounts = context.read<AccountSessionController>();
   late final _account = _accounts.capture();
@@ -186,6 +188,8 @@ class _FeedComposerPageState extends State<FeedComposerPage>
       _directory = directory;
       _pending = pending;
       _retry = retry;
+      _photoRemoval?.cancel();
+      _outgoingPhoto = null;
       _photos
         ..clear()
         ..addAll(photos);
@@ -314,6 +318,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
 
   Future<void> _pickPhotos() async {
     if (_picking ||
+        _outgoingPhoto != null ||
         !_ready ||
         _locked ||
         _photos.length >= FeedPostPublisher.maxPhotos) {
@@ -349,6 +354,21 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     } finally {
       if (mounted) setState(() => _picking = false);
     }
+  }
+
+  void _removePhoto(FeedDraftPhoto photo) {
+    if (_locked || _outgoingPhoto != null) return;
+    final index = _photos.indexOf(photo);
+    if (index < 0) return;
+    _outgoingPhoto = (photo: _photos.removeAt(index), index: index);
+    _changed();
+    _photoRemoval = Timer(AnimatedPhotoStripTile.duration, () {
+      if (!mounted) return;
+      setState(() {
+        _outgoingPhoto = null;
+        _photoRatios.remove(photo.id);
+      });
+    });
   }
 
   static Future<double?> _readPhotoRatio(
@@ -725,13 +745,17 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                         if (_canUsePhotos)
                           IconButton(
                             tooltip: l10n.feedComposerPhoto,
-                            color: colors.outline,
-                            padding: EdgeInsets.zero,
-                            alignment: AlignmentDirectional.centerStart,
+                            style: IconButton.styleFrom(
+                              foregroundColor: colors.outline,
+                              padding: EdgeInsets.zero,
+                              minimumSize: const Size.square(48),
+                              alignment: AlignmentDirectional.centerStart,
+                            ),
                             onPressed:
                                 _ready &&
                                     !_picking &&
                                     !_locked &&
+                                    _outgoingPhoto == null &&
                                     _photos.length < FeedPostPublisher.maxPhotos
                                 ? _pickPhotos
                                 : null,
@@ -753,14 +777,9 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                       ],
                     ),
                   ),
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeInOut,
-                    alignment: Alignment.topCenter,
-                    child: _photos.isNotEmpty && _directory != null
-                        ? _photoStrip(insets)
-                        : const SizedBox.shrink(),
-                  ),
+                  if ((_photos.isNotEmpty || _outgoingPhoto != null) &&
+                      _directory != null)
+                    _photoStrip(insets),
                   if (source != null)
                     Padding(
                       padding: insets,
@@ -786,6 +805,11 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                     SettingsToggleRow(
                       key: const ValueKey('feedLocation'),
                       icon: Icons.location_on_rounded,
+                      horizontalPadding: gutter,
+                      // Material glyphs have different side bearings at the
+                      // same row inset. Align their ink with the photo icon.
+                      leadingIconOffset: -2,
+                      switchPadding: EdgeInsets.zero,
                       title: l10n.feedComposerAttachLocation,
                       value: _locationEnabled,
                       onChanged: _ready && !_locked ? _toggleLocation : null,
@@ -809,6 +833,9 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                     SettingsToggleRow(
                       key: const ValueKey('feedAudience'),
                       icon: Icons.people_rounded,
+                      horizontalPadding: gutter,
+                      leadingIconOffset: 2,
+                      switchPadding: EdgeInsets.zero,
                       title: l10n.feedComposerFriendsOnly,
                       value: _friendsOnly,
                       onChanged: _ready && !_locked
@@ -875,7 +902,8 @@ class _FeedComposerPageState extends State<FeedComposerPage>
         ? l10n.feedComposerSave
         : l10n.feedComposerPublish;
     return FilledButton(
-      style: RetryPillButton.style(context),
+      style: RetryPillButton.style(context)
+          .copyWith(animationDuration: Duration.zero),
       onPressed: busy
           ? null
           : retry != null
@@ -918,14 +946,19 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   Widget _photoStrip(EdgeInsets padding) => LayoutBuilder(
     builder: (context, constraints) {
       final photos = List.of(_photos);
+      final outgoing = _outgoingPhoto;
+      if (outgoing != null) photos.insert(outgoing.index, outgoing.photo);
       final media = MediaQuery.of(context);
       final layout = FeedPhotoPreviewLayout(
         media: media,
         contentWidth: constraints.maxWidth - padding.horizontal,
         aspectRatios: photos.map((photo) => _photoRatios[photo.id]),
       );
-      return SizedBox(
-        height: layout.height,
+      return TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: _photos.isEmpty ? 0 : layout.height),
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeInOut,
+        builder: (_, height, child) => SizedBox(height: height, child: child),
         child: ReorderableListView.builder(
           scrollDirection: Axis.horizontal,
           padding: padding,
@@ -936,7 +969,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
           onReorderStart: (_) => _photoFeedback.start(),
           onReorderEnd: (_) => _photoFeedback.finish(),
           onReorderItem: (oldIndex, newIndex) {
-            if (_locked) return;
+            if (_locked || _outgoingPhoto != null) return;
             _photos.insert(newIndex, _photos.removeAt(oldIndex));
             _changed();
           },
@@ -945,56 +978,58 @@ class _FeedComposerPageState extends State<FeedComposerPage>
             final width = layout.widths[index];
             // Fit into a square decode budget without stretching portrait photos.
             final decodeSize = layout.decodeSizeAt(index);
-            return Padding(
+            final gap = index == photos.length - 1 ? 0.0 : feedPhotoPreviewGap;
+            return AnimatedPhotoStripTile(
               key: ValueKey(photo.id),
-              padding: EdgeInsetsDirectional.only(
-                end: index == photos.length - 1 ? 0 : feedPhotoPreviewGap,
-              ),
-              child: PhotoReorderHandle(
-                index: index,
-                feedback: _photoFeedback,
-                enabled: !_locked,
-                child: SizedBox(
-                  width: width,
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(
-                            feedPhotoPreviewRadius,
-                          ),
-                          child: Image(
-                            image: ResizeImage(
-                              FileImage(
-                                FeedPostPublisher.photoFile(_directory!, photo),
+              extent: width + gap,
+              removing: photo.id == outgoing?.photo.id,
+              child: Padding(
+                padding: EdgeInsetsDirectional.only(end: gap),
+                child: PhotoReorderHandle(
+                  index: index,
+                  feedback: _photoFeedback,
+                  enabled: !_locked && outgoing == null,
+                  child: SizedBox(
+                    width: width,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(
+                              feedPhotoPreviewRadius,
+                            ),
+                            child: Image(
+                              image: ResizeImage(
+                                FileImage(
+                                  FeedPostPublisher.photoFile(
+                                    _directory!,
+                                    photo,
+                                  ),
+                                ),
+                                width: decodeSize,
+                                height: decodeSize,
+                                policy: ResizeImagePolicy.fit,
                               ),
-                              width: decodeSize,
-                              height: decodeSize,
-                              policy: ResizeImagePolicy.fit,
-                            ),
-                            fit: BoxFit.cover,
-                            gaplessPlayback: true,
-                            errorBuilder: (context, _, _) => const Center(
-                              child: Icon(Icons.image_not_supported_outlined),
+                              fit: BoxFit.cover,
+                              gaplessPlayback: true,
+                              errorBuilder: (context, _, _) => const Center(
+                                child: Icon(Icons.image_not_supported_outlined),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      PositionedDirectional(
-                        top: 0,
-                        end: 0,
-                        child: PhotoRemoveButton(
-                          tooltip: context.l10n.feedComposerRemovePhoto,
-                          onPressed: _locked
-                              ? null
-                              : () {
-                                  _photos.remove(photo);
-                                  _photoRatios.remove(photo.id);
-                                  _changed();
-                                },
+                        PositionedDirectional(
+                          top: 0,
+                          end: 0,
+                          child: PhotoRemoveButton(
+                            tooltip: context.l10n.feedComposerRemovePhoto,
+                            onPressed: _locked || outgoing != null
+                                ? null
+                                : () => _removePhoto(photo),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1008,6 +1043,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
   @override
   void dispose() {
     _autosave?.cancel();
+    _photoRemoval?.cancel();
     unawaited(_queueChanges?.cancel());
     unawaited(_deliveries?.cancel());
     WidgetsBinding.instance.removeObserver(this);

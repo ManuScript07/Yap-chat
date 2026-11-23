@@ -12,6 +12,8 @@ import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
@@ -27,7 +29,11 @@ internal class StyledSelectionMenu(
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "showMenu" -> result.success(
-                    show(call.argument<List<Int>>("rect"), call.argument<List<Map<String, String>>>("items")),
+                    show(
+                        call.argument<Int>("requestId"),
+                        call.argument<List<Int>>("rect"),
+                        call.argument<List<Map<String, String>>>("items"),
+                    ),
                 )
                 "dismissMenu" -> {
                     actionMode?.finish()
@@ -43,14 +49,33 @@ internal class StyledSelectionMenu(
         channel.setMethodCallHandler(null)
     }
 
-    private fun show(coordinates: List<Int>?, items: List<Map<String, String>>?): Boolean {
-        val anchor = findAnchor() ?: return false
-        if (!anchor.isAttachedToWindow || coordinates?.size != 4 || items.isNullOrEmpty()) return false
+    private fun show(
+        requestId: Int?,
+        coordinates: List<Int>?,
+        items: List<Map<String, String>>?,
+    ): Boolean {
+        val flutterView = findAnchor() ?: return false
+        val decor = flutterView.rootView as? ViewGroup ?: return false
+        if (requestId == null || !flutterView.isAttachedToWindow ||
+            coordinates?.size != 4 || items.isNullOrEmpty()) return false
         val rect = Rect(coordinates[0], coordinates[1], coordinates[2], coordinates[3])
         if (rect.isEmpty) return false
 
         actionMode?.finish()
-        actionMode = anchor.startActionMode(object : ActionMode.Callback2() {
+        // Use a passive anchor like the regular selection bridge so ActionMode
+        // does not take ownership of the Flutter view hosting the text input.
+        val location = IntArray(2)
+        flutterView.getLocationInWindow(location)
+        val anchor = FrameLayout(flutterView.context)
+        decor.addView(anchor, FrameLayout.LayoutParams(rect.width(), rect.height()).apply {
+            leftMargin = location[0] + rect.left
+            topMargin = location[1] + rect.top
+        })
+        var actionSelected = false
+        fun complete(index: Int?) {
+            channel.invokeMethod("onMenuClosed", mapOf("requestId" to requestId, "index" to index))
+        }
+        val callback = object : ActionMode.Callback {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                 items.forEachIndexed { index, item ->
                     menu.add(Menu.NONE, index, index, styledLabel(item.getValue("label"), item["style"]))
@@ -58,25 +83,29 @@ internal class StyledSelectionMenu(
                 return true
             }
 
-            override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
-                outRect.set(rect)
-            }
-
-            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = true
 
             override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-                channel.invokeMethod("onAction", item.itemId)
+                if (actionMode !== mode || actionSelected) return false
+                actionSelected = true
+                complete(item.itemId)
                 mode.finish()
                 return true
             }
 
             override fun onDestroyActionMode(mode: ActionMode) {
+                decor.removeView(anchor)
                 if (actionMode === mode) {
                     actionMode = null
-                    channel.invokeMethod("onDismiss", null)
+                    if (!actionSelected) complete(null)
                 }
             }
-        }, ActionMode.TYPE_FLOATING)
+        }
+        try {
+            actionMode = anchor.startActionMode(callback, ActionMode.TYPE_FLOATING)
+        } finally {
+            if (actionMode == null) decor.removeView(anchor)
+        }
         return actionMode != null
     }
 

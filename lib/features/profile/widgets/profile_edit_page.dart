@@ -326,21 +326,11 @@ class _ProfileEditPageState extends State<_ProfileEditPage> {
         itemBuilder: (context, index) {
           final photo = _photos[index];
           final isRemoving = photo.identity == _removingPhotoIdentity;
-          return TweenAnimationBuilder<double>(
+          return AnimatedPhotoStripTile(
             key: ValueKey('profile-edit-${photo.identity}'),
-            duration: const Duration(milliseconds: 280),
-            curve: Curves.easeInOutCubic,
-            tween: Tween(begin: 0, end: isRemoving ? 0 : 1),
-            builder: (context, value, child) => SizedBox(
-              width: 124 * value,
-              child: Opacity(
-                opacity: value,
-                child: Transform.scale(
-                  scale: .94 + (.06 * value),
-                  child: child,
-                ),
-              ),
-            ),
+            extent: 124,
+            removing: isRemoving,
+            animateInsertion: true,
             child: Align(
               alignment: Alignment.centerLeft,
               child: Padding(
@@ -518,7 +508,7 @@ class _ProfileEditPageState extends State<_ProfileEditPage> {
     if (_removingPhotoIdentity != null || index >= _photos.length) return;
     final identity = _photos[index].identity;
     setState(() => _removingPhotoIdentity = identity);
-    await Future<void>.delayed(const Duration(milliseconds: 280));
+    await Future<void>.delayed(AnimatedPhotoStripTile.duration);
     if (!mounted) return;
     setState(() {
       final currentIndex = _photos.indexWhere(

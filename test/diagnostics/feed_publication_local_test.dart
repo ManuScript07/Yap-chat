@@ -9,7 +9,7 @@ import 'package:yap_chat/repositories/feed/feed.dart';
 
 void main() {
   test(
-    'local Storage processes Flutter uploads and preserves publication order',
+    'local publication handles photo uploads, removed originals and the hourly cap',
     () async {
       final previousOverrides = HttpOverrides.current;
       HttpOverrides.global = _RealHttp();
@@ -40,6 +40,7 @@ void main() {
           email: email,
           password: password,
           emailConfirm: true,
+          appMetadata: const {'feed_lab_enforce_hourly_limit': true},
         ),
       )).user!;
       addTearDown(() => admin.auth.admin.deleteUser(user.id));
@@ -60,9 +61,8 @@ void main() {
         image.fill(pixels, color: image.ColorRgb8(12, 68, 164));
         final bytes = jpeg ? image.encodeJpg(pixels) : image.encodePng(pixels);
         final id = uuid.v4();
-        files[id] = await File(
-          '${directory.path}/$id',
-        ).writeAsBytes(bytes, flush: true);
+        files[id] = await File('${directory.path}/$id')
+            .writeAsBytes(bytes, flush: true);
         return FeedDraftPhoto(
           id,
           jpeg ? 'image/jpeg' : 'image/png',
@@ -175,6 +175,79 @@ void main() {
         isEmpty,
         reason: 'the media worker must clean up both files',
       );
+
+      final publisher = FeedPostPublisher(
+        accounts: accounts,
+        repository: repository,
+        supportDirectory: () async => directory,
+        environment: 'local',
+      );
+      addTearDown(publisher.dispose);
+
+      Future<void> expectStoppedRepost(String original, String reason) async {
+        final draft = FeedSubmission(
+          id: uuid.v4(),
+          text: 'saved caption',
+          language: 'en',
+          originalId: original,
+        );
+        final delivery = publisher.deliveries.first.timeout(
+          const Duration(seconds: 6),
+        );
+        await publisher.enqueue(account, draft);
+        final rejected = await delivery;
+        expect(rejected.failure, reason);
+        expect(rejected.retryable, isFalse);
+        expect(await repository.getPost(draft.id, account), isNull);
+        expect(
+          (await publisher.loadDraft(account, draft.draftKey))?.text,
+          draft.text,
+        );
+        expect(
+          (await publisher.loadComposer(account, draft.draftKey)).pending,
+          isNull,
+        );
+      }
+
+      await expectStoppedRepost(reopened.id, 'post_not_found');
+      // The deleted publication still occupies one slot in the hourly window.
+      FeedPost? visibleOriginal;
+      for (var index = 0; index < 11; index++) {
+        visibleOriginal = await repository.submitPost(
+          FeedSubmission(
+            id: uuid.v4(),
+            text: 'local hourly quota fixture $index',
+            language: 'en',
+          ),
+          photoFile,
+          account,
+        );
+      }
+      await expectStoppedRepost(
+        visibleOriginal!.id,
+        'post_hourly_rate_limited',
+      );
+      if (const bool.fromEnvironment(
+        'FEED_PUBLICATION_LOCAL_HOURLY_LIMIT_DISABLED',
+      )) {
+        await admin.auth.admin.updateUserById(
+          user.id,
+          attributes: AdminUserAttributes(
+            appMetadata: const {'feed_lab_enforce_hourly_limit': false},
+          ),
+        );
+        await client.auth.signInWithPassword(email: email, password: password);
+        final next = FeedSubmission(
+          id: uuid.v4(),
+          text: 'local repost above hourly quota',
+          language: 'en',
+          originalId: visibleOriginal.id,
+        );
+        expect(
+          (await repository.submitPost(next, photoFile, account)).id,
+          next.id,
+        );
+      }
     },
     skip: !const bool.fromEnvironment('FEED_PUBLICATION_LOCAL_TEST'),
     timeout: const Timeout(Duration(seconds: 90)),

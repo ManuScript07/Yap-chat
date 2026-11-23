@@ -9,6 +9,67 @@ import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 
 void main() {
+  for (final (serverCode, reason) in [
+    ('PT404', 'post_not_found'),
+    ('42901', 'post_hourly_rate_limited'),
+  ]) {
+    test(
+      'a repost rejected with $reason restores the draft and releases the queue',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'feed-publisher-test',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final accounts = AccountSessionController(initialUserId: 'viewer');
+        final account = accounts.capture();
+        final remote = _SubmissionRepository(
+          firstError: PostgrestException(code: serverCode, message: reason),
+        );
+        final publisher = FeedPostPublisher(
+          accounts: accounts,
+          repository: remote,
+          environment: 'local',
+          supportDirectory: () async => directory,
+        );
+        addTearDown(publisher.dispose);
+
+        const draft = FeedSubmission(
+          id: 'repost',
+          originalId: 'original',
+          text: 'my quote',
+          language: 'en',
+        );
+        final rejected = publisher.deliveries.first.timeout(
+          const Duration(seconds: 5),
+        );
+        await publisher.enqueue(account, draft);
+        final result = await rejected;
+        expect(result.failure, reason);
+        expect(result.retryable, isFalse);
+        expect(
+          (await publisher.loadDraft(account, draft.draftKey))?.text,
+          draft.text,
+        );
+        expect(
+          (await publisher.loadComposer(account, draft.draftKey)).pending,
+          isNull,
+        );
+        expect(remote.sent.map((item) => item.id), [draft.id]);
+
+        const other = FeedSubmission(
+          id: 'other',
+          text: 'another post',
+          language: 'en',
+        );
+        final next = publisher.deliveries.first.timeout(
+          const Duration(seconds: 5),
+        );
+        await publisher.enqueue(account, other);
+        expect((await next).post?.id, other.id);
+      },
+    );
+  }
+
   test(
     'a queued post and its photo survive restarting with no duplicate send',
     () async {

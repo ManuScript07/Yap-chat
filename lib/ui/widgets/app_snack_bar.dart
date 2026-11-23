@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -34,6 +35,11 @@ void showAppSnackBar(
   final labelSize = context.textTheme.labelLarge?.fontSize ?? 14;
   final labelScale =
       MediaQuery.textScalerOf(context).scale(labelSize) / labelSize;
+  final swipeDirection =
+      dismissDirection ??
+      SnackBarTheme.of(context).dismissDirection ??
+      DismissDirection.down;
+  final swipeDown = swipeDirection == DismissDirection.down;
   scaffoldMessenger.showSnackBar(
     _AnimatedSnackBar(
       SnackBar(
@@ -41,7 +47,7 @@ void showAppSnackBar(
         duration: duration,
         elevation: 6,
         behavior: SnackBarBehavior.floating,
-        dismissDirection: dismissDirection,
+        dismissDirection: swipeDown ? DismissDirection.none : swipeDirection,
         persist: persist,
         // Flutter measures the action at its base font size. Account for text
         // scaling so a long button can wrap below the message on small screens.
@@ -81,6 +87,7 @@ void showAppSnackBar(
               )
             : null,
       ),
+      swipeDown: swipeDown,
     ),
     snackBarAnimationStyle: const AnimationStyle(
       duration: Duration(milliseconds: 260),
@@ -133,20 +140,30 @@ class _SnackBarMessage extends StatelessWidget {
 /// Keeps ScaffoldMessenger's placement, timing and dismissal while replacing
 /// the built-in transition, which changes opacity over a short interval.
 class _AnimatedSnackBar extends SnackBar {
-  _AnimatedSnackBar(this.display, {super.key, super.animation})
-    : super(
-        content: display.content,
-        behavior: display.behavior,
-        duration: display.duration,
-        persist: display.persist,
-        action: display.action,
-      );
+  _AnimatedSnackBar(
+    this.display, {
+    required this.swipeDown,
+    super.key,
+    super.animation,
+  }) : super(
+         content: display.content,
+         behavior: display.behavior,
+         duration: display.duration,
+         persist: display.persist,
+         action: display.action,
+       );
 
   final SnackBar display;
+  final bool swipeDown;
 
   @override
   SnackBar withAnimation(Animation<double> animation, {Key? fallbackKey}) =>
-      _AnimatedSnackBar(display, key: key ?? fallbackKey, animation: animation);
+      _AnimatedSnackBar(
+        display,
+        swipeDown: swipeDown,
+        key: key ?? fallbackKey,
+        animation: animation,
+      );
 
   @override
   State<SnackBar> createState() => _AnimatedSnackBarState();
@@ -170,19 +187,106 @@ class _AnimatedSnackBarState extends State<_AnimatedSnackBar> {
             ),
             child: widget.display,
           );
-    if (MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.accessibleNavigationOf(context)) {
-      return content;
-    }
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.accessibleNavigationOf(context);
     final progress = widget.animation!.drive(
       CurveTween(curve: Curves.easeInOutCubic),
     );
-    return FadeTransition(
-      opacity: progress,
-      child: SlideTransition(
-        position: progress.drive(_movement),
-        child: content,
-      ),
-    );
+    final child = reduceMotion
+        ? content
+        : FadeTransition(
+            opacity: progress,
+            child: SlideTransition(
+              position: progress.drive(_movement),
+              child: content,
+            ),
+          );
+    return widget.swipeDown
+        ? _SwipeDownSnackBar(reduceMotion: reduceMotion, child: child)
+        : child;
+  }
+}
+
+class _SwipeDownSnackBar extends StatefulWidget {
+  const _SwipeDownSnackBar({required this.reduceMotion, required this.child});
+
+  final bool reduceMotion;
+  final Widget child;
+
+  @override
+  State<_SwipeDownSnackBar> createState() => _SwipeDownSnackBarState();
+}
+
+class _SwipeDownSnackBarState extends State<_SwipeDownSnackBar>
+    with SingleTickerProviderStateMixin {
+  late final _offset = AnimationController.unbounded(vsync: this);
+  bool _dismissing = false;
+
+  Future<void> _settle({required bool dismiss}) async {
+    if (_dismissing) return;
+    _dismissing = dismiss;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!widget.reduceMotion) {
+      final box = context.findRenderObject()! as RenderBox;
+      final bottom = MediaQuery.sizeOf(context).height;
+      final exit = math.max(
+        _offset.value,
+        bottom - box.localToGlobal(Offset.zero).dy,
+      );
+      try {
+        // Move the entire bar outside its own clip and past the bottom inset.
+        await _offset
+            .animateTo(
+              dismiss ? exit : 0,
+              duration: Duration(milliseconds: dismiss ? 220 : 150),
+              curve: Curves.easeOutCubic,
+            )
+            .orCancel;
+      } on TickerCanceled {
+        return;
+      }
+    } else {
+      _offset.value = 0;
+    }
+    if (mounted && dismiss) {
+      messenger.removeCurrentSnackBar(reason: SnackBarClosedReason.swipe);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onVerticalDragStart: (_) {
+      if (!_dismissing) _offset.stop();
+    },
+    onVerticalDragUpdate: (details) {
+      if (!_dismissing) {
+        _offset.value = math.max(0, _offset.value + details.delta.dy);
+      }
+    },
+    onVerticalDragEnd: (details) {
+      final height = context.size!.height;
+      final velocity = details.primaryVelocity ?? 0;
+      unawaited(
+        _settle(
+          dismiss:
+              _offset.value > height * .4 ||
+              (_offset.value > 0 && velocity > 700),
+        ),
+      );
+    },
+    onVerticalDragCancel: () => unawaited(_settle(dismiss: false)),
+    child: AnimatedBuilder(
+      animation: _offset,
+      builder: (context, child) =>
+          Transform.translate(offset: Offset(0, _offset.value), child: child),
+      child: widget.child,
+    ),
+  );
+
+  @override
+  void dispose() {
+    _offset.dispose();
+    super.dispose();
   }
 }

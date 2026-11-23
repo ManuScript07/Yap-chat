@@ -10,6 +10,9 @@ class SettingsToggleRow extends StatelessWidget {
     required this.onChanged,
     this.isLoading = false,
     this.isSaving = false,
+    this.horizontalPadding = 16,
+    this.leadingIconOffset = 0,
+    this.switchPadding,
   });
 
   final IconData icon;
@@ -18,12 +21,17 @@ class SettingsToggleRow extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
   final bool isLoading;
   final bool isSaving;
+  final double horizontalPadding;
+  final double leadingIconOffset;
+  final EdgeInsetsGeometry? switchPadding;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
     final onToggle = isLoading || isSaving ? null : onChanged;
     final inactiveTrack = colorScheme.outline.withValues(alpha: .32);
+    final leading = Icon(icon, color: colorScheme.onSurface, size: 32);
+    final safe = MediaQuery.paddingOf(context);
     return Material(
       color: colorScheme.surface.withValues(alpha: 0),
       child: InkWell(
@@ -31,14 +39,25 @@ class SettingsToggleRow extends StatelessWidget {
         borderRadius: BorderRadius.zero,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            16 + MediaQuery.paddingOf(context).left,
+            horizontalPadding + safe.left,
             6,
-            16 + MediaQuery.paddingOf(context).right,
+            horizontalPadding + safe.right,
             6,
           ),
           child: Row(
             children: [
-              Icon(icon, color: colorScheme.onSurface, size: 32),
+              if (leadingIconOffset == 0)
+                leading
+              else
+                Transform.translate(
+                  offset: Offset(
+                    Directionality.of(context) == TextDirection.ltr
+                        ? leadingIconOffset
+                        : -leadingIconOffset,
+                    0,
+                  ),
+                  child: leading,
+                ),
               const SizedBox(width: 14),
               Expanded(
                 child: Text(
@@ -56,6 +75,7 @@ class SettingsToggleRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Switch(
+                padding: switchPadding,
                 value: value,
                 onChanged: onToggle,
                 activeTrackColor: colorScheme.primary,

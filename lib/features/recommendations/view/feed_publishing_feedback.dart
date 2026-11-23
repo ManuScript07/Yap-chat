@@ -66,6 +66,11 @@ class _FeedPublishingFeedbackState extends State<FeedPublishingFeedback> {
         return;
       }
       final message = switch (event.failure) {
+        'post_hourly_rate_limited' => l10n.feedComposerHourlyLimit,
+        'post_not_found' =>
+          event.submission.originalId != null
+              ? l10n.feedComposerOriginalUnavailable
+              : l10n.feedPostUnavailable,
         'post_location_expired' => l10n.feedComposerLocationExpired,
         'post_location_clock_mismatch' =>
           l10n.feedComposerLocationClockMismatch,

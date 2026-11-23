@@ -314,6 +314,18 @@ abstract class AppLocalizations {
   /// **'не удалось отправить пост'**
   String get feedComposerFailed;
 
+  /// No description provided for @feedComposerHourlyLimit.
+  ///
+  /// In ru, this message translates to:
+  /// **'достигнут часовой лимит публикаций. черновик сохранён'**
+  String get feedComposerHourlyLimit;
+
+  /// No description provided for @feedComposerOriginalUnavailable.
+  ///
+  /// In ru, this message translates to:
+  /// **'оригинальная публикация недоступна'**
+  String get feedComposerOriginalUnavailable;
+
   /// No description provided for @feedComposerMediaBusy.
   ///
   /// In ru, this message translates to:

@@ -120,6 +120,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedComposerFailed => 'couldn’t send the post';
 
   @override
+  String get feedComposerHourlyLimit =>
+      'you’ve reached the hourly post limit. your draft is saved';
+
+  @override
+  String get feedComposerOriginalUnavailable =>
+      'the original post is unavailable';
+
+  @override
   String get feedComposerMediaBusy =>
       'photo processing is temporarily unavailable. try again later';
 

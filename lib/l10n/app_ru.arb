@@ -37,6 +37,8 @@
   "feedComposerSaved": "пост обновлён",
   "feedComposerQueued": "пост в очереди на отправку",
   "feedComposerFailed": "не удалось отправить пост",
+  "feedComposerHourlyLimit": "достигнут часовой лимит публикаций. черновик сохранён",
+  "feedComposerOriginalUnavailable": "оригинальная публикация недоступна",
   "feedComposerMediaBusy": "обработка фото временно недоступна. попробуйте снова позже",
   "feedComposerOpen": "открыть",
   "feedComposerDuplicate": "обычный репост уже есть. добавьте текст, чтобы создать цитату",

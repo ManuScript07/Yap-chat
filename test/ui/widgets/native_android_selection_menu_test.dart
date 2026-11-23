@@ -102,25 +102,65 @@ void main() {
           ),
         ),
       );
-      await _showToolbar(tester);
-      final items = calls.single.arguments['items'] as List;
+      final field = await _showToolbar(tester);
+      final payload = calls.single.arguments as Map;
+      final items = payload['items'] as List;
       final labels = items.map((item) => item['label']).toList();
       expect(items.where((item) => item.containsKey('style')), [
         for (final style in SelectionMenuLabelStyle.values)
           {'label': style.name, 'style': style.name},
       ]);
       expect(labels, isNot(contains('format')));
-      await _emit(
-        messenger,
-        'onAction',
-        labels.indexOf('bold'),
-        _styledChannel,
+      final requestId = payload['requestId'] as int;
+      final bold = labels.indexOf('bold');
+      await _emit(messenger, 'onMenuClosed', {
+        'requestId': requestId - 1,
+        'index': bold,
+      }, _styledChannel);
+      expect(selectedStyle, isNull);
+      final original = field.widget.controller.selection;
+      field.widget.controller.selection = TextSelection.collapsed(
+        offset: original.end,
       );
-      await _emit(messenger, 'onDismiss', null, _styledChannel);
+      await _emit(messenger, 'onMenuClosed', {
+        'requestId': requestId,
+        'index': bold,
+      }, _styledChannel);
       await tester.pumpAndSettle();
       expect(selectedStyle, SelectionMenuLabelStyle.bold);
+      expect(field.widget.controller.selection, original);
       expect(find.text('bold'), findsNothing);
       expect(find.byType(NativeAndroidSelectionMenu), findsNothing);
+
+      final clipboard = <String>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard.add((call.arguments as Map)['text'] as String);
+        }
+        if (call.method == 'Clipboard.hasStrings') return {'value': false};
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      expect(field.showToolbar(), isTrue);
+      await tester.pumpAndSettle();
+      final copyPayload =
+          calls.where((call) => call.method == 'showMenu').last.arguments
+              as Map;
+      final copyIndex = (copyPayload['items'] as List).indexWhere(
+        (item) => item['label'] == 'copy',
+      );
+      expect(copyIndex, isNonNegative);
+      field.widget.controller.selection = TextSelection.collapsed(
+        offset: original.end,
+      );
+      await _emit(messenger, 'onMenuClosed', {
+        'requestId': copyPayload['requestId'],
+        'index': copyIndex,
+      }, _styledChannel);
+      await tester.pumpAndSettle();
+      expect(clipboard, ['selected']);
     },
     skip: !const bool.fromEnvironment(
       'YAP_NATIVE_SELECTION_MENU',
@@ -132,7 +172,7 @@ void main() {
 Future<void> _emit(
   TestDefaultBinaryMessenger messenger,
   String name, [
-  int? value,
+  Object? value,
   MethodChannel channel = _channel,
 ]) async {
   final response = Completer<void>();
