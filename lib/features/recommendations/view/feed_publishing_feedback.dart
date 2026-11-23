@@ -69,6 +69,7 @@ class _FeedPublishingFeedbackState extends State<FeedPublishingFeedback> {
         'post_location_expired' => l10n.feedComposerLocationExpired,
         'post_location_clock_mismatch' =>
           l10n.feedComposerLocationClockMismatch,
+        'media_temporarily_busy' => l10n.feedComposerMediaBusy,
         'photo_reservation_expired' ||
         'photo_rejected' ||
         'photo_missing' => l10n.feedComposerPhotoRejected,

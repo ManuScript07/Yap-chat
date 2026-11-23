@@ -120,6 +120,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedComposerFailed => 'couldn’t send the post';
 
   @override
+  String get feedComposerMediaBusy =>
+      'photo processing is temporarily unavailable. try again later';
+
+  @override
   String get feedComposerOpen => 'open';
 
   @override

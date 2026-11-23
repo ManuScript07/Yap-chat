@@ -1,7 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 
@@ -27,9 +30,8 @@ void main() {
       );
 
       final first = open();
-      final jpg = await File(
-        '${directory.path}/selected.jpg',
-      ).writeAsBytes([255, 216, 255, 0, 0, 0, 0, 0, 0]);
+      final jpg = await File('${directory.path}/selected.jpg')
+          .writeAsBytes([255, 216, 255, 0, 0, 0, 0, 0, 0]);
       final photo = await first.stagePhoto(account, jpg);
       final draft = FeedSubmission(
         id: 'test-post',
@@ -135,11 +137,88 @@ void main() {
       expect(remote.sent, hasLength(1));
     },
   );
+
+  test(
+    'media capacity backoff keeps the same operation and staged file',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'feed-publisher-test',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final online = ValueNotifier<bool?>(false);
+      addTearDown(online.dispose);
+      final accounts = AccountSessionController(initialUserId: 'viewer');
+      final account = accounts.capture();
+      const bytes = [255, 216, 255, 0, 0, 0, 0, 0, 0];
+      final remote = _SubmissionRepository(
+        firstError: const PostgrestException(
+          message: 'media_temporarily_busy',
+          code: 'media_capacity_exceeded',
+          details: '{"retry_after_seconds":120}',
+        ),
+      );
+      var now = DateTime.utc(2026, 11, 23);
+      final readRetryClock = Completer<void>();
+      final publisher = FeedPostPublisher(
+        accounts: accounts,
+        repository: remote,
+        environment: 'local',
+        online: online,
+        supportDirectory: () async => directory,
+        now: () {
+          if (remote.sent.isNotEmpty && !readRetryClock.isCompleted) {
+            readRetryClock.complete();
+          }
+          return now;
+        },
+      );
+      addTearDown(publisher.dispose);
+
+      final selected = await File('${directory.path}/selected.jpg')
+          .writeAsBytes(bytes);
+      final photo = await publisher.stagePhoto(account, selected);
+      final draft = FeedSubmission(
+        id: 'backoff-post',
+        text: 'photo',
+        language: 'en',
+        photos: [photo],
+      );
+      await publisher.enqueue(account, draft);
+      online.value = true;
+      await readRetryClock.future.timeout(const Duration(seconds: 5));
+      final pending = await publisher.loadComposer(account, 'new');
+      expect(pending.pending?.operationId, draft.id);
+      final stagedDirectory = await publisher.directoryFor(account);
+      final manifest = jsonDecode(
+        await File('${stagedDirectory.path}/posts.json').readAsString(),
+      ) as Map;
+      final next = (manifest['jobs'] as List).single['next'] as String;
+      expect(DateTime.parse(next), now.add(const Duration(minutes: 2)));
+      expect(
+        await FeedPostPublisher.photoFile(stagedDirectory, photo).exists(),
+        isTrue,
+      );
+      expect(remote.sent, hasLength(1));
+
+      final result = publisher.deliveries.first.timeout(
+        const Duration(seconds: 5),
+      );
+      online.value = false;
+      now = now.add(const Duration(minutes: 2));
+      online.value = true;
+      final delivered = await result;
+      expect(delivered.post?.id, draft.id);
+      expect(delivered.operationId, draft.id);
+      expect(remote.sent.map((item) => item.id), [draft.id, draft.id]);
+      expect(remote.photoBytes, bytes);
+    },
+  );
 }
 
 class _SubmissionRepository implements IFeedSubmissionRepository {
-  _SubmissionRepository({this.fail});
+  _SubmissionRepository({this.fail, this.firstError});
   final String? fail;
+  final Exception? firstError;
   final sent = <FeedSubmission>[];
   final photoBytes = <int>[];
 
@@ -150,6 +229,7 @@ class _SubmissionRepository implements IFeedSubmissionRepository {
     AccountSessionSnapshot account,
   ) async {
     sent.add(submission);
+    if (sent.length == 1 && firstError != null) throw firstError!;
     if (fail case final code?) throw FeedSubmissionRejected(code);
     for (final photo in submission.photos) {
       photoBytes.addAll(await photoFile(photo).readAsBytes());

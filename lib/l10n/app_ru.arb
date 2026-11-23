@@ -37,6 +37,7 @@
   "feedComposerSaved": "пост обновлён",
   "feedComposerQueued": "пост в очереди на отправку",
   "feedComposerFailed": "не удалось отправить пост",
+  "feedComposerMediaBusy": "обработка фото временно недоступна. попробуйте снова позже",
   "feedComposerOpen": "открыть",
   "feedComposerDuplicate": "обычный репост уже есть. добавьте текст, чтобы создать цитату",
   "feedComposerLocationExpired": "геометка устарела. откройте черновик и обновите точку",

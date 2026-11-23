@@ -298,7 +298,12 @@ class FeedPostPublisher {
           : 'submission_failed';
       final rateLimited =
           error is PostgrestException &&
-          {'429', '42901', 'PT429'}.contains(error.code);
+          {
+            '429',
+            '42901',
+            'PT429',
+            'media_capacity_exceeded',
+          }.contains(error.code);
       retryable = rateLimited || _transient(error);
       final tries = job.attempts + 1;
       if (code == 'photo_reservation_expired' &&
@@ -315,13 +320,14 @@ class FeedPostPublisher {
           operationId: job.data.id,
           rateLimited: rateLimited,
         );
+        final serverDelay = _mediaRetryDelay(error);
         next = _PublishJob(
           job.data,
           operationId: job.operationId,
           attempts: tries,
           renewals: job.renewals,
           polls: job.polls,
-          next: _now().add(delay),
+          next: _now().add(serverDelay > delay ? serverDelay : delay),
         );
       } else {
         failure = code;
@@ -362,6 +368,27 @@ class FeedPostPublisher {
         retryable: retryable,
       ));
     }
+  }
+
+  static Duration _mediaRetryDelay(Object error) {
+    if (error is! PostgrestException ||
+        error.code != 'media_capacity_exceeded') {
+      return Duration.zero;
+    }
+    Object? details = error.details;
+    if (details is String) {
+      try {
+        details = jsonDecode(details);
+      } on FormatException {
+        return Duration.zero;
+      }
+    }
+    return switch (details) {
+      {'retry_after_seconds': final int seconds}
+          when seconds > 0 && seconds <= 300 =>
+        Duration(seconds: seconds),
+      _ => Duration.zero,
+    };
   }
 
   static bool _transient(Object error) => switch (error) {

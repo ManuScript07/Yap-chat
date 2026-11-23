@@ -120,6 +120,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedComposerFailed => 'не удалось отправить пост';
 
   @override
+  String get feedComposerMediaBusy =>
+      'обработка фото временно недоступна. попробуйте снова позже';
+
+  @override
   String get feedComposerOpen => 'открыть';
 
   @override

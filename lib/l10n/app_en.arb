@@ -37,6 +37,7 @@
   "feedComposerSaved": "post updated",
   "feedComposerQueued": "post queued",
   "feedComposerFailed": "couldn’t send the post",
+  "feedComposerMediaBusy": "photo processing is temporarily unavailable. try again later",
   "feedComposerOpen": "open",
   "feedComposerDuplicate": "you’ve already reposted this. add text to quote it",
   "feedComposerLocationExpired": "location expired. reopen the draft and update it",

@@ -314,6 +314,12 @@ abstract class AppLocalizations {
   /// **'не удалось отправить пост'**
   String get feedComposerFailed;
 
+  /// No description provided for @feedComposerMediaBusy.
+  ///
+  /// In ru, this message translates to:
+  /// **'обработка фото временно недоступна. попробуйте снова позже'**
+  String get feedComposerMediaBusy;
+
   /// No description provided for @feedComposerOpen.
   ///
   /// In ru, this message translates to:
