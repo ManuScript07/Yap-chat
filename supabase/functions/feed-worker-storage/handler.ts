@@ -1,0 +1,190 @@
+import { timingSafeEqual } from 'node:crypto';
+
+const maxPhotoBytes = 5 * 1024 * 1024;
+const uuidPattern = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const uuid = new RegExp(`^${uuidPattern}$`);
+const sourcePath = new RegExp(`^(?:${uuidPattern}/){3}source$`);
+const derivativePath = new RegExp(`^(?:${uuidPattern}/){4}(?:image|thumbnail)\\.jpg$`);
+const methods = new Map([
+  ['source', 'GET'],
+  ['vision', 'GET'],
+  ['image', 'PUT'],
+  ['thumbnail', 'PUT'],
+  ['cleanup', 'DELETE'],
+]);
+const noCache = { 'cache-control': 'no-store' };
+const keyPattern = /^[0-9a-f]{64}$/;
+
+class BodyTooLarge extends Error {}
+
+async function readBounded(stream: ReadableStream<Uint8Array> | null) {
+  if (!stream) return new Uint8Array();
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > maxPhotoBytes) {
+        await reader.cancel();
+        throw new BodyTooLarge();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
+export function feedWorkerStorage(
+  origin: string,
+  serviceKey: string,
+  workerKeys: { media: string; vision: string },
+) {
+  if (!keyPattern.test(workerKeys.media) || !keyPattern.test(workerKeys.vision) ||
+    workerKeys.media === workerKeys.vision) {
+    throw new Error('Expected distinct Storage gateway keys for media and vision');
+  }
+  const encoder = new TextEncoder();
+  const mediaKey = encoder.encode(workerKeys.media);
+  const visionKey = encoder.encode(workerKeys.vision);
+  const headers = { apikey: serviceKey, authorization: `Bearer ${serviceKey}` };
+  function resolve(operation: string, lease: string | null, photo: string | null, signal: AbortSignal) {
+    return fetch(`${origin}/rest/v1/rpc/resolve_feed_worker_storage`, {
+      redirect: 'error',
+      signal,
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requested_operation: operation, requested_lease: lease, requested_photo: photo,
+      }),
+    });
+  }
+
+  return async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const route = /^\/(?:functions\/v1\/)?feed-worker-storage\/([a-z]+)(?:\/([0-9a-f-]+))?$/.exec(url.pathname);
+    const [, operation, photo] = route ?? [];
+    const readyWorker = /^\/(?:functions\/v1\/)?feed-worker-storage\/ready\/(media|vision)$/.exec(url.pathname)?.[1];
+    const workerKey = request.headers.get('x-feed-worker-key');
+    const expectedKey = (readyWorker ?? operation) === 'vision' ? visionKey : mediaKey;
+    const authorized = workerKey && keyPattern.test(workerKey) &&
+      timingSafeEqual(encoder.encode(workerKey), expectedKey);
+    if (readyWorker && request.method === 'GET' && !url.search) {
+      if (!authorized) return new Response(null, { status: 403, headers: noCache });
+      try {
+        const result = await resolve('ready', null, null,
+          AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]));
+        await result.body?.cancel();
+        return new Response(null, { status: result.ok ? 204 : 502, headers: noCache });
+      } catch {
+        return new Response(null, { status: 502, headers: noCache });
+      }
+    }
+    const lease = request.headers.get('x-feed-lease');
+    if (!lease || !uuid.test(lease) || !methods.has(operation) ||
+      (operation === 'cleanup' ? photo !== undefined : !uuid.test(photo ?? '')) ||
+      url.search) {
+      return new Response(null, { status: 404, headers: noCache });
+    }
+    if (methods.get(operation) !== request.method) {
+      return new Response(null, { status: 405, headers: noCache });
+    }
+    if (!authorized) {
+      return new Response(null, { status: 403, headers: noCache });
+    }
+    if (request.method === 'PUT' && request.headers.get('content-type') !== 'image/jpeg') {
+      return new Response(null, { status: 415, headers: noCache });
+    }
+    if (Number(request.headers.get('content-length')) > maxPhotoBytes) {
+      return new Response(null, { status: 413, headers: noCache });
+    }
+
+    try {
+      // Read a bounded upload first so a slow request cannot hold an expired
+      // lease between authorization and forwarding its bytes to Storage.
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
+      let upload: Uint8Array<ArrayBuffer> | null = null;
+      if (request.method === 'PUT' && request.body) {
+        const bounded = new TransformStream<Uint8Array, Uint8Array>();
+        void request.body.pipeTo(bounded.writable, { signal }).catch(() => {});
+        upload = await readBounded(bounded.readable);
+      }
+      if (request.method === 'PUT' && !upload?.length) {
+        return new Response(null, { status: 400, headers: noCache });
+      }
+      const upstream: RequestInit = {
+        redirect: 'error',
+        signal,
+      };
+      const result = await resolve(operation, lease, photo ?? null, signal);
+      if (!result.ok) {
+        await result.body?.cancel();
+        return new Response(null, { status: 502, headers: noCache });
+      }
+      const target: { bucket: string; path: string } | null = await result.json();
+      if (!target) return new Response(null, { status: 404, headers: noCache });
+      const validPath = target.bucket === 'feed-uploads' && sourcePath.test(target.path) ||
+        target.bucket === 'feed-media' && derivativePath.test(target.path);
+      if (!validPath) {
+        return new Response(null, { status: 502, headers: noCache });
+      }
+      const objectUrl = `${origin}/storage/v1/object`;
+      if (operation === 'cleanup') {
+        const response = await fetch(`${objectUrl}/${target.bucket}`, {
+          ...upstream,
+          method: 'DELETE',
+          headers: { ...headers, 'content-type': 'application/json' },
+          body: JSON.stringify({ prefixes: [target.path] }),
+        });
+        await response.body?.cancel();
+        return new Response(null, { status: response.ok ? 204 : 502, headers: noCache });
+      }
+      if (upload) {
+        const response = await fetch(`${objectUrl}/${target.bucket}/${target.path}`, {
+          ...upstream,
+          method: 'POST',
+          headers: { ...headers, 'content-type': 'image/jpeg', 'x-upsert': 'false' },
+          body: upload,
+        });
+        // Existing worker completion verifies the derivative metadata separately.
+        let conflict = response.status === 409;
+        if (response.status === 400) {
+          const failure = await response.json();
+          conflict = failure.code === 'ResourceAlreadyExists' || failure.error === 'Duplicate';
+        } else {
+          await response.body?.cancel();
+        }
+        return new Response(null, {
+          status: response.ok ? 201 : conflict ? 409 : 502,
+          headers: noCache,
+        });
+      }
+      const response = await fetch(`${objectUrl}/authenticated/${target.bucket}/${target.path}`, {
+        ...upstream, headers,
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return new Response(null, { status: 502, headers: noCache });
+      }
+      const data = await readBounded(response.body);
+      return new Response(data, {
+        headers: { ...noCache, 'content-type': 'application/octet-stream' },
+      });
+    } catch (error) {
+      return new Response(null, {
+        status: error instanceof BodyTooLarge && request.method === 'PUT' ? 413 : 502,
+        headers: noCache,
+      });
+    }
+  };
+}
