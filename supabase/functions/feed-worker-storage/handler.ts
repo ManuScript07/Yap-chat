@@ -17,7 +17,7 @@ const keyPattern = /^[0-9a-f]{64}$/;
 
 class BodyTooLarge extends Error {}
 
-async function readBounded(stream: ReadableStream<Uint8Array> | null) {
+async function readBounded(stream: ReadableStream<Uint8Array> | null, limit = maxPhotoBytes) {
   if (!stream) return new Uint8Array();
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
@@ -27,7 +27,7 @@ async function readBounded(stream: ReadableStream<Uint8Array> | null) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > maxPhotoBytes) {
+      if (size > limit) {
         await reader.cancel();
         throw new BodyTooLarge();
       }
@@ -45,6 +45,13 @@ async function readBounded(stream: ReadableStream<Uint8Array> | null) {
   return bytes;
 }
 
+function readRequest(request: Request, signal: AbortSignal, limit = maxPhotoBytes) {
+  if (!request.body) return readBounded(null);
+  const bounded = new TransformStream<Uint8Array, Uint8Array>();
+  void request.body.pipeTo(bounded.writable, { signal }).catch(() => {});
+  return readBounded(bounded.readable, limit);
+}
+
 export function feedWorkerStorage(
   origin: string,
   serviceKey: string,
@@ -58,16 +65,50 @@ export function feedWorkerStorage(
   const mediaKey = encoder.encode(workerKeys.media);
   const visionKey = encoder.encode(workerKeys.vision);
   const headers = { apikey: serviceKey, authorization: `Bearer ${serviceKey}` };
-  function resolve(operation: string, lease: string | null, photo: string | null, signal: AbortSignal) {
-    return fetch(`${origin}/rest/v1/rpc/resolve_feed_worker_storage`, {
+  function rpc(name: string, args: object, signal: AbortSignal) {
+    return fetch(`${origin}/rest/v1/rpc/${name}`, {
       redirect: 'error',
       signal,
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        requested_operation: operation, requested_lease: lease, requested_photo: photo,
-      }),
+      body: JSON.stringify(args),
     });
+  }
+
+  function resolve(operation: string, lease: string | null, photo: string | null, signal: AbortSignal) {
+    return rpc('resolve_feed_worker_storage', {
+      requested_operation: operation, requested_lease: lease, requested_photo: photo,
+    }, signal);
+  }
+
+  async function operateVisionQueue(request: Request, action: string) {
+    const limit = 32 * 1024;
+    if (Number(request.headers.get('content-length')) > limit) {
+      return new Response(null, { status: 413, headers: noCache });
+    }
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
+    let input: unknown;
+    try {
+      const body = await readRequest(request, signal, limit);
+      input = body.length ? JSON.parse(new TextDecoder().decode(body)) : {};
+    } catch (error) {
+      return new Response(null, { status: error instanceof BodyTooLarge ? 413 : 400, headers: noCache });
+    }
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      return new Response(null, { status: 400, headers: noCache });
+    }
+    try {
+      const result = await rpc('feed_vision_worker_operation', { ...input, requested_action: action }, signal);
+      if (!result.ok) {
+        await result.body?.cancel();
+        return new Response(null, { status: result.status === 400 ? 400 : 502, headers: noCache });
+      }
+      return new Response(result.body, {
+        headers: { ...noCache, 'content-type': 'application/json' },
+      });
+    } catch {
+      return new Response(null, { status: 502, headers: noCache });
+    }
   }
 
   return async (request: Request): Promise<Response> => {
@@ -75,10 +116,16 @@ export function feedWorkerStorage(
     const route = /^\/(?:functions\/v1\/)?feed-worker-storage\/([a-z]+)(?:\/([0-9a-f-]+))?$/.exec(url.pathname);
     const [, operation, photo] = route ?? [];
     const readyWorker = /^\/(?:functions\/v1\/)?feed-worker-storage\/ready\/(media|vision)$/.exec(url.pathname)?.[1];
+    const visionAction = /^\/(?:functions\/v1\/)?feed-worker-storage\/queue\/vision\/(contract|claim|complete|retry|maintenance)$/.exec(url.pathname)?.[1];
     const workerKey = request.headers.get('x-feed-worker-key');
-    const expectedKey = (readyWorker ?? operation) === 'vision' ? visionKey : mediaKey;
+    const expectedKey = visionAction || (readyWorker ?? operation) === 'vision' ? visionKey : mediaKey;
     const authorized = workerKey && keyPattern.test(workerKey) &&
       timingSafeEqual(encoder.encode(workerKey), expectedKey);
+    if (visionAction && !url.search) {
+      if (request.method !== 'POST') return new Response(null, { status: 405, headers: noCache });
+      if (!authorized) return new Response(null, { status: 403, headers: noCache });
+      return operateVisionQueue(request, visionAction);
+    }
     if (readyWorker && request.method === 'GET' && !url.search) {
       if (!authorized) return new Response(null, { status: 403, headers: noCache });
       try {
@@ -113,12 +160,7 @@ export function feedWorkerStorage(
       // Read a bounded upload first so a slow request cannot hold an expired
       // lease between authorization and forwarding its bytes to Storage.
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
-      let upload: Uint8Array<ArrayBuffer> | null = null;
-      if (request.method === 'PUT' && request.body) {
-        const bounded = new TransformStream<Uint8Array, Uint8Array>();
-        void request.body.pipeTo(bounded.writable, { signal }).catch(() => {});
-        upload = await readBounded(bounded.readable);
-      }
+      const upload = request.method === 'PUT' ? await readRequest(request, signal) : null;
       if (request.method === 'PUT' && !upload?.length) {
         return new Response(null, { status: 400, headers: noCache });
       }

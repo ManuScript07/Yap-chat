@@ -20,7 +20,6 @@ const owner = randomUUID();
 const post = randomUUID();
 const photo = randomUUID();
 const lease = randomUUID();
-const visionLease = randomUUID();
 const cleanupLease = randomUUID();
 const wrongLease = randomUUID();
 const path = `${owner}/${post}/${photo}/${lease}`;
@@ -115,6 +114,8 @@ try {
     requested_operation: 'source', requested_lease: lease, requested_photo: photo,
   });
   assert.equal(denied.status, 403);
+  const deniedQueue = await rpc('feed_vision_worker_operation', { requested_action: 'contract' });
+  assert.equal(deniedQueue.status, 403);
   await request('source', photo, lease, 403, 'GET', undefined, '');
   await request('source', photo, lease, 403, 'GET', undefined, workerKeys.vision);
   await request('source', photo, wrongLease, 404);
@@ -142,12 +143,33 @@ try {
 
   sql("select recsys.set_vision_rollout('shadow');");
   assert.equal((await rpc('publish_feed_post', { requested_id: post, requested_photos: [photo] })).status, 200);
-  assert.equal(sql(`select recsys.claim_vision_photo('${visionLease}')->>'id';`), photo);
-  await request('vision', photo, visionLease, 403, 'GET', undefined, workerKeys.media);
-  await request('source', photo, visionLease, 404);
-  assert.deepEqual(Buffer.from(await (await request('vision', photo, visionLease, 200)).arrayBuffer()), sample);
+  const queue = (action, body = {}, status = 200, workerKey = workerKeys.vision) =>
+    request('queue/vision/' + action, null, '', status, 'POST', JSON.stringify(body), workerKey);
+  await queue('contract', {}, 403, workerKeys.media);
+  await queue('unsupported', {}, 404);
+  await queue('complete', { oversized: 'x'.repeat(32768) }, 413);
+  const contract = await (await queue('contract', { requested_action: 'claim' })).json();
+  assert.equal(contract.dimension, 768);
+  const firstJob = await (await queue('claim')).json();
+  assert.equal(firstJob.id, photo);
+  assert.equal(firstJob.space, contract.space);
+  await request('vision', photo, firstJob.lease, 403, 'GET', undefined, workerKeys.media);
+  await request('source', photo, firstJob.lease, 404);
+  assert.deepEqual(Buffer.from(await (await request('vision', photo, firstJob.lease, 200)).arrayBuffer()), sample);
+  const result = {
+    requested_photo: photo, requested_sha: hash, requested_space: contract.space,
+    requested_vector: JSON.stringify([1, ...new Array(767).fill(0)]),
+  };
+  assert.equal(await (await queue('complete', { ...result, requested_lease: wrongLease })).json(), false);
+  await queue('retry', { requested_photo: photo, requested_lease: firstJob.lease, requested_terminal: false });
+  await request('vision', photo, firstJob.lease, 404);
+  sql(`update recsys.vision_jobs set available_at = now() where photo_id = '${photo}';`);
+  const secondJob = await (await queue('claim')).json();
+  assert.notEqual(secondJob.lease, firstJob.lease);
   sql(`update feed.posts set audience = 'friends' where id = '${post}';`);
-  await request('vision', photo, visionLease, 404);
+  await request('vision', photo, secondJob.lease, 404);
+  assert.equal(await (await queue('complete', { ...result, requested_lease: secondJob.lease })).json(), false);
+  assert.equal(await (await queue('maintenance')).json(), 0);
 
   sql(`update media.cleanup_jobs set lease = '${cleanupLease}', locked_until = now() + interval '1 minute'
        where bucket = 'feed-uploads' and path = (select source_path from feed.photo_uploads where id = '${photo}');`);
