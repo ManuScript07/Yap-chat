@@ -10,6 +10,7 @@ declare
     pilot_viewer uuid := gen_random_uuid();
     fixture_post uuid := gen_random_uuid();
     fixture_photo uuid := gen_random_uuid();
+    unfenced_post uuid := gen_random_uuid();
     fixture_snapshot uuid := gen_random_uuid();
     session_id uuid := gen_random_uuid();
     new_session uuid := gen_random_uuid();
@@ -24,6 +25,7 @@ declare
     settings jsonb;
     generation bigint;
     page jsonb;
+    mixed_result jsonb;
 begin
     if exists (
         select 1 from pg_roles where rolname in ('anon', 'authenticated', 'service_role',
@@ -127,14 +129,47 @@ begin
         array_prepend(1,array_fill(0,array[767]))::extensions.vector) then
         raise exception 'The resumed photo job could not complete';
     end if;
-    if not recsys.publish_vision_recommendations(viewer,new_refresh,jsonb_build_object(
+    update feed.posts set text = 'Caption with a photo', version = 2 where id = fixture_post;
+    insert into feed.posts(id,author_id,text,audience,language,creation_request,version)
+    values (unfenced_post,author,'Unfenced caption','public','en','[]',2);
+    mixed_result := jsonb_build_object(
         'epoch',1,'revision',1,'at',statement_timestamp(),'needs_embeddings',false,
         'feature_version',contract->>'feature_version','policy_version',contract->>'policy_version',
         'embedding_space',contract->>'embedding_space','profile','[]'::jsonb,'evidence','[]'::jsonb,
+        'vision_mixed',true,
         'vision_fence',jsonb_build_array(jsonb_build_object('photo_id',fixture_photo,'sha',repeat('a',64))),
-        'items',jsonb_build_array(jsonb_build_object('post_id',fixture_post,'post_version',1,'score',0.5,
+        'items',jsonb_build_array(jsonb_build_object('post_id',fixture_post,'post_version',2,'score',0.5,
             'features','[]'::jsonb,'reasons',array['similar_photos'],'sources',array['vision']))
-    )) then
+    );
+    begin
+        perform recsys.publish_vision_recommendations(viewer,new_refresh,mixed_result - 'vision_mixed');
+        raise exception 'Legacy visual publication accepted a post with text';
+    exception when serialization_failure then
+        if sqlerrm <> 'vision_candidate_changed' then raise; end if;
+    end;
+    begin
+        perform recsys.publish_vision_recommendations(viewer,new_refresh,
+            jsonb_set(mixed_result, '{items,0,post_id}', to_jsonb(unfenced_post)));
+        raise exception 'A mixed candidate could use another post to prove its photo source';
+    exception when serialization_failure then
+        if sqlerrm <> 'vision_candidate_changed' then raise; end if;
+    end;
+    begin
+        perform recsys.publish_vision_recommendations(viewer,new_refresh,
+            jsonb_set(mixed_result, '{items,0,post_version}', '1'::jsonb));
+        raise exception 'Publication accepted a stale caption version';
+    exception when serialization_failure then
+        if sqlerrm <> 'vision_candidate_changed' then raise; end if;
+    end;
+    update feed.posts set audience = 'friends' where id = fixture_post;
+    begin
+        perform recsys.publish_vision_recommendations(viewer,new_refresh,mixed_result);
+        raise exception 'Publication accepted a source that became friends-only';
+    exception when serialization_failure then
+        if sqlerrm <> 'vision_source_changed' then raise; end if;
+    end;
+    update feed.posts set audience = 'public' where id = fixture_post;
+    if not recsys.publish_vision_recommendations(viewer,new_refresh,mixed_result) then
         raise exception 'Global mode could not publish a visual result for a non-pilot viewer';
     end if;
     set local role authenticated;
