@@ -19,13 +19,13 @@ const gatewayPath = '/functions/v1/feed-worker-storage';
 const owner = randomUUID();
 const post = randomUUID();
 const photo = randomUUID();
-const lease = randomUUID();
-const cleanupLease = randomUUID();
+const mediaWorker = randomUUID();
 const wrongLease = randomUUID();
-const path = `${owner}/${post}/${photo}/${lease}`;
 const sample = Buffer.from([255, 216, 255, 217]);
 const source = Buffer.alloc(5 * 1024 * 1024, sample);
 let sourcePath;
+let lease;
+let preparedPaths = [];
 
 function sql(query) {
   const result = spawnSync('docker', [
@@ -68,6 +68,9 @@ async function request(operation, id, leaseHeader, status, method = 'GET', data,
   return response;
 }
 
+const mediaQueue = (action, body = {}, status = 200, workerKey = workerKeys.media) =>
+  request('queue/media/' + action, null, '', status, 'POST', JSON.stringify(body), workerKey);
+
 async function compareReadTimes() {
   const mediaToken = token('yap_feed_media_worker');
   const elapsed = { direct: [], gateway: [] };
@@ -108,7 +111,24 @@ try {
     body: source,
   })).status, 200);
   assert.equal((await rpc('confirm_feed_photo', { requested_photo: photo })).status, 200);
-  assert.equal(sql(`select media.claim_photo('${lease}')->>'id';`), photo);
+  assert.equal((await rpc('feed_media_worker_operation', { requested_action: 'claim' })).status, 403);
+  await mediaQueue('contract', {}, 403, workerKeys.vision);
+  await mediaQueue('claim', { requested_worker: mediaWorker }, 400);
+  await mediaQueue('complete', { oversized: 'x'.repeat(2048) }, 413);
+  assert.equal(await (await mediaQueue('register', {
+    requested_worker: mediaWorker, requested_concurrency: 1,
+  })).json(), true);
+  assert.equal(await (await mediaQueue('heartbeat', { requested_worker: mediaWorker })).json(), true);
+  const initial = await (await mediaQueue('claim', { requested_worker: mediaWorker })).json();
+  assert.equal(initial.photo.id, photo);
+  await mediaQueue('fail', { requested_photo: photo, requested_lease: initial.photo.lease, requested_flag: false });
+  await request('source', photo, initial.photo.lease, 404);
+  sql(`update feed.photo_uploads set available_at = now() where id = '${photo}';`);
+  const recovered = await (await mediaQueue('claim', { requested_worker: mediaWorker })).json();
+  assert.equal(recovered.photo.id, photo);
+  assert.notEqual(recovered.photo.lease, initial.photo.lease);
+  lease = recovered.photo.lease;
+  preparedPaths = [recovered.photo.image_path, recovered.photo.thumbnail_path];
 
   const denied = await rpc('resolve_feed_worker_storage', {
     requested_operation: 'source', requested_lease: lease, requested_photo: photo,
@@ -136,8 +156,13 @@ try {
   await request('image', photo, wrongLease, 404, 'PUT', sample);
   await request('image', photo, lease, 409, 'PUT', Buffer.concat([sample, Buffer.from([1])]));
   const hash = createHash('sha256').update(sample).digest('hex');
-  assert.equal(sql(`select media.complete_photo('${photo}','${lease}',
-    '{"width":1,"height":1,"image_bytes":${sample.length},"thumbnail_bytes":${sample.length},"sha256":"${hash}"}');`), 't');
+  const prepared = {
+    requested_photo: photo, requested_lease: lease,
+    requested_result: { width: 1, height: 1, image_bytes: sample.length, thumbnail_bytes: sample.length, sha256: hash },
+  };
+  assert.equal(await (await mediaQueue('complete', { ...prepared, requested_lease: initial.photo.lease })).json(), false);
+  assert.equal(await (await mediaQueue('complete', prepared)).json(), true);
+  assert.equal(await (await mediaQueue('complete', prepared)).json(), false);
   await request('image', photo, lease, 404, 'PUT', sample);
   await request('source', photo, lease, 404);
 
@@ -171,17 +196,22 @@ try {
   assert.equal(await (await queue('complete', { ...result, requested_lease: secondJob.lease })).json(), false);
   assert.equal(await (await queue('maintenance')).json(), 0);
 
-  sql(`update media.cleanup_jobs set lease = '${cleanupLease}', locked_until = now() + interval '1 minute'
-       where bucket = 'feed-uploads' and path = (select source_path from feed.photo_uploads where id = '${photo}');`);
+  const claimed = await (await mediaQueue('claim', {
+    requested_worker: mediaWorker, requested_cleanup_first: true,
+  })).json();
+  assert.equal(claimed.cleanup.path, sourcePath);
+  const cleanupLease = claimed.cleanup.lease;
   await request('cleanup', null, wrongLease, 404, 'DELETE');
+  assert.equal(await (await mediaQueue('cleanup', { requested_lease: wrongLease, requested_flag: true })).json(), false);
   await request('cleanup', null, cleanupLease, 204, 'DELETE');
-  assert.equal(sql(`select media.complete_cleanup('feed-uploads',
-    (select source_path from feed.photo_uploads where id = '${photo}'),'${cleanupLease}',true);`), 't');
+  assert.equal(await (await mediaQueue('cleanup', { requested_lease: cleanupLease, requested_flag: true })).json(), true);
   await request('cleanup', null, cleanupLease, 404, 'DELETE');
+  await mediaQueue('unregister', { requested_worker: mediaWorker });
+  await mediaQueue('claim', { requested_worker: mediaWorker }, 400);
   console.log('real Storage transfers, authorization and lease revocation passed');
 } finally {
   sql("select recsys.set_vision_rollout('off');");
-  for (const [bucket, prefixes] of [['feed-media', [`${path}/image.jpg`, `${path}/thumbnail.jpg`]],
+  for (const [bucket, prefixes] of [['feed-media', preparedPaths],
     ['feed-uploads', sourcePath ? [sourcePath] : []]]) {
     if (!prefixes.length) continue;
     await fetch(`${origin}/storage/v1/object/${bucket}`, {
@@ -189,6 +219,7 @@ try {
       body: JSON.stringify({ prefixes }),
     });
   }
-  sql(`delete from auth.users where id = '${owner}';
+  sql(`delete from media.workers where id = '${mediaWorker}';
+       delete from auth.users where id = '${owner}';
        delete from media.cleanup_jobs where starts_with(path, '${owner}/');`);
 }

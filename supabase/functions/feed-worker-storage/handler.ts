@@ -14,6 +14,16 @@ const methods = new Map([
 ]);
 const noCache = { 'cache-control': 'no-store' };
 const keyPattern = /^[0-9a-f]{64}$/;
+const queueRPCs = {
+  media: 'feed_media_worker_operation',
+  vision: 'feed_vision_worker_operation',
+};
+const queueActions = {
+  media: new Set(['contract', 'register', 'heartbeat', 'unregister', 'claim', 'complete',
+    'fail', 'cleanup', 'maintenance', 'snapshot']),
+  vision: new Set(['contract', 'claim', 'complete', 'retry', 'maintenance']),
+};
+type Worker = keyof typeof queueRPCs;
 
 class BodyTooLarge extends Error {}
 
@@ -81,8 +91,8 @@ export function feedWorkerStorage(
     }, signal);
   }
 
-  async function operateVisionQueue(request: Request, action: string) {
-    const limit = 32 * 1024;
+  async function operateQueue(request: Request, worker: Worker, action: string) {
+    const limit = worker === 'vision' ? 32 * 1024 : 2048;
     if (Number(request.headers.get('content-length')) > limit) {
       return new Response(null, { status: 413, headers: noCache });
     }
@@ -98,7 +108,7 @@ export function feedWorkerStorage(
       return new Response(null, { status: 400, headers: noCache });
     }
     try {
-      const result = await rpc('feed_vision_worker_operation', { ...input, requested_action: action }, signal);
+      const result = await rpc(queueRPCs[worker], { ...input, requested_action: action }, signal);
       if (!result.ok) {
         await result.body?.cancel();
         return new Response(null, { status: result.status === 400 ? 400 : 502, headers: noCache });
@@ -115,24 +125,29 @@ export function feedWorkerStorage(
     const url = new URL(request.url);
     const route = /^\/(?:functions\/v1\/)?feed-worker-storage\/([a-z]+)(?:\/([0-9a-f-]+))?$/.exec(url.pathname);
     const [, operation, photo] = route ?? [];
-    const readyWorker = /^\/(?:functions\/v1\/)?feed-worker-storage\/ready\/(media|vision)$/.exec(url.pathname)?.[1];
-    const visionAction = /^\/(?:functions\/v1\/)?feed-worker-storage\/queue\/vision\/(contract|claim|complete|retry|maintenance)$/.exec(url.pathname)?.[1];
+    const readyWorker = /^\/(?:functions\/v1\/)?feed-worker-storage\/ready\/(media|vision)$/.exec(url.pathname)?.[1] as Worker | undefined;
+    const queueRoute = /^\/(?:functions\/v1\/)?feed-worker-storage\/queue\/(media|vision)\/([a-z]+)$/.exec(url.pathname);
+    const queueWorker = queueRoute?.[1] as Worker | undefined;
+    const action = queueRoute?.[2];
     const workerKey = request.headers.get('x-feed-worker-key');
-    const expectedKey = visionAction || (readyWorker ?? operation) === 'vision' ? visionKey : mediaKey;
+    const expectedKey = (queueWorker ?? readyWorker ?? operation) === 'vision' ? visionKey : mediaKey;
     const authorized = workerKey && keyPattern.test(workerKey) &&
       timingSafeEqual(encoder.encode(workerKey), expectedKey);
-    if (visionAction && !url.search) {
+    if (queueWorker && action && queueActions[queueWorker].has(action) && !url.search) {
       if (request.method !== 'POST') return new Response(null, { status: 405, headers: noCache });
       if (!authorized) return new Response(null, { status: 403, headers: noCache });
-      return operateVisionQueue(request, visionAction);
+      return operateQueue(request, queueWorker, action);
     }
     if (readyWorker && request.method === 'GET' && !url.search) {
       if (!authorized) return new Response(null, { status: 403, headers: noCache });
       try {
-        const result = await resolve('ready', null, null,
-          AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]));
-        await result.body?.cancel();
-        return new Response(null, { status: result.ok ? 204 : 502, headers: noCache });
+        const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]);
+        const results = await Promise.all([
+          resolve('ready', null, null, signal),
+          rpc(queueRPCs[readyWorker], { requested_action: 'contract' }, signal),
+        ]);
+        await Promise.all(results.map((result) => result.body?.cancel()));
+        return new Response(null, { status: results.every((result) => result.ok) ? 204 : 502, headers: noCache });
       } catch {
         return new Response(null, { status: 502, headers: noCache });
       }
