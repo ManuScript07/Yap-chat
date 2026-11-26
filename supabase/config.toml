@@ -382,7 +382,7 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.feed-worker-storage]
-verify_jwt = false
+verify_jwt = true
 
 [edge_runtime]
 enabled = true
