@@ -242,7 +242,15 @@ export function feedWorkerStorage(
         ...upstream, headers,
       });
       if (!response.ok) {
-        await response.body?.cancel();
+        if (operation === 'vision' && (response.status === 400 || response.status === 404)) {
+          const bytes = await readBounded(response.body, 4096);
+          const failure = JSON.parse(new TextDecoder().decode(bytes));
+          if (failure?.code === 'NoSuchKey') {
+            return new Response(null, { status: 410, headers: noCache });
+          }
+        } else {
+          await response.body?.cancel();
+        }
         return new Response(null, { status: 502, headers: noCache });
       }
       const data = await readBounded(response.body);

@@ -211,6 +211,32 @@ try {
   assert.equal(await (await queue('complete', { ...result, requested_lease: secondJob.lease })).json(), false);
   assert.equal(await (await queue('maintenance')).json(), 0);
 
+  sql(`update feed.posts set audience = 'public' where id = '${post}';
+       insert into recsys.vision_jobs(photo_id, source_sha, space)
+       select '${photo}', '${hash}', space from recsys.vision_settings;
+       update recsys.vision_claim_limits set next_claim_at = '-infinity' where singleton;`);
+  const missingJob = await (await queue('claim')).json();
+  assert.equal(missingJob.id, photo);
+  const removed = await fetch(`${origin}/storage/v1/object/feed-media`, {
+    method: 'DELETE', headers: { apikey: key, authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ prefixes: [recovered.photo.image_path] }),
+  });
+  assert.ok(removed.ok);
+  await removed.arrayBuffer();
+
+  await request('vision', photo, missingJob.lease, 403, 'GET', undefined, workerKeys.media);
+  await request('vision', photo, wrongLease, 404);
+  await request('vision', photo, missingJob.lease, 410);
+  assert.equal(await (await queue('complete', { ...result, requested_lease: missingJob.lease })).json(), false);
+  await request('vision', photo, missingJob.lease, 404);
+  sql(`do $$ begin
+    if not exists (select 1 from recsys.vision_jobs where photo_id = '${photo}' and failed_at is not null and lease is null)
+       or exists (select 1 from recsys.vision_embeddings where photo_id = '${photo}')
+       or not exists (select 1 from feed.posts where id = '${post}' and deleted_at is null) then
+        raise exception 'A deleted derivative retained a lease or affected its surviving post';
+    end if;
+  end $$;`);
+
   const claimed = await (await mediaQueue('claim', {
     requested_worker: mediaWorker, requested_cleanup_first: true,
   })).json();

@@ -70,6 +70,7 @@ begin
         state,image_path,thumbnail_path,width,height,image_bytes,thumbnail_bytes,sha256)
     values (fixture_photo,fixture_post,0,0,256,'image/jpeg',fixture_photo||'/source',
         'ready',fixture_photo||'/image.jpg',fixture_photo||'/thumbnail.jpg',100,100,256,128,repeat('a',64));
+    insert into storage.objects(bucket_id,name) values ('feed-media',fixture_photo||'/image.jpg');
     update feed.photo_uploads set state = 'attached' where id = fixture_photo;
     if recsys.claim_vision_photo(photo_lease)->>'id' is distinct from fixture_photo::text then
         raise exception 'Enabled processing did not claim the fixture photo';
