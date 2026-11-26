@@ -384,8 +384,10 @@ class _LocalPhoneNumberFormatter extends TextInputFormatter {
     TextEditingValue newValue,
   ) {
     final rawText = newValue.text;
-    final selectionEnd =
-        newValue.selection.extentOffset.clamp(0, rawText.length) as int;
+    final selectionEnd = newValue.selection.extentOffset.clamp(
+      0,
+      rawText.length,
+    );
     var digits = _digitsOnly(rawText);
     var digitsBeforeSelection = _digitsOnly(
       rawText.substring(0, selectionEnd),
@@ -399,9 +401,11 @@ class _LocalPhoneNumberFormatter extends TextInputFormatter {
         ? digits.substring(callingCode.length)
         : digits;
     final nationalDigitsBeforeSelection = hasCallingCode
-        ? (digitsBeforeSelection - callingCode.length)
-              .clamp(0, nationalDigits.length) as int
-        : digitsBeforeSelection.clamp(0, nationalDigits.length) as int;
+        ? (digitsBeforeSelection - callingCode.length).clamp(
+            0,
+            nationalDigits.length,
+          )
+        : digitsBeforeSelection.clamp(0, nationalDigits.length);
     var limitedNationalDigits = nationalDigits;
     if (limitedNationalDigits.length > maxNationalDigits) {
       limitedNationalDigits = limitedNationalDigits.substring(
@@ -423,7 +427,7 @@ class _LocalPhoneNumberFormatter extends TextInputFormatter {
           nationalDigitsBeforeSelection.clamp(
             0,
             limitedNationalDigits.length,
-          ) as int,
+          ),
         );
     return TextEditingValue(
       text: formatted,

@@ -1202,7 +1202,6 @@ class _ActionButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
-    this.subtitle,
     this.wide = false,
     this.transparent = false,
     this.minWidth = 68,
@@ -1210,7 +1209,6 @@ class _ActionButton extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final String? subtitle;
   final VoidCallback? onTap;
   final bool wide;
   final bool transparent;
@@ -1244,31 +1242,16 @@ class _ActionButton extends StatelessWidget {
                 if (label.isNotEmpty) ...[
                   const SizedBox(width: 8),
                   Flexible(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: foreground,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        if (subtitle != null)
-                          Text(
-                            subtitle!,
-                            maxLines: 1,
-                            style: TextStyle(
-                              color: foreground.withValues(alpha: .68),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                      ],
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: foreground,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ],

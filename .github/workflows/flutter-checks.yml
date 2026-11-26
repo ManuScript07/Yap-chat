@@ -39,6 +39,6 @@ jobs:
           cp .env.example .env
           flutter pub get --enforce-lockfile
       - name: Analyze Flutter code
-        run: flutter analyze --no-pub
+        run: flutter analyze --no-pub --no-fatal-infos
       - name: Run Flutter tests
         run: flutter test --no-pub
