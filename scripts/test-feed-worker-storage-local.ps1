@@ -2,10 +2,14 @@
 [CmdletBinding()]
 param(
     [string]$ServiceRoot = 'D:/yap-algorithm',
-    [switch]$WithModel
+    [switch]$WithModel,
+    [ValidateRange(0,30)][int]$VisionSoakMinutes = 0
 )
 
 $ErrorActionPreference = 'Stop'
+if ($VisionSoakMinutes -and (!$WithModel -or $VisionSoakMinutes -lt 5)) {
+    throw 'Vision soak requires -WithModel and a duration of 5 to 30 minutes.'
+}
 $appRoot = Split-Path -Parent $PSScriptRoot
 $service = (Resolve-Path -LiteralPath $ServiceRoot).Path
 $lab = Join-Path $service '.local/stage7-supabase'
@@ -24,6 +28,7 @@ $environment = @{
     YAP_TEST_VISION_GATEWAY_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
     YAP_TEST_RECOMMENDATION_GATEWAY_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
     YAP_VISION_TEST = '1'
+    YAP_VISION_SOAK_MINUTES = "$VisionSoakMinutes"
     YAP_VISION_TEST_DEVICE = 'cuda'
     YAP_VISION_PYTHON = Join-Path $service '.local/.venv-vision-cuda/Scripts/python.exe'
     HF_HUB_OFFLINE = '1'
@@ -65,7 +70,12 @@ try {
 
     node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON supabase/tests/feed_worker_storage_local.mjs
     if ($LASTEXITCODE -ne 0) { throw 'Local Storage gateway tests failed' }
-    & (Join-Path $service 'scripts/test-supabase-local.ps1') -AppRoot $appRoot -Isolated -WithMedia -WithModel:$WithModel -Run '^TestSupabaseLocal(Media|Vision)$'
+    $test = Join-Path $service 'scripts/test-supabase-local.ps1'
+    if ($VisionSoakMinutes) {
+        & $test -AppRoot $appRoot -Isolated -WithMedia -WithModel -Run '^TestSupabaseLocalVisionSoak$' -TimeoutMinutes ($VisionSoakMinutes + 5)
+    } else {
+        & $test -AppRoot $appRoot -Isolated -WithMedia -WithModel:$WithModel -Run '^TestSupabaseLocal(Media|Vision)$'
+    }
 } finally {
     if ($process) {
         if (!$process.HasExited) { Stop-Process -Id $process.Id }
