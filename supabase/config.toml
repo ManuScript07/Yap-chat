@@ -384,6 +384,9 @@ verify_jwt = false
 [functions.feed-worker-storage]
 verify_jwt = true
 
+[functions.feed-photo-preparer]
+verify_jwt = false
+
 [edge_runtime]
 enabled = true
 # Supported request policies: `oneshot`, `per_worker`.

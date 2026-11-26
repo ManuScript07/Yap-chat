@@ -30,9 +30,9 @@ const queueActions = {
 const queueBodyLimits = { media: 2048, vision: 32 * 1024, recommendations: 512 * 1024 };
 type Worker = keyof typeof queueRPCs;
 
-class BodyTooLarge extends Error {}
+export class BodyTooLarge extends Error {}
 
-async function readBounded(stream: ReadableStream<Uint8Array> | null, limit = maxPhotoBytes) {
+export async function readBounded(stream: ReadableStream<Uint8Array> | null, limit = maxPhotoBytes) {
   if (!stream) return new Uint8Array();
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
@@ -60,7 +60,7 @@ async function readBounded(stream: ReadableStream<Uint8Array> | null, limit = ma
   return bytes;
 }
 
-function readRequest(request: Request, signal: AbortSignal, limit = maxPhotoBytes) {
+export function readRequest(request: Request, signal: AbortSignal, limit = maxPhotoBytes) {
   if (!request.body) return readBounded(null);
   const bounded = new TransformStream<Uint8Array, Uint8Array>();
   void request.body.pipeTo(bounded.writable, { signal }).catch(() => {});
@@ -70,17 +70,18 @@ function readRequest(request: Request, signal: AbortSignal, limit = maxPhotoByte
 export function feedWorkerStorage(
   origin: string,
   serviceKey: string,
-  workerKeys: { media: string; vision: string; recommendations?: string },
+  workerKeys: { media: string; vision?: string; recommendations?: string },
 ) {
   const encoder = new TextEncoder();
-  const keyValues = [workerKeys.media, workerKeys.vision];
+  const keyValues = [workerKeys.media];
+  if (workerKeys.vision !== undefined) keyValues.push(workerKeys.vision);
   if (workerKeys.recommendations !== undefined) keyValues.push(workerKeys.recommendations);
   if (keyValues.some((key) => !keyPattern.test(key)) || new Set(keyValues).size !== keyValues.length) {
     throw new Error('Expected distinct worker gateway keys');
   }
   const keys = {
     media: encoder.encode(workerKeys.media),
-    vision: encoder.encode(workerKeys.vision),
+    vision: workerKeys.vision === undefined ? undefined : encoder.encode(workerKeys.vision),
     recommendations: workerKeys.recommendations === undefined
       ? undefined : encoder.encode(workerKeys.recommendations),
   };
