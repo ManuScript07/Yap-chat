@@ -1,6 +1,9 @@
 #requires -Version 7.4
 [CmdletBinding()]
-param([string]$ServiceRoot = 'D:/yap-algorithm')
+param(
+    [string]$ServiceRoot = 'D:/yap-algorithm',
+    [switch]$WithModel
+)
 
 $ErrorActionPreference = 'Stop'
 $appRoot = Split-Path -Parent $PSScriptRoot
@@ -19,6 +22,7 @@ $environment = @{
     YAP_SUPABASE_LOCAL_JWT_SECRET = $settings.JWT_SECRET
     YAP_TEST_MEDIA_GATEWAY_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
     YAP_TEST_VISION_GATEWAY_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+    YAP_TEST_RECOMMENDATION_GATEWAY_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
     YAP_VISION_TEST = '1'
     YAP_VISION_TEST_DEVICE = 'cuda'
     YAP_VISION_PYTHON = Join-Path $service '.local/.venv-vision-cuda/Scripts/python.exe'
@@ -40,7 +44,7 @@ try {
     $arguments = @(
         'run', '--node-modules-dir=none',
         '--allow-net=127.0.0.1:55329,127.0.0.1:55321',
-        '--allow-env=YAP_SUPABASE_LOCAL_SERVICE_KEY,YAP_TEST_MEDIA_GATEWAY_KEY,YAP_TEST_VISION_GATEWAY_KEY',
+        '--allow-env=YAP_SUPABASE_LOCAL_SERVICE_KEY,YAP_TEST_MEDIA_GATEWAY_KEY,YAP_TEST_VISION_GATEWAY_KEY,YAP_TEST_RECOMMENDATION_GATEWAY_KEY',
         'supabase/tests/feed_worker_storage_runtime_local.ts'
     )
     $process = Start-Process -FilePath $deno -ArgumentList $arguments -WindowStyle Hidden -PassThru
@@ -61,7 +65,7 @@ try {
 
     node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON supabase/tests/feed_worker_storage_local.mjs
     if ($LASTEXITCODE -ne 0) { throw 'Local Storage gateway tests failed' }
-    & (Join-Path $service 'scripts/test-supabase-local.ps1') -AppRoot $appRoot -Isolated -WithMedia -Run '^TestSupabaseLocal(Media|Vision)$'
+    & (Join-Path $service 'scripts/test-supabase-local.ps1') -AppRoot $appRoot -Isolated -WithMedia -WithModel:$WithModel -Run '^TestSupabaseLocal(Media|Vision)$'
 } finally {
     if ($process) {
         if (!$process.HasExited) { Stop-Process -Id $process.Id }

@@ -11,8 +11,11 @@ const jwtSecret = process.env.YAP_SUPABASE_LOCAL_JWT_SECRET;
 assert.ok(key && anon && jwtSecret, 'Reject missing isolated Supabase configuration');
 const runtime = process.env.YAP_TEST_MEDIA_GATEWAY_KEY && process.env.YAP_TEST_VISION_GATEWAY_KEY;
 const workerKeys = runtime
-  ? { media: process.env.YAP_TEST_MEDIA_GATEWAY_KEY, vision: process.env.YAP_TEST_VISION_GATEWAY_KEY }
-  : { media: randomBytes(32).toString('hex'), vision: randomBytes(32).toString('hex') };
+  ? { media: process.env.YAP_TEST_MEDIA_GATEWAY_KEY, vision: process.env.YAP_TEST_VISION_GATEWAY_KEY,
+    recommendations: process.env.YAP_TEST_RECOMMENDATION_GATEWAY_KEY }
+  : { media: randomBytes(32).toString('hex'), vision: randomBytes(32).toString('hex'),
+    recommendations: randomBytes(32).toString('hex') };
+assert.ok(workerKeys.recommendations, 'Isolated recommendation fixture key required');
 const gateway = feedWorkerStorage(origin, key, workerKeys);
 const proxyOrigin = runtime ? 'http://127.0.0.1:55329' : origin;
 const gatewayPath = '/functions/v1/feed-worker-storage';
@@ -100,6 +103,13 @@ async function compareReadTimes() {
 assert.equal(sql("select enabled from recsys.vision_settings;"), 'f');
 assert.equal(sql("select count(*) from feed.photo_uploads where state in ('queued','processing');"), '0');
 try {
+  await request('ready/recommendations', null, '', 204, 'GET', undefined, workerKeys.recommendations);
+  await request('ready/recommendations', null, '', 403, 'GET', undefined, workerKeys.media);
+  await request('ready/recommendations', null, '', 403, 'GET', undefined, workerKeys.vision);
+  const recommendations = await request('queue/recommendations/contract', null, '', 200, 'POST', '{}', workerKeys.recommendations);
+  assert.equal((await recommendations.json()).personalization.policy_version, 'hybrid-v2');
+  await request('queue/recommendations/set-rollout', null, '', 404, 'POST', '{}', workerKeys.recommendations);
+  await request('queue/media/contract', null, '', 403, 'POST', '{}', workerKeys.recommendations);
   sql(`insert into auth.users(id, is_sso_user, is_anonymous) values ('${owner}',false,false);`);
   const config = await rpc('reserve_feed_photo', {
     requested_post: post, requested_photo: photo, requested_bytes: source.length, requested_mime: 'image/jpeg',

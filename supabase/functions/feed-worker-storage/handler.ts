@@ -17,12 +17,17 @@ const keyPattern = /^[0-9a-f]{64}$/;
 const queueRPCs = {
   media: 'feed_media_worker_operation',
   vision: 'feed_vision_worker_operation',
+  recommendations: 'feed_recommendation_worker_operation',
 };
 const queueActions = {
   media: new Set(['contract', 'register', 'heartbeat', 'unregister', 'claim', 'complete',
     'fail', 'cleanup', 'maintenance', 'snapshot']),
   vision: new Set(['contract', 'claim', 'complete', 'retry', 'maintenance']),
+  recommendations: new Set(['contract', 'claim', 'profile', 'candidates', 'vision',
+    'publish', 'complete-index', 'retry-index', 'retry-refresh', 'cleanup-index',
+    'cleanup-recommendations', 'diagnostics']),
 };
+const queueBodyLimits = { media: 2048, vision: 32 * 1024, recommendations: 512 * 1024 };
 type Worker = keyof typeof queueRPCs;
 
 class BodyTooLarge extends Error {}
@@ -65,15 +70,20 @@ function readRequest(request: Request, signal: AbortSignal, limit = maxPhotoByte
 export function feedWorkerStorage(
   origin: string,
   serviceKey: string,
-  workerKeys: { media: string; vision: string },
+  workerKeys: { media: string; vision: string; recommendations?: string },
 ) {
-  if (!keyPattern.test(workerKeys.media) || !keyPattern.test(workerKeys.vision) ||
-    workerKeys.media === workerKeys.vision) {
-    throw new Error('Expected distinct Storage gateway keys for media and vision');
-  }
   const encoder = new TextEncoder();
-  const mediaKey = encoder.encode(workerKeys.media);
-  const visionKey = encoder.encode(workerKeys.vision);
+  const keyValues = [workerKeys.media, workerKeys.vision];
+  if (workerKeys.recommendations !== undefined) keyValues.push(workerKeys.recommendations);
+  if (keyValues.some((key) => !keyPattern.test(key)) || new Set(keyValues).size !== keyValues.length) {
+    throw new Error('Expected distinct worker gateway keys');
+  }
+  const keys = {
+    media: encoder.encode(workerKeys.media),
+    vision: encoder.encode(workerKeys.vision),
+    recommendations: workerKeys.recommendations === undefined
+      ? undefined : encoder.encode(workerKeys.recommendations),
+  };
   const headers = { apikey: serviceKey, authorization: `Bearer ${serviceKey}` };
   function rpc(name: string, args: object, signal: AbortSignal) {
     return fetch(`${origin}/rest/v1/rpc/${name}`, {
@@ -92,7 +102,7 @@ export function feedWorkerStorage(
   }
 
   async function operateQueue(request: Request, worker: Worker, action: string) {
-    const limit = worker === 'vision' ? 32 * 1024 : 2048;
+    const limit = queueBodyLimits[worker];
     if (Number(request.headers.get('content-length')) > limit) {
       return new Response(null, { status: 413, headers: noCache });
     }
@@ -125,13 +135,13 @@ export function feedWorkerStorage(
     const url = new URL(request.url);
     const route = /^\/(?:functions\/v1\/)?feed-worker-storage\/([a-z]+)(?:\/([0-9a-f-]+))?$/.exec(url.pathname);
     const [, operation, photo] = route ?? [];
-    const readyWorker = /^\/(?:functions\/v1\/)?feed-worker-storage\/ready\/(media|vision)$/.exec(url.pathname)?.[1] as Worker | undefined;
-    const queueRoute = /^\/(?:functions\/v1\/)?feed-worker-storage\/queue\/(media|vision)\/([a-z]+)$/.exec(url.pathname);
+    const readyWorker = /^\/(?:functions\/v1\/)?feed-worker-storage\/ready\/(media|vision|recommendations)$/.exec(url.pathname)?.[1] as Worker | undefined;
+    const queueRoute = /^\/(?:functions\/v1\/)?feed-worker-storage\/queue\/(media|vision|recommendations)\/([a-z-]+)$/.exec(url.pathname);
     const queueWorker = queueRoute?.[1] as Worker | undefined;
     const action = queueRoute?.[2];
     const workerKey = request.headers.get('x-feed-worker-key');
-    const expectedKey = (queueWorker ?? readyWorker ?? operation) === 'vision' ? visionKey : mediaKey;
-    const authorized = workerKey && keyPattern.test(workerKey) &&
+    const expectedKey = keys[queueWorker ?? readyWorker ?? (operation === 'vision' ? 'vision' : 'media')];
+    const authorized = expectedKey && workerKey && keyPattern.test(workerKey) &&
       timingSafeEqual(encoder.encode(workerKey), expectedKey);
     if (queueWorker && action && queueActions[queueWorker].has(action) && !url.search) {
       if (request.method !== 'POST') return new Response(null, { status: 405, headers: noCache });
@@ -142,10 +152,11 @@ export function feedWorkerStorage(
       if (!authorized) return new Response(null, { status: 403, headers: noCache });
       try {
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]);
-        const results = await Promise.all([
-          resolve('ready', null, null, signal),
+        const probes = [
           rpc(queueRPCs[readyWorker], { requested_action: 'contract' }, signal),
-        ]);
+        ];
+        if (readyWorker !== 'recommendations') probes.push(resolve('ready', null, null, signal));
+        const results = await Promise.all(probes);
         await Promise.all(results.map((result) => result.body?.cancel()));
         return new Response(null, { status: results.every((result) => result.ok) ? 204 : 502, headers: noCache });
       } catch {
