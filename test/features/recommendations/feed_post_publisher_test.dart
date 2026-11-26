@@ -46,26 +46,31 @@ void main() {
         final result = await rejected;
         expect(result.failure, reason);
         expect(result.retryable, isFalse);
-        expect(
-          (await publisher.loadDraft(account, draft.draftKey))?.text,
-          draft.text,
+        final restoredDraft = await publisher.loadDraft(
+          account,
+          draft.draftKey,
         );
+        expect(restoredDraft?.id, draft.id);
+        expect(restoredDraft?.text, draft.text);
         expect(
           (await publisher.loadComposer(account, draft.draftKey)).pending,
           isNull,
         );
         expect(remote.sent.map((item) => item.id), [draft.id]);
 
-        const other = FeedSubmission(
-          id: 'other',
-          text: 'another post',
-          language: 'en',
-        );
+        final nextDraft = reason == 'post_hourly_rate_limited'
+            ? restoredDraft!
+            : const FeedSubmission(
+                id: 'other',
+                text: 'another post',
+                language: 'en',
+              );
         final next = publisher.deliveries.first.timeout(
           const Duration(seconds: 5),
         );
-        await publisher.enqueue(account, other);
-        expect((await next).post?.id, other.id);
+        await publisher.enqueue(account, nextDraft);
+        expect((await next).post?.id, nextDraft.id);
+        expect(remote.sent.map((item) => item.id), [draft.id, nextDraft.id]);
       },
     );
   }

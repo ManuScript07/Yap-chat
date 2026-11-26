@@ -1,0 +1,57 @@
+name: Supabase feed contracts
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - 'supabase/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/supabase-feed-checks.yml'
+  push:
+    branches: [dev, main]
+    paths:
+      - 'supabase/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/supabase-feed-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  feed-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked Supabase CLI
+        run: npm ci --no-audit --no-fund
+      - name: Start isolated local Supabase
+        run: |
+          ./node_modules/.bin/supabase start \
+            --exclude 'studio,postgres-meta,edge-runtime,logflare,vector,mailpit' > /dev/null
+      - name: Check publication and media contracts
+        run: |
+          for test in feed_post_composer feed_post_hourly_quota feed_media_boundary feed_media_capacity_boundary; do
+            echo "Checking $test"
+            docker exec -i supabase_db_Yap_chat psql -X -U postgres -d postgres \
+              -v ON_ERROR_STOP=1 -f - < "supabase/tests/$test.sql"
+          done
+      - name: Stop isolated local Supabase
+        if: always()
+        run: |
+          if [ -x ./node_modules/.bin/supabase ]; then
+            ./node_modules/.bin/supabase stop --no-backup > /dev/null
+          fi
