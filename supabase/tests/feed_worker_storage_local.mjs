@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
 import { feedWorkerStorage } from '../functions/feed-worker-storage/handler.ts';
 
 const origin = 'http://127.0.0.1:55321';
@@ -185,6 +186,8 @@ try {
   await queue('complete', { oversized: 'x'.repeat(32768) }, 413);
   const contract = await (await queue('contract', { requested_action: 'claim' })).json();
   assert.equal(contract.dimension, 768);
+  assert.equal(contract.claim_interval_seconds, 5);
+  sql("update recsys.vision_claim_limits set next_claim_at = '-infinity' where singleton;");
   const firstJob = await (await queue('claim')).json();
   assert.equal(firstJob.id, photo);
   assert.equal(firstJob.space, contract.space);
@@ -199,6 +202,8 @@ try {
   await queue('retry', { requested_photo: photo, requested_lease: firstJob.lease, requested_terminal: false });
   await request('vision', photo, firstJob.lease, 404);
   sql(`update recsys.vision_jobs set available_at = now() where photo_id = '${photo}';`);
+  assert.equal(await (await queue('claim')).json(), null, 'Gateway claim interval must survive a released lease');
+  await wait(contract.claim_interval_seconds * 1000);
   const secondJob = await (await queue('claim')).json();
   assert.notEqual(secondJob.lease, firstJob.lease);
   sql(`update feed.posts set audience = 'friends' where id = '${post}';`);
@@ -220,7 +225,7 @@ try {
   await mediaQueue('claim', { requested_worker: mediaWorker }, 400);
   console.log('real Storage transfers, authorization and lease revocation passed');
 } finally {
-  sql("select recsys.set_vision_rollout('off');");
+  sql("select recsys.set_vision_rollout('off'); update recsys.vision_claim_limits set next_claim_at = '-infinity' where singleton;");
   for (const [bucket, prefixes] of [['feed-media', preparedPaths],
     ['feed-uploads', sourcePath ? [sourcePath] : []]]) {
     if (!prefixes.length) continue;
