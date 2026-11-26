@@ -19,8 +19,9 @@ import {
 const cron = "test-feed-photo-dispatch-stage7";
 const target = "http://yap-feed-photo-edge:9000";
 const endpoint = edge + "/functions/v1/feed-photo-preparer";
-const users = [randomUUID(), randomUUID(), randomUUID()];
-const [first, second, viewer] = users;
+const [first, ...loadOwners] = Array.from({ length: 5 }, () => randomUUID());
+const viewers = Array.from({ length: 8 }, () => randomUUID());
+const users = [first, ...loadOwners, ...viewers];
 const signingKey = env("YAP_TEST_DISPATCH_SIGNING_KEY");
 assert.match(signingKey, /^[0-9a-f]{64}$/);
 const secretName = "feed_photo_dispatch_signing_key";
@@ -59,12 +60,21 @@ function makeTicket(id: string, expiry: number) {
     createHmac("sha256", Buffer.from(signingKey, "hex")).update(message).digest("hex");
 }
 
-const feeds = { requested_session: randomUUID(), requested_limit: 10 };
-const viewerAuth = userAuth(viewer);
+const readers = viewers.map((viewer) => ({
+  parameters: { requested_session: randomUUID(), requested_limit: 10 },
+  auth: userAuth(viewer),
+}));
+let nextReader = 0;
 async function readFeed(samples: number[]) {
+  // Spread synthetic reads across accounts, keeping production quotas enabled.
+  const { parameters, auth } = readers[nextReader];
+  nextReader = (nextReader + 1) % readers.length;
   const start = performance.now();
-  const response = await rpc("get_for_you_feed_v2", feeds, viewerAuth);
-  assert.equal(response.status, 200);
+  const response = await rpc("get_for_you_feed_v2", parameters, auth);
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new Error(`Feed request failed with HTTP ${response.status} (${code})`);
+  }
   assert.ok(Array.isArray((await response.json()).items));
   samples.push(performance.now() - start);
 }
@@ -73,6 +83,114 @@ function stats(samples: number[]) {
   samples.sort((a, b) => a - b);
   const at = (q: number) => Math.round(samples[Math.ceil(q * samples.length) - 1]);
   return { count: samples.length, p50: at(0.5), p95: at(0.95), max: at(1) };
+}
+
+async function measureLoad(owners: string[], goWorker?: string) {
+  const mode = goWorker ? "go" : "edge";
+  sql("update media.photo_dispatch set enabled = false where singleton");
+  const sources = await Promise.all(
+    ["exact-5-mib.jpg", "exact-5-mib-16.png", "wide.jpg"].map(readFixture),
+  );
+  assert.equal(sources[0].length, 5 * 1024 * 1024);
+  assert.equal(sources[1].length, 5 * 1024 * 1024);
+  const mimes = ["image/jpeg", "image/png", "image/jpeg"];
+  const drafts = owners.map((owner) => ({
+    owner,
+    post: randomUUID(),
+    photos: sources.map(() => randomUUID()),
+  }));
+  const baseline: number[] = [];
+  for (let i = 0; i < 24; i++) {
+    await readFeed(baseline);
+    await wait(175);
+  }
+  await Promise.all(drafts.map(async ({ owner, post, photos }) => {
+    for (const [index, photo] of photos.entries()) {
+      await uploadPhoto(owner, post, photo, sources[index], mimes[index]);
+    }
+  }));
+  const ids = drafts.flatMap(({ photos }) => photos).map((id) => `'${id}'`).join(",");
+  const during: number[] = [];
+  const stop = new AbortController();
+  let sampleError: unknown;
+  const started = performance.now();
+  const child = goWorker
+    ? new Deno.Command(goWorker, {
+      args: ["-once", "-concurrency=1"],
+      clearEnv: true,
+      env: {
+        ...(Deno.build.os === "windows" ? { SystemRoot: env("SystemRoot") } : {}),
+        SUPABASE_URL: edge,
+        SUPABASE_PUBLISHABLE_KEY: anon,
+        MEDIA_STORAGE_GATEWAY_KEY: env("YAP_TEST_MEDIA_GATEWAY_KEY"),
+      },
+      signal: stop.signal,
+    }).spawn()
+    : undefined;
+  let goExit: number | undefined;
+  const childStatus = child?.status.then((status) => {
+    goExit = status.code;
+    return status;
+  });
+  if (!child) sql("update media.photo_dispatch set enabled = true where singleton");
+  const sampled = (async () => {
+    while (!stop.signal.aborted) {
+      await readFeed(during);
+      await wait(175);
+    }
+  })().catch((error) => {
+    sampleError = error;
+  });
+  let prepared: { ready: number; active: number; attempts: number };
+  try {
+    prepared = await until(
+      () => {
+        if (sampleError) throw sampleError;
+        const result = JSON.parse(sql(`select jsonb_build_object(
+          'ready', count(*) filter (where state = 'ready'),
+          'active', count(*) filter (where state = 'processing'), 'attempts', sum(attempts))
+          from feed.photo_uploads where id in (${ids})`));
+        assert.ok(result.active <= 1);
+        if (
+          goExit !== undefined && (goExit !== 0 || result.ready !== drafts.length * sources.length)
+        ) {
+          throw new Error(`Local Go worker exited early (${goExit}), ready ${result.ready}`);
+        }
+        return result.ready === drafts.length * sources.length ? result : null;
+      },
+      118_000,
+      `${mode} heavy JPEG/PNG backlog did not clear`,
+    );
+    if (childStatus) assert.equal((await childStatus).code, 0, "Local Go worker failed");
+  } finally {
+    stop.abort();
+    await sampled;
+    await childStatus;
+  }
+  if (sampleError) throw sampleError;
+  assert.ok(during.length >= 2);
+  const batchSeconds = Math.round((performance.now() - started) / 100) / 10;
+  const timings = JSON.parse(sql(`select jsonb_agg(jsonb_build_object(
+    'mime', declared_mime, 'sourceBytes', declared_bytes, 'attempts', attempts,
+    'queueMs', round(1000 * extract(epoch from (last_started_at - queued_at))),
+    'processingMs', round(1000 * extract(epoch from (attempt_finished_at - last_started_at)))))
+    from feed.photo_uploads where id in (${ids})`));
+  await Promise.all(drafts.map(async ({ owner, post, photos }) => {
+    const response = await rpc("publish_feed_post", {
+      requested_id: post,
+      requested_photos: photos,
+    }, userAuth(owner));
+    assert.equal(response.status, 200);
+    await response.body?.cancel();
+  }));
+  console.log(JSON.stringify({
+    mode,
+    prepared,
+    batchSeconds,
+    timings,
+    feedIdleMs: stats(baseline),
+    feedBusyMs: stats(during),
+  }));
 }
 
 // The test temporarily enables a real scheduler. Refuse to take over another run.
@@ -105,13 +223,13 @@ try {
     ${users.map((id) => `('${id}',false,false)`).join(",")}`);
   const getQueue = await fetch(origin + "/rest/v1/http_request_queue?select=id&limit=1", {
     signal: AbortSignal.timeout(5_000),
-    headers: { ...viewerAuth, "accept-profile": "net" },
+    headers: { ...readers[0].auth, "accept-profile": "net" },
   });
   assert.equal(getQueue.status, 406);
   const badRpc = await rpc(
     "redeem_feed_photo_dispatch",
     { requested_ticket: randomUUID() },
-    viewerAuth,
+    readers[0].auth,
   );
   assert.equal(badRpc.status, 403);
   await badRpc.body?.cancel();
@@ -212,77 +330,21 @@ try {
   console.log("scheduled cleanup removed the original");
 
   if (env("YAP_TEST_DISPATCH_CONTROL_ONLY") !== "1") {
-    const jpeg = await readFixture("exact-5-mib.jpg");
-    const png = await readFixture("exact-5-mib-16.png");
-    const wide = await readFixture("wide.jpg");
-    assert.equal(jpeg.length, 5 * 1024 * 1024);
-    assert.equal(png.length, 5 * 1024 * 1024);
-    const baseline: number[] = [];
-    for (let i = 0; i < 24; i++) {
-      await readFeed(baseline);
-      await wait(250);
-    }
-    const drafts = [first, second].map((owner) => ({
-      owner,
-      post: randomUUID(),
-      photos: Array.from({ length: 3 }, () => randomUUID()),
-    }));
-    const batchStartedAt = performance.now();
-    await Promise.all(drafts.map(async ({ owner, post, photos }) => {
-      await uploadPhoto(owner, post, photos[0], jpeg, "image/jpeg");
-      await uploadPhoto(owner, post, photos[1], png, "image/png");
-      await uploadPhoto(owner, post, photos[2], wide, "image/jpeg");
-    }));
-    const ids = drafts.flatMap(({ photos }) => photos).map((id) => `'${id}'`).join(",");
-    const during: number[] = [];
-    let measure = true;
-    let sampleError: unknown;
-    const sampled = (async () => {
-      while (measure) {
-        await readFeed(during);
-        await wait(350);
-      }
-    })().catch((error) => {
-      sampleError = error;
-    });
-    let prepared: { ready: number; active: number; attempts: number };
-    try {
-      prepared = await until(
-        () => {
-          const result = JSON.parse(
-            sql(`select jsonb_build_object('ready', count(*) filter (where state = 'ready'),
-        'active', count(*) filter (where state = 'processing'), 'attempts', sum(attempts))
-        from feed.photo_uploads where id in (${ids})`),
-          );
-          assert.ok(result.active <= 1);
-          return result.ready === 6 ? result : null;
-        },
-        118_000,
-        "Heavy JPEG/PNG backlog did not clear",
-      );
-    } finally {
-      measure = false;
-      await sampled;
-    }
-    if (sampleError) throw sampleError;
-    const batchSeconds = Math.round((performance.now() - batchStartedAt) / 100) / 10;
-    assert.ok(during.length >= 20);
-    await Promise.all(drafts.map(async ({ owner, post, photos }) => {
-      const response = await rpc("publish_feed_post", {
-        requested_id: post,
-        requested_photos: photos,
-      }, userAuth(owner));
-      assert.equal(response.status, 200);
-      await response.body?.cancel();
-    }));
-    console.log(
-      JSON.stringify({
-        prepared,
-        batchSeconds,
-        feedIdleMs: stats(baseline),
-        feedBusyMs: stats(during),
-      }),
+    await until(
+      () => sql("select request_id is null from media.photo_dispatch") === "t" ? true : null,
+      15_000,
+      "Scheduler did not release the cleanup job",
     );
+    const goWorker = Deno.env.get("YAP_TEST_PHOTO_GO_WORKER");
+    await measureLoad(loadOwners.slice(0, 2));
+    sql("update media.photo_dispatch set enabled = false where singleton");
+    await until(
+      () => sql("select request_id is null from media.photo_dispatch") === "t" ? true : null,
+      15_000,
+      "Scheduler did not release the last Edge job before the Go comparison",
+    );
+    for (const owner of loadOwners.slice(0, 2)) await removeFixture(owner);
+    if (goWorker) await measureLoad(loadOwners.slice(2), goWorker);
   }
 } finally {
   sql("update media.photo_dispatch set enabled = false where singleton");

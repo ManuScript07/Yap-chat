@@ -4,6 +4,7 @@ param(
     [string]$ServiceRoot = 'D:/yap-algorithm',
     [string]$DispatcherFixtureRoot,
     [switch]$DispatcherControlOnly,
+    [switch]$CompareGo,
     [string]$DenoPath
 )
 
@@ -12,9 +13,11 @@ $PSNativeCommandUseErrorActionPreference = $true
 if ($DispatcherControlOnly -and $DispatcherFixtureRoot) {
     throw 'Select either the dispatcher control test or the full codec workload'
 }
+if ($CompareGo -and !$DispatcherFixtureRoot) { throw 'The Go comparison requires photo fixtures' }
 $runDispatcher = $DispatcherControlOnly -or $DispatcherFixtureRoot
 $root = Split-Path -Parent $PSScriptRoot
-$lab = Join-Path (Resolve-Path -LiteralPath $ServiceRoot).Path '.local/stage7-supabase'
+$service = (Resolve-Path -LiteralPath $ServiceRoot).Path
+$lab = Join-Path $service '.local/stage7-supabase'
 $cli = Join-Path $root 'node_modules/.bin/supabase.cmd'
 $settings = & $cli --workdir $lab status -o json 2>$null | ConvertFrom-Json
 if ($settings.API_URL -ne 'http://127.0.0.1:55321' -or
@@ -43,6 +46,8 @@ $environment = @{
     YAP_TEST_MEDIA_GATEWAY_KEY = New-TestKey
     YAP_TEST_VISION_GATEWAY_KEY = New-TestKey
     YAP_TEST_RECOVERY_KEY = New-TestKey
+    YAP_TEST_PHOTO_EDGE_PORT = ''
+    YAP_TEST_PHOTO_GO_WORKER = ''
 }
 if ($runDispatcher) {
     $environment.YAP_TEST_DISPATCH_SIGNING_KEY = New-TestKey
@@ -50,6 +55,11 @@ if ($runDispatcher) {
 }
 if ($DispatcherFixtureRoot) {
     $environment.YAP_TEST_DISPATCH_FIXTURES = (Resolve-Path -LiteralPath $DispatcherFixtureRoot).Path
+}
+if ($CompareGo) {
+    $environment.YAP_TEST_PHOTO_GO_WORKER = Join-Path $workspace 'media-worker.exe'
+    $environment.GOMODCACHE = Join-Path $service '.cache/gomod'
+    $environment.GOCACHE = Join-Path $service '.cache/go-build'
 }
 $previous = @{}
 $container = $null
@@ -68,6 +78,9 @@ try {
     foreach ($variableName in $environment.Keys) {
         $previous[$variableName] = [Environment]::GetEnvironmentVariable($variableName, 'Process')
         [Environment]::SetEnvironmentVariable($variableName, $environment[$variableName], 'Process')
+    }
+    if ($CompareGo) {
+        go -C $service build -o $environment.YAP_TEST_PHOTO_GO_WORKER ./cmd/media-worker
     }
     Copy-Item -LiteralPath $testDir -Destination "$runtime/tests" -Recurse
     Copy-Item -LiteralPath 'supabase/functions/_shared' -Destination "$runtime/functions" -Recurse
@@ -96,7 +109,7 @@ try {
     $dockerArgs = @(
         'run', '--rm', '-d', '--pull', 'never', '--name', $name, '--network', 'supabase_network_yap_stage7',
         '--network-alias', 'yap-feed-photo-edge',
-        '--publish', '127.0.0.1:55841:9000',
+        '--publish', '127.0.0.1::9000',
         '--mount', "type=bind,source=$runtime,target=/probe,readonly",
         '--mount', "type=bind,source=$cache,target=/cache",
         '--env', 'DENO_DIR=/cache', '--env', 'EDGE_RUNTIME_INCLUDE_MALLOCED_MEMORY_ON_MEMCHECK=true',
@@ -105,13 +118,18 @@ try {
         '--env', 'YAP_TEST_DISPATCH_SIGNING_KEY',
         '--env', 'YAP_TEST_DISPATCH_CONTROL_ONLY',
         'public.ecr.aws/supabase/edge-runtime:v1.77.8', 'start',
-        '--main-service', '/probe/tests/feed_photo_preparation_runtime/main'
+        '--main-service', '/probe/tests/feed_photo_preparation_runtime/main',
+        '--event-worker', '/probe/tests/feed_photo_preparation_runtime/events'
     )
     $container = docker @dockerArgs
+    $binding = docker port $container '9000/tcp'
+    if ($binding -notmatch '^127\.0\.0\.1:(\d{1,5})$') { throw 'Expected one loopback port for Edge Runtime' }
+    $edgePort = $Matches[1]
+    $env:YAP_TEST_PHOTO_EDGE_PORT = $edgePort
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     do {
         try {
-            $health = Invoke-WebRequest 'http://127.0.0.1:55841/health' -TimeoutSec 1 -SkipHttpErrorCheck
+            $health = Invoke-WebRequest "http://127.0.0.1:${edgePort}/health" -TimeoutSec 1 -SkipHttpErrorCheck
         } catch { $health = $null }
         if ($health.StatusCode -eq 204) { break }
         Start-Sleep -Milliseconds 150
@@ -119,7 +137,9 @@ try {
     if ($health.StatusCode -ne 204) { throw 'Edge Runtime did not start' }
 
     $readSettings = '--allow-env=' + (($environment.Keys | Where-Object { $_ -ne 'DENO_DIR' }) -join ',')
-    $runArgs = @('--allow-net=127.0.0.1:55321,127.0.0.1:55841', '--allow-run=docker', $readSettings)
+    if ($CompareGo -and $IsWindows) { $readSettings += ',SystemRoot' }
+    $allowedProcesses = if ($CompareGo) { "docker,$($environment.YAP_TEST_PHOTO_GO_WORKER)" } else { 'docker' }
+    $runArgs = @("--allow-net=127.0.0.1:55321,127.0.0.1:$edgePort", "--allow-run=$allowedProcesses", $readSettings)
     if (!$DispatcherControlOnly) {
         & $deno run @dependencies @runArgs $driver
         $logs = docker logs $container 2>&1 | Out-String
@@ -130,6 +150,7 @@ try {
     }
     if ($DispatcherFixtureRoot) {
         & $deno run @dependencies @runArgs "--allow-read=$($environment.YAP_TEST_DISPATCH_FIXTURES)" $dispatcherDriver
+        docker logs $container 2>&1 | Select-String -SimpleMatch '"feed_photo_edge_usage":true'
     } elseif ($DispatcherControlOnly) {
         & $deno run @dependencies @runArgs $dispatcherDriver
     }

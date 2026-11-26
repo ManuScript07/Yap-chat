@@ -3,7 +3,6 @@ import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 
 export const origin = "http://127.0.0.1:55321";
-export const edge = "http://127.0.0.1:55841";
 export const json = "application/json";
 assert.equal(Deno.env.get("YAP_SUPABASE_LOCAL_URL"), origin);
 
@@ -12,6 +11,10 @@ export function env(name: string): string {
   assert.ok(value, `Missing local fixture setting ${name}`);
   return value;
 }
+
+const edgePort = Number(env("YAP_TEST_PHOTO_EDGE_PORT"));
+assert.ok(Number.isInteger(edgePort) && edgePort > 0 && edgePort <= 65535);
+export const edge = `http://127.0.0.1:${edgePort}`;
 
 export const service = env("YAP_SUPABASE_LOCAL_SERVICE_KEY");
 export const anon = env("YAP_SUPABASE_LOCAL_ANON_KEY");
