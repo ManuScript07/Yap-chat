@@ -11,17 +11,20 @@ void main() {
   late FeedActionsCubit cubit;
   late _Repository repository;
   late Duration elapsed;
+  bool? online;
 
   setUp(() {
     accounts = AccountSessionController(initialUserId: 'viewer');
     final account = accounts.capture();
     repository = _Repository();
     elapsed = Duration.zero;
+    online = true;
     cubit = FeedActionsCubit(
       repository,
       account,
       () => accounts.isCurrent(account),
       elapsed: () => elapsed,
+      networkAvailable: () => online,
     );
   });
   tearDown(() => cubit.close());
@@ -91,6 +94,121 @@ void main() {
     expect(repository.actions.last.$2, FeedPostAction.unlike);
     expect(repository.actions.last.$3, 1);
   });
+
+  test(
+    'offline and switched accounts do not accept or confirm a preview',
+    () async {
+      final post = _post('one');
+      var accepted = 0;
+      void feedback() => accepted++;
+      online = false;
+      await cubit.act(post, onAccepted: feedback);
+      expect(accepted, 0);
+      expect(repository.actions, isEmpty);
+      expect(cubit.displayReactionFor(post), post.reaction);
+
+      online = true;
+      final reply = repository.pendingAction = Completer();
+      final request = cubit.act(post, onAccepted: feedback);
+      expect(accepted, 1);
+      expect(cubit.displayReactionFor(post), (
+        version: 0,
+        liked: true,
+        likes: 3,
+      ));
+      expect(cubit.reactionFor(post), post.reaction);
+      accounts.setAuthenticatedUser('other');
+      expect(cubit.displayReactionFor(post), post.reaction);
+      reply.complete((version: 1, liked: true));
+      await request;
+      expect(cubit.reactionFor(post), post.reaction);
+      expect(repository.actions, hasLength(1));
+    },
+  );
+
+  test(
+    'quote counters accept newer projections without claiming a plain repost',
+    () {
+      FeedPost snapshot(int count) => FeedPost(
+        id: 'original',
+        authorId: 'author',
+        authorName: 'author',
+        text: 'original',
+        createdAt: DateTime.utc(2026),
+        repostCount: count,
+      );
+      final stale = cubit.beginProjection();
+      cubit.recordRepostPublication(
+        FeedPost(
+          id: 'quote',
+          authorId: 'viewer',
+          authorName: 'viewer',
+          text: 'quote',
+          createdAt: DateTime.utc(2026),
+          isRepost: true,
+          original: snapshot(8),
+        ),
+      );
+      expect(cubit.state.reposts['original'], 8);
+      expect(cubit.canRepost(snapshot(8)), isTrue);
+      final newer = cubit.beginProjection();
+      final latest = cubit.beginProjection();
+      cubit.recordProjection(snapshot(7), latest);
+      cubit.recordProjection(snapshot(9), newer);
+      cubit.recordProjection(snapshot(6), stale);
+      expect(cubit.state.reposts['original'], 7);
+    },
+  );
+
+  test(
+    'two comment pages share the preview and one write per comment',
+    () async {
+      final post = _post('post');
+      const comment = FeedComment(
+        id: 'reply',
+        authorId: 'other',
+        authorName: 'other',
+        text: 'reply',
+        reaction: (version: 3, liked: false, likes: 4),
+      );
+      FeedCommentsCubit comments() {
+        final page = FeedCommentsCubit(
+          repository,
+          cubit,
+          post,
+          autoLoad: false,
+        );
+        page.updatePost(post, confirmed: true);
+        addTearDown(() async {
+          if (!page.isClosed) await page.close();
+        });
+        return page;
+      }
+
+      final first = comments();
+      final second = comments();
+      var accepted = 0;
+      void feedback() => accepted++;
+      final writing = first.toggleLike(comment, onAccepted: feedback);
+      await second.toggleLike(comment, onAccepted: feedback);
+      expect(repository.commentWrites, 1);
+      expect(second.busy(comment), isTrue);
+      expect(second.reactionFor(comment), comment.reaction);
+      expect(cubit.displayCommentReactionFor(comment).likes, 5);
+      await first.close();
+      repository.commentReply.complete((
+        version: 4,
+        liked: true,
+        changed: true,
+      ));
+      await writing;
+      await second.toggleLike(comment, onAccepted: feedback);
+      expect(accepted, 1);
+      expect(repository.commentWrites, 1);
+      expect(second.busy(comment), isFalse);
+      expect(second.reactionFor(comment), (version: 4, liked: true, likes: 5));
+    },
+  );
 
   test(
     'plain repost aliases share a write and update only the target',
@@ -313,13 +431,28 @@ FeedPost _post(String id) => FeedPost(
   delivery: (id: id, expiresAt: DateTime.now().add(const Duration(minutes: 3))),
 );
 
-class _Repository extends MockFeedRepository implements IFeedPostRepository {
+class _Repository extends MockFeedRepository
+    implements IFeedPostRepository, IFeedPublicationRepository {
   final follow = Completer<FeedFollowState>();
   final repostWrite = Completer<void>();
   final repostRequests = <String>[];
   final actions = <(FeedDelivery, FeedPostAction, int, String)>[];
+  Completer<({int version, bool liked})>? pendingAction;
+  final commentReply = Completer<FeedCommentLike>();
+  int commentWrites = 0;
   int followCalls = 0;
   int reportCalls = 0;
+
+  @override
+  Future<FeedCommentLike> setCommentLiked(
+    FeedComment comment,
+    FeedReaction current,
+    String requestId,
+    AccountSessionSnapshot account,
+  ) {
+    commentWrites++;
+    return commentReply.future;
+  }
 
   @override
   Future<FeedFollowState> setFollow(
@@ -341,6 +474,7 @@ class _Repository extends MockFeedRepository implements IFeedPostRepository {
     AccountSessionSnapshot account,
   ) async {
     actions.add((delivery, action, version, requestId));
+    if (pendingAction case final pending?) return pending.future;
     if (actions.length == 1) throw TimeoutException('test');
     return (version: 1, liked: true);
   }
@@ -374,4 +508,7 @@ class _Repository extends MockFeedRepository implements IFeedPostRepository {
     repostRequests.add(id);
     return repostWrite.future;
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

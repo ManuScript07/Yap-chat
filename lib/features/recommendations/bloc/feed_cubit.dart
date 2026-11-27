@@ -282,7 +282,7 @@ class FeedCubit extends Cubit<FeedState> {
     DateTime? headLoadedAt;
     for (var request = 0; request < _emptyPageBudget; request++) {
       final FeedPageResult page;
-      final accessVersion = actions?.projectionVersion;
+      final accessVersion = actions?.beginProjection();
       try {
         page = await _fetch(cursor);
       } catch (error) {

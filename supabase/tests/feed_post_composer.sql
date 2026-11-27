@@ -11,6 +11,7 @@ declare
   post constant uuid := '7a000000-0000-4000-8000-000000000003';
   quoted constant uuid := '7a000000-0000-4000-8000-000000000004';
   private_post constant uuid := '7a000000-0000-4000-8000-000000000005';
+  repost constant uuid := '7a000000-0000-4000-8000-000000000006';
   body constant text := U&'a\+01F680b';
   styles constant jsonb := '{"version":1,"spans":[
     {"start":0,"end":1,"style":"bold"},
@@ -82,6 +83,18 @@ begin
       or (value#>>'{location,longitude}')::numeric is distinct from 71.5
       or value->>'audience' is distinct from 'friends' then
     raise exception 'The quote did not preserve formatting, location and audience';
+  end if;
+  if value#>>'{original,id}' is distinct from post::text
+      or (value#>>'{original,repost_count}')::bigint is distinct from 1 then
+    raise exception 'The quote projection did not include the updated counter of its original';
+  end if;
+  if public.create_feed_repost(repost, post)->>'post_id' is distinct from repost::text then
+    raise exception 'The plain repost must have its own publication';
+  end if;
+  perform public.create_feed_repost(repost, post);
+  if (public.get_feed_post(repost)#>>'{original,repost_count}')::bigint is distinct from 2
+      or (public.get_feed_post(post)->>'repost_count')::bigint is distinct from 2 then
+    raise exception 'The original counter did not include both publications exactly once';
   end if;
   reset role;
 end $$;

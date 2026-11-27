@@ -1163,6 +1163,16 @@ void main() {
       await tester.tap(like);
       expect(repository.likes, hasLength(1));
       expect(repository.likes.single.$2.version, 4);
+      await tester.pump();
+      expect(
+        find.descendant(of: rootRow, matching: find.byIcon(Icons.favorite)),
+        findsOneWidget,
+      );
+      final sliver = tester.widget<FeedCommentsSliver>(
+        find.byType(FeedCommentsSliver),
+      );
+      expect(sliver.comments.reactionFor(root), root.reaction);
+      expect(sliver.comments.actions.displayCommentReactionFor(root).likes, 3);
       repository.pendingLike!.complete((
         version: 5,
         liked: true,
@@ -1170,9 +1180,6 @@ void main() {
       ));
       await tester.pump();
       await tester.pumpAndSettle();
-      final sliver = tester.widget<FeedCommentsSliver>(
-        find.byType(FeedCommentsSliver),
-      );
       expect(sliver.comments.reactionFor(root), (
         version: 5,
         liked: true,

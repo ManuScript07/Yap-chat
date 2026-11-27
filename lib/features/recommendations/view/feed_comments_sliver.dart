@@ -881,7 +881,6 @@ class _CommentRowState extends State<_CommentRow> {
     final available = comments.available(item);
     final pending = comments.pendingEntry(item);
     final showContent = available || pending != null;
-    final reaction = comments.reactionFor(item);
     final date = item.createdAt;
     final ownProfile = showContent ? widget.ownProfile : null;
     final ownPhoto = ownProfile?.primaryPhoto;
@@ -1102,26 +1101,47 @@ class _CommentRowState extends State<_CommentRow> {
                             Expanded(
                               child: Align(
                                 alignment: AlignmentDirectional.centerEnd,
-                                child: FeedActionButton(
-                                  icon: reaction.liked
-                                      ? Icons.favorite
-                                      : Icons.favorite_border,
-                                  label: reaction.liked
-                                      ? l10n.feedUnlike
-                                      : l10n.feedLike,
-                                  count: reaction.likes,
-                                  active: reaction.liked,
-                                  alignment: AlignmentDirectional.centerEnd,
-                                  compact: widget.compactCount,
-                                  complete: widget.fullCount,
-                                  onPressed: canAct
-                                      ? () => unawaited(
-                                          _perform(
-                                            () => comments.toggleLike(item),
-                                          ),
-                                        )
-                                      : null,
-                                ),
+                                child:
+                                    BlocSelector<
+                                      FeedActionsCubit,
+                                      FeedActionsState,
+                                      (FeedReaction, bool)
+                                    >(
+                                      bloc: actions,
+                                      selector: (_) => (
+                                        actions.displayCommentReactionFor(item),
+                                        comments.canMutate &&
+                                            !comments.busy(item),
+                                      ),
+                                      builder: (context, value) {
+                                        final (reaction, enabled) = value;
+                                        return FeedActionButton(
+                                          icon: reaction.liked
+                                              ? Icons.favorite
+                                              : Icons.favorite_border,
+                                          label: reaction.liked
+                                              ? l10n.feedUnlike
+                                              : l10n.feedLike,
+                                          count: reaction.likes,
+                                          active: reaction.liked,
+                                          alignment:
+                                              AlignmentDirectional.centerEnd,
+                                          compact: widget.compactCount,
+                                          complete: widget.fullCount,
+                                          animateCount: true,
+                                          onLike: enabled
+                                              ? (accepted) => unawaited(
+                                                  _perform(
+                                                    () => comments.toggleLike(
+                                                      item,
+                                                      onAccepted: accepted,
+                                                    ),
+                                                  ),
+                                                )
+                                              : null,
+                                        );
+                                      },
+                                    ),
                               ),
                             ),
                           ],

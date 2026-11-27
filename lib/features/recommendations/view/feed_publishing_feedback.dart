@@ -47,10 +47,8 @@ class _FeedPublishingFeedbackState extends State<FeedPublishingFeedback> {
             saved,
             allowed: () => actions.canShow(saved),
           );
-          if (!event.submission.isEditable &&
-              post.isRepost &&
-              post.text.isEmpty) {
-            actions.recordPlainRepost(post);
+          if (!event.submission.isEditable && post.isRepost) {
+            actions.recordRepostPublication(post);
           }
         }
         _notice(

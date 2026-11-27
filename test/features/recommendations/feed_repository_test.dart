@@ -15,6 +15,54 @@ import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 
 void main() {
+  test('likes cannot use a session from a different account', () async {
+    const viewer = '10000000-0000-4000-8000-000000000021';
+    const other = '10000000-0000-4000-8000-000000000022';
+    var requests = 0;
+    final client = SupabaseClient(
+      'http://127.0.0.1:1',
+      'test-key',
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+      httpClient: MockClient((request) async {
+        requests++;
+        return http.Response('{}', 200, request: request);
+      }),
+    );
+    addTearDown(client.dispose);
+    await _signIn(client, viewer);
+    final accounts = AccountSessionController(initialUserId: viewer);
+    final repository = FeedRepository(client: client, accounts: accounts);
+    final original = accounts.capture();
+    await _signIn(client, other);
+    const comment = FeedComment(
+      id: 'comment',
+      authorId: 'author',
+      authorName: 'author',
+      text: 'reply',
+    );
+
+    await expectLater(
+      repository.act(
+        (id: 'delivery', expiresAt: DateTime.utc(2027)),
+        FeedPostAction.like,
+        0,
+        'like-post',
+        original,
+      ),
+      throwsA(isA<StaleAccountSessionException>()),
+    );
+    await expectLater(
+      repository.setCommentLiked(
+        comment,
+        comment.reaction,
+        'like-comment',
+        original,
+      ),
+      throwsA(isA<StaleAccountSessionException>()),
+    );
+    expect(requests, 0);
+  });
+
   test('comment writes stay bound to the originating session', () async {
     const viewer = '10000000-0000-4000-8000-000000000011';
     const other = '10000000-0000-4000-8000-000000000012';

@@ -15,6 +15,7 @@ class FeedAccountScope {
     this.postSnapshots,
     this.timelines,
     this.outbox,
+    this.networkAvailable,
   }) {
     _accounts.generationChanges.addListener(_reset);
   }
@@ -26,6 +27,7 @@ class FeedAccountScope {
   final FeedPostSnapshotStore? postSnapshots;
   final FeedTimelineStore? timelines;
   final FeedCommentOutbox? outbox;
+  final bool? Function()? networkAvailable;
   FeedActionsCubit? _actions;
   StreamSubscription<Set<String>>? _blocks;
   StreamSubscription<FriendAccessChange>? _friendAccess;
@@ -44,6 +46,7 @@ class FeedAccountScope {
       postSnapshots: postSnapshots,
       timelines: timelines,
       outbox: outbox,
+      networkAvailable: networkAvailable,
     );
     _deliveries = outbox?.deliveries.listen((delivery) {
       if (!_accounts.isCurrent(account) ||

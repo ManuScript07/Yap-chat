@@ -390,14 +390,19 @@ class FeedRepository
     String requestId,
     AccountSessionSnapshot account,
   ) async {
-    final response = await _postRpc<Map<String, dynamic>>('apply_feed_action', {
-      'requested_id': requestId,
-      'requested_delivery': delivery.id,
-      'requested_action': action == FeedPostAction.lessSimilar
-          ? 'less_similar'
-          : action.name,
-      'expected_version': version,
-    }, account);
+    final response = await _postRpc<Map<String, dynamic>>(
+      'apply_feed_action',
+      {
+        'requested_id': requestId,
+        'requested_delivery': delivery.id,
+        'requested_action': action == FeedPostAction.lessSimilar
+            ? 'less_similar'
+            : action.name,
+        'expected_version': version,
+      },
+      account,
+      bindSession: true,
+    );
     return (
       version: response['action_version'] as int,
       liked: response['liked'] as bool,
@@ -1045,14 +1050,19 @@ class FeedRepository
     String requestId,
     AccountSessionSnapshot account,
   ) async {
-    final row = await _postRpc<Map<String, dynamic>>('set_feed_comment_liked', {
-      'requested_id': requestId,
-      'requested_comment': comment.id,
-      'requested_liked': !current.liked,
-      'expected_version': current.version,
-      'expected_comment_version': comment.commentVersion,
-      'expected_post_version': comment.postVersion,
-    }, account);
+    final row = await _postRpc<Map<String, dynamic>>(
+      'set_feed_comment_liked',
+      {
+        'requested_id': requestId,
+        'requested_comment': comment.id,
+        'requested_liked': !current.liked,
+        'expected_version': current.version,
+        'expected_comment_version': comment.commentVersion,
+        'expected_post_version': comment.postVersion,
+      },
+      account,
+      bindSession: true,
+    );
     return (
       version: row['action_version'] as int,
       liked: row['liked'] as bool,

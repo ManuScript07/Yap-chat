@@ -30,6 +30,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     FeedPostSnapshotStore? postSnapshots,
     this.timelines,
     this.outbox,
+    this._networkAvailable,
   }) : publicationCache = FeedPublicationCache(
          store: postSnapshots,
          account: account,
@@ -84,15 +85,18 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
   final bool Function() isCurrent;
   final _follows = <String, FeedFollowState>{};
   final _reactions = <String, FeedReaction>{};
+  final _commentReactions = <String, FeedReaction>{};
+  final _pendingLikes = <String, bool>{};
   final _busy = <String>{};
   final _hidden = <String>{};
-  final _reposts = <String, int>{};
+  final _reposts = <String, ({int count, int version})>{};
   final _ownReposts = <String, bool>{};
   final _commentCounts = <String, FeedCommentCount>{};
   final _followWrites = <String, Object>{};
   final _recentToggles = <String, Duration>{};
   final _clock = Stopwatch()..start();
   final Duration Function()? _elapsedOverride;
+  final bool? Function()? _networkAvailable;
   Duration get _elapsed => _elapsedOverride?.call() ?? _clock.elapsed;
   static const _toggleInterval = Duration(milliseconds: 350);
   Set<String> _blocked = const {};
@@ -109,6 +113,8 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
 
   bool get active => !isClosed && isCurrent();
   int get projectionVersion => _projectionVersion;
+  int beginProjection() => ++_projectionVersion;
+  bool get canSendLike => _networkAvailable?.call() != false;
 
   bool canShow(FeedPost post) {
     final blockedAt = _blockedAt[post.authorId];
@@ -190,6 +196,11 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     for (final post in posts) {
       _recordProjectionAccess(post, requestedAt);
       for (FeedPost? item = post; item != null; item = item.original) {
+        if (_reposts[item.id] case final saved?
+            when requestedAt > saved.version && canShow(item)) {
+          _reposts[item.id] = (count: item.repostCount, version: requestedAt);
+          countsChanged = countsChanged || saved.count != item.repostCount;
+        }
         if (item.commentCountRevision case final revision? when canShow(item)) {
           if (_updateCommentCount(item.id, (
             count: item.commentCount,
@@ -403,6 +414,30 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
         : post.reaction;
   }
 
+  FeedReaction displayReactionFor(FeedPost post) =>
+      _displayReaction(post.id, reactionFor(post));
+
+  FeedReaction commentReactionFor(FeedComment comment) {
+    final saved = _commentReactions[comment.id];
+    return saved != null && saved.version > comment.reaction.version
+        ? saved
+        : comment.reaction;
+  }
+
+  FeedReaction displayCommentReactionFor(FeedComment comment) =>
+      _displayReaction(_commentLikeKey(comment), commentReactionFor(comment));
+
+  bool commentLikeBusy(FeedComment comment) =>
+      state.busy.contains(_commentLikeKey(comment));
+
+  static String _commentLikeKey(FeedComment comment) => 'comment:${comment.id}';
+
+  FeedReaction _displayReaction(String key, FeedReaction confirmed) =>
+      switch (active ? _pendingLikes[key] : null) {
+        final liked? => _withLike(confirmed, liked),
+        null => confirmed,
+      };
+
   Future<void> toggleFollow(FeedPost post) async {
     final id = post.authorId;
     final current = followFor(post);
@@ -440,75 +475,130 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     FeedPost post, {
     bool lessSimilar = false,
     FeedPost? containingPost,
+    void Function()? onAccepted,
   }) async {
     final delivery = post.delivery;
     bool allowed() => canShowFrom(post, containingPost);
-    if (!allowed() || lessSimilar && delivery == null) return;
-    await _run(post, post.id, throttle: !lessSimilar, (requestId) async {
-      var current = reactionFor(post);
-      var receipt = delivery;
-      final action = lessSimilar
-          ? FeedPostAction.lessSimilar
-          : current.liked
-          ? FeedPostAction.unlike
-          : FeedPostAction.like;
-      if (receipt == null || !receipt.expiresAt.isAfter(DateTime.now())) {
-        if (lessSimilar) throw StateError('Recommendation delivery expired');
-        final refreshed = await repository.getPost(post.id, account);
-        if (!allowed()) return;
-        if (refreshed?.delivery == null) {
-          _hidden.add(post.id);
-          return;
-        }
-        current = refreshed!.reaction;
-        receipt = refreshed.delivery!;
-        if (current.liked == (action == FeedPostAction.like)) {
-          _reactions[post.id] = current;
-          return;
-        }
-      }
-      final validReceipt = receipt;
-      try {
-        final result = await _retry(
-          () => repository.act(
-            validReceipt,
-            action,
-            current.version,
-            requestId,
-            account,
-          ),
-          canRetry: allowed,
-        );
-        if (!allowed()) return;
-        final delta = result.liked == current.liked
-            ? 0
-            : result.liked
-            ? 1
-            : -1;
-        _reactions[post.id] = (
-          version: result.version,
-          liked: result.liked,
-          likes: (current.likes + delta).clamp(0, 1 << 53),
-        );
-        if (lessSimilar) _hidden.add(post.id);
-      } catch (error) {
-        if (allowed() && _shouldReconcile(error)) {
-          try {
-            final refreshed = await repository.getPost(post.id, account);
-            if (allowed()) {
-              if (refreshed == null) {
-                _hidden.add(post.id);
-              } else {
-                _reactions[post.id] = refreshed.reaction;
-              }
-            }
-          } catch (_) {
-            // Keep the last acknowledged state.
+    if (!allowed() || (lessSimilar ? delivery == null : !canSendLike)) return;
+    var current = reactionFor(post);
+    final liked = !current.liked;
+    await _run(
+      post,
+      post.id,
+      throttle: !lessSimilar,
+      previewLiked: lessSimilar ? null : liked,
+      onAccepted: onAccepted,
+      (requestId) async {
+        var receipt = delivery;
+        final action = lessSimilar
+            ? FeedPostAction.lessSimilar
+            : liked
+            ? FeedPostAction.like
+            : FeedPostAction.unlike;
+        if (receipt == null || !receipt.expiresAt.isAfter(DateTime.now())) {
+          if (lessSimilar) throw StateError('Recommendation delivery expired');
+          final refreshed = await repository.getPost(post.id, account);
+          if (!allowed() || !canSendLike) return;
+          if (refreshed?.delivery == null) {
+            _hidden.add(post.id);
+            return;
+          }
+          current = refreshed!.reaction;
+          receipt = refreshed.delivery!;
+          if (current.liked == (action == FeedPostAction.like)) {
+            _reactions[post.id] = current;
+            return;
           }
         }
-        rethrow;
-      }
-    });
+        final validReceipt = receipt;
+        try {
+          final result = await _retry(
+            () => repository.act(
+              validReceipt,
+              action,
+              current.version,
+              requestId,
+              account,
+            ),
+            canRetry: () => allowed() && (lessSimilar || canSendLike),
+          );
+          if (!allowed()) return;
+          _reactions[post.id] = _withLike(
+            current,
+            result.liked,
+            version: result.version,
+          );
+          if (lessSimilar) _hidden.add(post.id);
+        } catch (error) {
+          if (allowed() && canSendLike && _shouldReconcile(error)) {
+            try {
+              final refreshed = await repository.getPost(post.id, account);
+              if (allowed()) {
+                if (refreshed == null) {
+                  _hidden.add(post.id);
+                } else {
+                  _reactions[post.id] = refreshed.reaction;
+                }
+              }
+            } catch (_) {
+              // Keep the last acknowledged state.
+            }
+          }
+          rethrow;
+        }
+      },
+    );
+  }
+
+  Future<FeedReaction?> toggleCommentLike(
+    FeedPost post,
+    FeedComment comment,
+    IFeedPublicationRepository publication, {
+    required bool Function() canRetry,
+    required Future<void> Function(Object) onFailure,
+    void Function()? onAccepted,
+  }) async {
+    bool allowed() =>
+        canShow(post) &&
+        !commentHidden(comment.id) &&
+        !_blocked.contains(comment.authorId);
+    if (!allowed() || !canSendLike) return null;
+    final current = commentReactionFor(comment);
+    FeedReaction? confirmed;
+    await _run(
+      post,
+      _commentLikeKey(comment),
+      throttle: true,
+      previewLiked: !current.liked,
+      onAccepted: onAccepted,
+      (requestId) async {
+        final FeedCommentLike result;
+        try {
+          result = await _retry(
+            () => publication.setCommentLiked(
+              comment,
+              current,
+              requestId,
+              account,
+            ),
+            canRetry: () => allowed() && canRetry() && canSendLike,
+          );
+        } catch (error) {
+          await onFailure(error);
+          rethrow;
+        }
+        if (!allowed()) return;
+        final reaction = _withLike(
+          current,
+          result.liked,
+          version: result.version,
+          changeCount: result.changed,
+        );
+        _commentReactions[comment.id] = reaction;
+        confirmed = reaction;
+      },
+    );
+    return confirmed;
   }
 
   Future<void> report(FeedPost post, FeedReportReason reason) =>
@@ -523,16 +613,23 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
 
   bool alreadyReposted(FeedPost post) =>
       _ownReposts[post.repostTarget?.id] ??
-      (post.reposted ||
-          (post.repostTarget?.reposted ?? false) ||
-          _reposts.containsKey(post.repostTarget?.id));
+      (post.reposted || (post.repostTarget?.reposted ?? false));
 
-  void recordPlainRepost(FeedPost post) {
+  void recordRepostPublication(FeedPost post) {
     final original = post.original;
-    if (!active || post.authorId != account.userId || original == null) return;
-    _ownReposts[original.id] = true;
-    _reposts[original.id] = original.repostCount;
+    if (!active ||
+        post.authorId != account.userId ||
+        original == null ||
+        !canShow(original)) {
+      return;
+    }
+    if (post.text.isEmpty) _ownReposts[original.id] = true;
+    _recordRepostCount(original.id, original.repostCount);
     _publish();
+  }
+
+  void _recordRepostCount(String id, int count) {
+    _reposts[id] = (count: count, version: beginProjection());
   }
 
   Future<void> deleteOwnPost(FeedPost post, FeedPostPublisher publisher) async {
@@ -543,8 +640,8 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
       if (post.original case final target?
           when post.isRepost && post.text.isEmpty) {
         _ownReposts[target.id] = false;
-        final previous = _reposts[target.id] ?? target.repostCount;
-        _reposts[target.id] = previous > 0 ? previous - 1 : 0;
+        final previous = _reposts[target.id]?.count ?? target.repostCount;
+        _recordRepostCount(target.id, previous > 0 ? previous - 1 : 0);
       }
       publicationCache.removePost(post.id);
       hidePost(post.id);
@@ -553,11 +650,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
 
   FeedPost? _availableRepostTarget(FeedPost post) {
     final target = post.repostTarget;
-    if (target == null ||
-        post.reposted ||
-        target.reposted ||
-        _busy.contains(target.id) ||
-        _reposts.containsKey(target.id)) {
+    if (target == null || alreadyReposted(post) || _busy.contains(target.id)) {
       return null;
     }
     for (FeedPost? item = post; item != null; item = item.original) {
@@ -575,7 +668,13 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
         () => repository.repost(post.id, requestId, account),
         canRetry: () => canShow(post),
       );
-      if (canShow(target)) _reposts[target.id] = target.repostCount + 1;
+      if (canShow(target)) {
+        _ownReposts[target.id] = true;
+        _recordRepostCount(
+          target.id,
+          (_reposts[target.id]?.count ?? target.repostCount) + 1,
+        );
+      }
     });
   }
 
@@ -584,6 +683,8 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     String key,
     Future<void> Function(String) run, {
     bool throttle = false,
+    bool? previewLiked,
+    void Function()? onAccepted,
   }) async {
     final now = _elapsed;
     _recentToggles.removeWhere((_, until) => until <= now);
@@ -594,10 +695,13 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
         !_busy.add(key)) {
       return;
     }
+    if (previewLiked != null) _pendingLikes[key] = previewLiked;
     _publish();
     try {
+      onAccepted?.call();
       await run(const Uuid().v4());
     } finally {
+      _pendingLikes.remove(key);
       _busy.remove(key);
       if (active) {
         if (throttle) _recentToggles[key] = _elapsed + _toggleInterval;
@@ -640,6 +744,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     }
     _trim(_follows);
     _trim(_reactions);
+    _trim(_commentReactions);
     _trim(_reposts);
     _trim(_ownReposts);
     _trim(_commentCounts);
@@ -649,7 +754,9 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
       busy: Set.unmodifiable(_busy),
       hidden: Set.unmodifiable(_hidden),
       blocked: _blocked,
-      reposts: Map.unmodifiable(_reposts),
+      reposts: Map.unmodifiable(
+        _reposts.map((id, entry) => MapEntry(id, entry.count)),
+      ),
       commentCounts: Map.unmodifiable(_commentCounts),
       accessVersion: _accessVersion,
     ));
@@ -661,6 +768,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     thumbnailFrames.clear();
     publicationCache.clear();
     _hiddenComments.clear();
+    _pendingLikes.clear();
     return super.close();
   }
 
@@ -669,4 +777,18 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
       values.remove(values.keys.first);
     }
   }
+}
+
+FeedReaction _withLike(
+  FeedReaction current,
+  bool liked, {
+  int? version,
+  bool changeCount = true,
+}) {
+  final delta = !changeCount || liked == current.liked ? 0 : (liked ? 1 : -1);
+  return (
+    version: version ?? current.version,
+    liked: liked,
+    likes: (current.likes + delta).clamp(0, 1 << 53),
+  );
 }

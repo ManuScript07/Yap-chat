@@ -24,6 +24,7 @@ class FeedPostCard extends StatefulWidget {
     required this.onOpenPost,
     this.details = false,
     this.onComments,
+    this.onOpenComments,
   });
 
   final FeedPost post;
@@ -32,6 +33,7 @@ class FeedPostCard extends StatefulWidget {
   final ValueChanged<String> onOpenPost;
   final bool details;
   final VoidCallback? onComments;
+  final ValueChanged<String>? onOpenComments;
 
   @override
   State<FeedPostCard> createState() => _FeedPostCardState();
@@ -155,6 +157,7 @@ class _FeedPostCardState extends State<FeedPostCard>
                         containingPost: post,
                         visible: widget.visible,
                         onOpenPost: widget.onOpenPost,
+                        onOpenComments: widget.onOpenComments,
                       ),
                     if (details) _DetailsTimestamp(post: post),
                     FeedPostFooter(
@@ -162,7 +165,7 @@ class _FeedPostCardState extends State<FeedPostCard>
                       actions: timeline.actions,
                       details: details,
                       bottomSpacing: separatorSpacing,
-                      onOpenPost: widget.onOpenPost,
+                      onOpenPost: widget.onOpenComments ?? widget.onOpenPost,
                       onComments: widget.onComments,
                     ),
                   ],
@@ -186,6 +189,7 @@ class FeedQuotePreview extends StatefulWidget {
     this.containingPost,
     this.visible = true,
     this.onOpenPost,
+    this.onOpenComments,
     this.enableActions = true,
   });
 
@@ -194,6 +198,7 @@ class FeedQuotePreview extends StatefulWidget {
   final FeedPost? containingPost;
   final bool visible;
   final ValueChanged<String>? onOpenPost;
+  final ValueChanged<String>? onOpenComments;
   final bool enableActions;
 
   @override
@@ -236,11 +241,11 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
                 ? widget.containingPost ?? widget.post
                 : null,
           );
-    void openPost(String id) {
+    void openPost(String id, {bool comments = false}) {
       if (post != null &&
           timeline.isCurrentAccount() &&
           timeline.actions?.canShowFrom(post, widget.containingPost) != false) {
-        onOpenPost?.call(id);
+        (comments ? widget.onOpenComments ?? onOpenPost : onOpenPost)?.call(id);
       }
     }
 
@@ -326,7 +331,9 @@ class _FeedQuotePreviewState extends State<FeedQuotePreview>
                             ? null
                             : timeline.actions,
                         containingPost: widget.containingPost,
-                        onOpenPost: onOpenPost == null ? null : openPost,
+                        onOpenPost: onOpenPost == null
+                            ? null
+                            : (id) => openPost(id, comments: true),
                         details: false,
                         compact: true,
                         bottomSpacing: _verticalInset,

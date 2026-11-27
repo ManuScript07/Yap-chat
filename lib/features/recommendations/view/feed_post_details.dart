@@ -12,6 +12,7 @@ import 'package:yap_chat/repositories/feed/feed.dart';
 import 'package:yap_chat/router/router.gr.dart';
 import 'package:yap_chat/ui/ui.dart';
 
+import 'feed_action_button.dart';
 import 'feed_post_card.dart';
 import 'feed_screen_header.dart';
 import 'feed_attention_region.dart';
@@ -24,21 +25,22 @@ Future<void> openFeedPost(
   String id, {
   bool fromDetail = false,
   FeedPost? initial,
+  bool withFeedback = false,
 }) async {
   final actions = timeline.actions;
-  final router = StackRouterScope.of(
-    context,
-  )?.controller.root.innerRouterOf<StackRouter>(AuthGateRoute.name);
+  final router = StackRouterScope.of(context)?.controller.root
+      .innerRouterOf<StackRouter>(AuthGateRoute.name);
   if (actions == null ||
       !actions.active ||
       router == null ||
       router.current.name == FeedPostDetailsRoute.name &&
           router.current.argsAs<FeedPostDetailsRouteArgs>().id == id ||
-      ModalRoute.isCurrentOf(context) == false) {
+      ModalRoute.of(context)?.isCurrent == false) {
     return;
   }
   if (!fromDetail && !actions.beginDetail()) return;
   try {
+    if (withFeedback) FeedActionButton.feedback();
     final preview =
         initial != null && initial.id == id && actions.canShow(initial)
         ? FeedPostDetailsPreview(initial, timeline.account)
@@ -425,8 +427,18 @@ class _PublicationState extends State<_Publication> {
     if (ModalRoute.isCurrentOf(context) == false) _focus.unfocus();
   }
 
-  void _showKeyboard() {
-    if (ModalRoute.isCurrentOf(context) == false) return;
+  final _commentFeedbackClock = Stopwatch()..start();
+  Duration _nextCommentFeedback = Duration.zero;
+
+  void _showKeyboard({bool withFeedback = false}) {
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    if (withFeedback &&
+        MediaQuery.viewInsetsOf(context).bottom == 0 &&
+        _commentFeedbackClock.elapsed >= _nextCommentFeedback) {
+      _nextCommentFeedback =
+          _commentFeedbackClock.elapsed + const Duration(milliseconds: 350);
+      FeedActionButton.feedback();
+    }
     final editor = _focus.context?.findAncestorStateOfType<EditableTextState>();
     if (editor == null) {
       _focus.requestFocus();
@@ -497,19 +509,29 @@ class _PublicationState extends State<_Publication> {
 
   @override
   Widget build(BuildContext context) {
+    void open(String id, {bool comments = false}) {
+      unawaited(
+        openFeedPost(
+          context,
+          widget.timeline,
+          id,
+          fromDetail: true,
+          initial: widget.post.original,
+          withFeedback: comments,
+        ),
+      );
+    }
+
     final card = FeedPostCard(
       post: widget.post,
       timeline: widget.timeline,
       visible: true,
       details: true,
-      onComments: _comments == null ? null : _showKeyboard,
-      onOpenPost: (id) => openFeedPost(
-        context,
-        widget.timeline,
-        id,
-        fromDetail: true,
-        initial: widget.post.original,
-      ),
+      onComments: _comments == null
+          ? null
+          : () => _showKeyboard(withFeedback: true),
+      onOpenPost: open,
+      onOpenComments: (id) => open(id, comments: true),
     );
     final comments = _comments;
     final media = MediaQuery.of(context);

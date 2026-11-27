@@ -86,9 +86,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   final _sent = <String, FeedComment>{};
   Map<String, FeedCommentOutboxEntry> _queued = const {};
   StreamSubscription<List<FeedCommentOutboxEntry>>? _outboxSubscription;
-  final _reactions = <String, FeedReaction>{};
   final _busy = <String>{};
-  final _recentActions = <String, Duration>{};
   final _clock = Stopwatch()..start();
   ({String text, String? replyTo, String id})? _pending;
   bool _ready = false;
@@ -304,14 +302,11 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       !actions.commentHidden(comment.id) &&
       !actions.state.blocked.contains(comment.authorId);
 
-  bool busy(FeedComment comment) => _busy.contains(comment.id);
+  bool busy(FeedComment comment) =>
+      _busy.contains(comment.id) || actions.commentLikeBusy(comment);
 
-  FeedReaction reactionFor(FeedComment comment) {
-    final updated = _reactions[comment.id];
-    return updated != null && updated.version > comment.reaction.version
-        ? updated
-        : comment.reaction;
-  }
+  FeedReaction reactionFor(FeedComment comment) =>
+      actions.commentReactionFor(comment);
 
   void selectSort(FeedCommentSort sort) {
     if (!_active || sort == _pendingSort) return;
@@ -606,9 +601,8 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   }
 
   Future<void> _revalidateAfterConflict(_CommentPage page) =>
-      page.revalidation ??= _revalidate(
-        page,
-      ).whenComplete(() => page.revalidation = null);
+      page.revalidation ??= _revalidate(page)
+          .whenComplete(() => page.revalidation = null);
 
   Future<void> _revalidate(_CommentPage page) async {
     final revision = _revision;
@@ -705,45 +699,39 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     }
   }
 
-  Future<void> toggleLike(FeedComment comment) async {
-    final now = _clock.elapsed;
-    _recentActions.removeWhere((_, until) => until <= now);
-    if (_recentActions.containsKey(comment.id) || !_begin(comment)) return;
-    final current = reactionFor(comment);
+  Future<void> toggleLike(
+    FeedComment comment, {
+    void Function()? onAccepted,
+  }) async {
+    if (!canReadPages || !available(comment) || busy(comment)) return;
     final page = comment.id == comment.threadId
         ? _root
         : _threads[comment.threadId] ?? _root;
-    final id = const Uuid().v4();
-    Future<FeedCommentLike> send() =>
-        repository.setCommentLiked(comment, current, id, actions.account);
-    try {
-      final result = await _retry(send, comment);
-      if (!actions.canShow(_post) || actions.commentHidden(comment.id)) return;
-      final reaction = (
-        version: result.version,
-        liked: result.liked,
-        likes: (current.likes + (result.changed ? (result.liked ? 1 : -1) : 0))
-            .clamp(0, 0x7fffffff),
-      );
-      if (_active && available(comment)) _reactions[comment.id] = reaction;
-      actions.publicationCache.updateComments(
-        (_, saved) => mapFeedCommentPage(
-          saved,
-          (row) => _applyReaction(row, comment.id, reaction),
-        ),
-        postId: _post.id,
-      );
-    } catch (error) {
-      _handleAccessError(error, comment: comment);
-      if (error is PostgrestException && error.code == 'PT409') {
-        await _revalidateAfterConflict(page);
-      }
-      rethrow;
-    } finally {
-      _recentActions[comment.id] =
-          _clock.elapsed + const Duration(milliseconds: 350);
-      _finish(comment);
+    final reaction = await actions.toggleCommentLike(
+      _post,
+      comment,
+      repository,
+      onAccepted: onAccepted,
+      canRetry: () => canReadPages && available(comment),
+      onFailure: (error) async {
+        _handleAccessError(error, comment: comment);
+        if (error is PostgrestException && error.code == 'PT409') {
+          await _revalidateAfterConflict(page);
+        }
+      },
+    );
+    if (reaction == null ||
+        !actions.canShow(_post) ||
+        actions.commentHidden(comment.id)) {
+      return;
     }
+    actions.publicationCache.updateComments(
+      (_, saved) => mapFeedCommentPage(
+        saved,
+        (row) => _applyReaction(row, comment.id, reaction),
+      ),
+      postId: _post.id,
+    );
   }
 
   Future<void> report(FeedComment comment, FeedReportReason reason) async {
@@ -764,9 +752,10 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   }
 
   bool _begin(FeedComment comment) {
-    if (!_active || !_ready || !available(comment) || !_busy.add(comment.id)) {
+    if (!_active || !_ready || !available(comment) || busy(comment)) {
       return false;
     }
+    _busy.add(comment.id);
     _publish();
     return true;
   }

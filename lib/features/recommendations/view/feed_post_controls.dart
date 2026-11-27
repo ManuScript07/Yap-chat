@@ -13,7 +13,10 @@ import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/repositories.dart';
 import 'package:yap_chat/ui/ui.dart';
 
+import 'feed_action_button.dart';
 import 'feed_composer_navigation.dart';
+
+export 'feed_action_button.dart';
 
 class FeedPostAuthorAvatar extends StatelessWidget {
   const FeedPostAuthorAvatar({
@@ -648,7 +651,7 @@ class FeedPostFooter extends StatelessWidget {
     >(
       bloc: actions,
       selector: (state) => (
-        actions.reactionFor(post),
+        actions.displayReactionFor(post),
         state.busy.contains(post.id),
         state.reposts[post.id],
         actions.commentCountFor(post),
@@ -689,6 +692,9 @@ class FeedPostFooter extends StatelessWidget {
       required bool stacked,
       bool active = false,
       bool readOnly = false,
+      bool animateCount = false,
+      bool reserveTap = false,
+      ValueChanged<VoidCallback>? onLike,
     }) {
       return FeedActionButton(
         icon: icon,
@@ -700,30 +706,39 @@ class FeedPostFooter extends StatelessWidget {
         stacked: stacked,
         active: active,
         readOnly: readOnly,
+        animateCount: animateCount,
+        reserveTap: reserveTap,
+        onLike: onLike,
       );
     }
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final scaledCounterSize = MediaQuery.textScalerOf(
-          context,
-        ).scale(counterSize);
+        final scaledCounterSize = MediaQuery.textScalerOf(context)
+            .scale(counterSize);
         final stacked =
             (constraints.maxWidth - (compact ? 0 : shareWidth)) / 4 <
             iconSize + counterGap + scaledCounterSize * 2;
         final like = item(
           reaction.liked ? Icons.favorite : Icons.favorite_border,
-          l10n.feedLike,
+          reaction.liked ? l10n.feedUnlike : l10n.feedLike,
           reaction.likes,
-          actions != null && !busy && (compact || post.delivery != null)
-              ? () => _perform(
+          null,
+          onLike: actions != null && !busy && (compact || post.delivery != null)
+              ? (accepted) => _perform(
                   context,
-                  () => actions.act(post, containingPost: containingPost),
+                  () => actions.act(
+                    post,
+                    containingPost: containingPost,
+                    onAccepted: accepted,
+                  ),
                 )
               : null,
           stacked: stacked,
           active: reaction.liked,
           readOnly: compact && actions == null,
+          animateCount: true,
+          reserveTap: actions != null,
         );
         Widget views(int count) => item(
           Icons.visibility_outlined,
@@ -736,16 +751,7 @@ class FeedPostFooter extends StatelessWidget {
         final attention = actions?.attention;
         final row = Row(
           children: [
-            Expanded(
-              child: compact && busy
-                  ? GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      excludeFromSemantics: true,
-                      onTap: () {},
-                      child: like,
-                    )
-                  : like,
-            ),
+            Expanded(child: like),
             Expanded(
               child: item(
                 Icons.chat_bubble_outline,
@@ -758,6 +764,7 @@ class FeedPostFooter extends StatelessWidget {
                     : null,
                 stacked: stacked,
                 readOnly: compact && onOpenPost == null,
+                animateCount: true,
               ),
             ),
             Expanded(
@@ -766,9 +773,15 @@ class FeedPostFooter extends StatelessWidget {
                 l10n.feedRepost,
                 repostCount ?? post.repostCount,
                 openComposer
-                    ? () => openFeedComposer(context, repost: post)
+                    ? () => openFeedComposer(
+                        context,
+                        repost: post,
+                        withFeedback: true,
+                      )
                     : canRepost && actions != null
                     ? () async {
+                        if (ModalRoute.of(context)?.isCurrent == false) return;
+                        FeedActionButton.feedback();
                         final confirmed = await showConfirmationDialog(
                           context,
                           title: l10n.feedRepost,
@@ -783,6 +796,7 @@ class FeedPostFooter extends StatelessWidget {
                     : null,
                 stacked: stacked,
                 readOnly: compact && !openComposer,
+                animateCount: true,
               ),
             ),
             Expanded(
@@ -856,109 +870,6 @@ class FeedDivider extends StatelessWidget {
   );
 }
 
-class FeedActionButton extends StatelessWidget {
-  const FeedActionButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.count,
-    required this.onPressed,
-    required this.compact,
-    required this.complete,
-    this.alignment,
-    this.stacked = false,
-    this.active = false,
-    this.readOnly = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final int? count;
-  final VoidCallback? onPressed;
-  final NumberFormat compact;
-  final NumberFormat complete;
-  final AlignmentGeometry? alignment;
-  final bool stacked;
-  final bool active;
-  final bool readOnly;
-
-  static const buttonHeight = 44.0;
-  static const iconSize = 22.0;
-  static const counterSize = 14.0;
-  static const counterGap = 5.0;
-  static final _thousandsSuffix = RegExp(r'[\s\u00a0]*тыс\.?$');
-
-  static ButtonStyle style(AlignmentGeometry alignment) => TextButton.styleFrom(
-    alignment: alignment,
-    minimumSize: const Size(0, buttonHeight),
-    padding: EdgeInsets.zero,
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    overlayColor: Colors.transparent,
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = context.colorScheme;
-    final count = this.count;
-    final color = active ? colorScheme.primary : colorScheme.outline;
-    final align =
-        alignment ??
-        (count == null
-            ? AlignmentDirectional.centerEnd
-            : AlignmentDirectional.centerStart);
-    final glyph = Icon(icon, size: iconSize, color: color);
-    final counter = count == null
-        ? null
-        : Text(
-            compact
-                .format(count)
-                .toLowerCase()
-                .replaceFirst(_thousandsSuffix, 'к'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppTextStyles.metadata.copyWith(
-              fontSize: counterSize,
-              fontWeight: FontWeight.w600,
-              color: color,
-            ),
-          );
-    final content = counter == null
-        ? glyph
-        : stacked
-        ? Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [glyph, counter],
-          )
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              glyph,
-              SizedBox(width: counterGap),
-              Flexible(child: counter),
-            ],
-          );
-    return Semantics(
-      label: label,
-      value: count == null ? null : complete.format(count),
-      child: Tooltip(
-        excludeFromSemantics: true,
-        message: label,
-        child: readOnly
-            ? Align(
-                alignment: align,
-                child: ExcludeSemantics(child: content),
-              )
-            : TextButton(
-                style: style(align),
-                onPressed: onPressed,
-                child: ExcludeSemantics(child: content),
-              ),
-      ),
-    );
-  }
-}
-
 Uri _postLink(FeedPost post) => FeedPostLink.create(post.id);
 
 TextStyle _metadataStyle(BuildContext context) => AppTextStyles.metadata
@@ -968,9 +879,8 @@ String feedRelativeTime(BuildContext context, DateTime createdAt) {
   final elapsed = DateTime.now().difference(createdAt);
   final l10n = context.l10n;
   if (elapsed.isNegative || elapsed.inDays >= 7) {
-    return MaterialLocalizations.of(
-      context,
-    ).formatCompactDate(createdAt.toLocal());
+    return MaterialLocalizations.of(context)
+        .formatCompactDate(createdAt.toLocal());
   }
   if (elapsed.inMinutes < 1) return l10n.timeJustNow.toLowerCase();
   if (elapsed.inHours < 1) return l10n.feedMinutesAgo(elapsed.inMinutes);

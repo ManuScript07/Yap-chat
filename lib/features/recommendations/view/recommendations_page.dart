@@ -168,12 +168,14 @@ class _RecommendationsPageState extends State<RecommendationsPage>
       },
     );
     final friends = context.read<IFriendsRepository?>();
+    final connection = context.read<AppConnectionStatus?>();
     final scope =
         context.read<FeedAccountScope?>() ??
         (_localFeedScope ??= FeedAccountScope(
           accounts,
           repository,
           blocks: context.read<IBlocklistRepository?>(),
+          networkAvailable: () => connection?.networkAvailability.value,
           friends: friends is IFriendAccessRepository
               ? friends as IFriendAccessRepository
               : null,

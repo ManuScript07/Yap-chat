@@ -57,9 +57,8 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(scale)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
           child: child!,
         ),
         home: Scaffold(
@@ -81,6 +80,65 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'post like rolls before acknowledgement and rolls back on failure',
+    (tester) async {
+      final reply = repository.pendingReaction = Completer();
+      final haptics = <Object?>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          haptics.add(call.arguments);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final post = _post(
+        'author',
+        reaction: (version: 0, liked: false, likes: 8),
+        delivery: (
+          id: 'delivery',
+          expiresAt: DateTime.now().add(const Duration(minutes: 1)),
+        ),
+      );
+      final opened = <String>[];
+      await mount(tester, [post], onOpen: opened.add);
+      final footer = find.byType(FeedPostFooter);
+      final area = tester.getRect(footer);
+      final tap = tester.getCenter(find.byIcon(Icons.favorite_border));
+      await tester.tapAt(tap);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(find.byIcon(Icons.favorite), findsOneWidget);
+      expect(
+        find.descendant(of: footer, matching: find.text('8')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: footer, matching: find.text('9')),
+        findsOneWidget,
+      );
+      expect(actions.reactionFor(post), post.reaction);
+      await tester.tapAt(tap);
+      expect(haptics, ['HapticFeedbackType.lightImpact']);
+      expect(repository.reactionWrites, hasLength(1));
+      expect(opened, isEmpty);
+      expect(tester.getRect(footer), area);
+
+      reply.completeError(StateError('test write failure'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+      expect(
+        find.descendant(of: footer, matching: find.text('8')),
+        findsOneWidget,
+      );
+      expect(haptics, hasLength(1));
+      expect(repository.postReads, isEmpty);
+    },
+  );
 
   testWidgets(
     'repost attribution uses theme colors outside friends and details',
@@ -208,9 +266,10 @@ void main() {
     await tester.tap(find.text('quote body', findRichText: true));
     expect(opened, [original.id, original.id, quote.id]);
 
-    await tester.tap(like);
+    final likePosition = tester.getCenter(like);
+    await tester.tapAt(likePosition);
     await tester.pump();
-    await tester.tap(like);
+    await tester.tapAt(likePosition);
     expect(repository.postReads, [original.id]);
     expect(repository.reactionWrites, isEmpty);
     repository.postRead.complete(
@@ -584,9 +643,8 @@ void main() {
     final like = find.byIcon(Icons.favorite);
     final name = find.text(post.authorName!);
     final date = find.text(
-      MaterialLocalizations.of(
-        tester.element(name),
-      ).formatCompactDate(post.createdAt.toLocal()),
+      MaterialLocalizations.of(tester.element(name))
+          .formatCompactDate(post.createdAt.toLocal()),
     );
     final follow = find.byType(PrimaryIconButton);
     expect(
@@ -1009,6 +1067,7 @@ class _Posts extends MockFeedRepository
   late final postRead = Completer<FeedPost?>();
   final postReads = <String>[];
   final reactionWrites = <(String, FeedPostAction, int)>[];
+  Completer<({int version, bool liked})>? pendingReaction;
   final galleryPosts = <String>[];
 
   @override
@@ -1037,6 +1096,7 @@ class _Posts extends MockFeedRepository
     AccountSessionSnapshot account,
   ) async {
     reactionWrites.add((delivery.id, action, version));
+    if (pendingReaction case final pending?) return pending.future;
     return (version: version + 1, liked: action == FeedPostAction.like);
   }
 

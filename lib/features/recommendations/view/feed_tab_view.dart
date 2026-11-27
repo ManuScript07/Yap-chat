@@ -389,19 +389,28 @@ class _FeedRowsState extends State<_FeedRows> {
             rows.indexOf((key as ValueKey<String>).value),
         itemBuilder: (context, index) {
           final post = rows.posts[index];
-          return _cards[post] ??= FeedAttentionCard(
+          if (_cards[post] case final cached?) return cached;
+          void open(String id, {bool comments = false}) {
+            unawaited(
+              openFeedPost(
+                this.context,
+                timeline,
+                id,
+                initial: post.id == id ? post : post.original,
+                withFeedback: comments,
+              ),
+            );
+          }
+
+          return _cards[post] = FeedAttentionCard(
             key: ValueKey(post.id),
             post: post,
             child: FeedPostCard(
               post: post,
               timeline: timeline,
               visible: widget.visible,
-              onOpenPost: (id) => openFeedPost(
-                this.context,
-                timeline,
-                id,
-                initial: post.id == id ? post : post.original,
-              ),
+              onOpenPost: open,
+              onOpenComments: (id) => open(id, comments: true),
             ),
           );
         },

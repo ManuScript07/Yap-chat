@@ -208,7 +208,7 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
       confirmed: state.confirmed,
       failed: state.failed && refreshProgress.value,
     ));
-    final requestedAt = actions.projectionVersion;
+    final requestedAt = actions.beginProjection();
     final generation = ++_readGeneration;
     final restoring = state.post == null ? _restore(generation) : null;
     if (_networkAvailability?.value == false) {
