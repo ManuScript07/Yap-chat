@@ -40,11 +40,11 @@ begin
   end loop;
   if has_function_privilege('authenticated', 'private.project_feed_inbox_group(uuid,feed.inbox_groups,timestamptz)', 'execute')
      or has_table_privilege('authenticated','feed.inbox_read_receipts','select,insert,update,delete')
-     or has_table_privilege('authenticated','feed.inbox_seen_events','select,insert,update,delete') then
+     or has_table_privilege('authenticated','feed.inbox_events','select,insert,update,delete') then
     raise exception 'Raw receipt or unchecked reader is accessible to a client';
   end if;
   if exists (select from pg_class where oid in ('feed.inbox_read_receipts'::regclass,
-    'feed.inbox_seen_events'::regclass) and not relrowsecurity) then
+    'feed.inbox_events'::regclass) and not relrowsecurity) then
     raise exception 'Inbox read state tables require RLS';
   end if;
 

@@ -1,0 +1,150 @@
+import 'feed_post.dart';
+
+enum FeedInboxKind {
+  postLike('post_like'),
+  postComment('post_comment'),
+  postRepost('post_repost'),
+  postQuote('post_quote'),
+  commentLike('comment_like'),
+  commentReply('comment_reply'),
+  postModerated('post_moderated'),
+  commentModerated('comment_moderated');
+
+  const FeedInboxKind(this.wireValue);
+
+  final String wireValue;
+
+  bool get isModeration =>
+      this == FeedInboxKind.postModerated ||
+      this == FeedInboxKind.commentModerated;
+
+  bool get targetsComment =>
+      this == FeedInboxKind.postComment ||
+      this == FeedInboxKind.commentLike ||
+      this == FeedInboxKind.commentReply;
+
+  static FeedInboxKind decode(String value) => values.firstWhere(
+    (kind) => kind.wireValue == value,
+    orElse: () => throw const FormatException('Invalid feed inbox kind'),
+  );
+}
+
+class FeedInboxActor {
+  FeedInboxActor.fromJson(Map<String, dynamic> json)
+    : id = json['id'] as String,
+      displayName = json['display_name'] as String?,
+      username = json['username'] as String?,
+      avatarUrl = json['avatar_url'] as String?,
+      avatarPath = json['avatar_storage_path'] as String?,
+      avatarRevision = json['avatar_updated_at'] as String?;
+
+  final String id;
+  final String? displayName;
+  final String? username;
+  final String? avatarUrl;
+  final String? avatarPath;
+  final String? avatarRevision;
+}
+
+class FeedInboxThumbnail {
+  FeedInboxThumbnail.fromJson(Map<String, dynamic> json)
+    : postId = json['post_id'] as String,
+      authorId = json['author_id'] as String,
+      friendsOnly = switch (json['audience']) {
+        'public' => false,
+        'friends' => true,
+        _ => throw const FormatException('Invalid inbox thumbnail audience'),
+      },
+      photo = FeedPhoto(
+        id: json['id'] as String,
+        thumbnailPath: json['path'] as String,
+        width: json['width'] as int?,
+        height: json['height'] as int?,
+      );
+
+  final String postId;
+  final String authorId;
+  final bool friendsOnly;
+  final FeedPhoto photo;
+}
+
+class FeedInboxItem {
+  factory FeedInboxItem.fromJson(Map<String, dynamic> json) {
+    final kind = FeedInboxKind.decode(json['kind'] as String);
+    final postId = json['post_id'] as String?;
+    final commentId = json['comment_id'] as String?;
+    final decisionId = json['decision_id'] as String?;
+    if ((kind.isModeration ? decisionId == null : postId == null) ||
+        (kind.targetsComment && commentId == null)) {
+      throw const FormatException('Missing feed inbox destination');
+    }
+    final thumbnail = json['thumbnail'] as Map<String, dynamic>?;
+    return FeedInboxItem._(
+      id: json['id'] as String,
+      kind: kind,
+      occurredAt: DateTime.parse(json['occurred_at'] as String),
+      unread: json['unread'] as bool,
+      actors: kind.isModeration
+          ? const []
+          : List.unmodifiable([
+              for (final actor in json['actors'] as List<dynamic>)
+                FeedInboxActor.fromJson(actor as Map<String, dynamic>),
+            ]),
+      actorCount: kind.isModeration ? 0 : json['actor_count'] as int,
+      postId: kind.isModeration ? null : postId,
+      commentId: kind.isModeration ? null : commentId,
+      commentPreview: kind.isModeration
+          ? null
+          : json['comment_preview'] as String?,
+      thumbnail: kind.isModeration || thumbnail == null
+          ? null
+          : FeedInboxThumbnail.fromJson(thumbnail),
+      decisionId: kind.isModeration ? decisionId : null,
+    );
+  }
+
+  const FeedInboxItem._({
+    required this.id,
+    required this.kind,
+    required this.occurredAt,
+    required this.unread,
+    required this.actors,
+    required this.actorCount,
+    required this.postId,
+    required this.commentId,
+    required this.commentPreview,
+    required this.thumbnail,
+    required this.decisionId,
+  });
+
+  final String id;
+  final FeedInboxKind kind;
+  final DateTime occurredAt;
+  final bool unread;
+  final List<FeedInboxActor> actors;
+  final int actorCount;
+  final String? postId;
+  final String? commentId;
+  final String? commentPreview;
+  final FeedInboxThumbnail? thumbnail;
+  final String? decisionId;
+}
+
+class FeedInboxPage {
+  FeedInboxPage.fromJson(Map<String, dynamic> json)
+    : items = List.unmodifiable([
+        for (final item in json['items'] as List<dynamic>)
+          FeedInboxItem.fromJson(item as Map<String, dynamic>),
+      ]),
+      nextCursor = json['next_cursor'] as String?,
+      readReceipt = json['read_receipt'] as String?,
+      pageUnreadCount = json['page_unread_count'] as int;
+
+  final List<FeedInboxItem> items;
+  final String? nextCursor;
+  final String? readReceipt;
+  final int pageUnreadCount;
+}
+
+/// The count covers only this scan page. A remaining cursor can accompany zero.
+typedef FeedInboxUnreadPage = ({int unreadCount, String? nextCursor});

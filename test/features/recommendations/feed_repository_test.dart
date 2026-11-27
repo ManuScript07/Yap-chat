@@ -15,6 +15,180 @@ import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 
 void main() {
+  test('rejects a missing comment target or an unknown thumbnail audience', () {
+    expect(
+      () =>
+          FeedInboxItem.fromJson({'kind': 'comment_reply', 'post_id': 'post'}),
+      throwsFormatException,
+    );
+    expect(
+      () => FeedInboxThumbnail.fromJson({
+        'post_id': 'post',
+        'author_id': 'author',
+        'audience': 'unknown',
+      }),
+      throwsFormatException,
+    );
+  });
+
+  test('reads inbox pages, scoped previews and retryable receipts', () async {
+    const viewer = '10000000-0000-4000-8000-000000000081';
+    final requests = <(String, Map<String, dynamic>)>[];
+    final client = SupabaseClient(
+      'http://127.0.0.1:1',
+      'test-key',
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+      httpClient: MockClient((request) async {
+        final rpc = request.url.pathSegments.last;
+        requests.add((rpc, jsonDecode(request.body) as Map<String, dynamic>));
+        final Object result = switch (rpc) {
+          'get_feed_inbox' => {
+            'items': [
+              {
+                'id': 'group',
+                'kind': 'comment_reply',
+                'occurred_at': '2026-11-28T03:04:05Z',
+                'unread': true,
+                'actors': [
+                  {
+                    'id': 'actor',
+                    'display_name': 'name',
+                    'avatar_storage_path': 'actor/avatar.jpg',
+                  },
+                ],
+                'actor_count': 2,
+                'post_id': 'post',
+                'comment_id': 'reply',
+                'comment_preview': 'text',
+                'thumbnail': {
+                  'id': 'photo',
+                  'path': 'post/thumbnail.jpg',
+                  'post_id': 'original',
+                  'author_id': 'owner',
+                  'audience': 'friends',
+                },
+              },
+              {
+                'id': 'notice',
+                'kind': 'comment_moderated',
+                'occurred_at': '2026-11-28T03:04:05Z',
+                'unread': false,
+                'decision_id': 'decision',
+                'post_id': 'unexpected',
+                'comment_preview': 'unexpected',
+              },
+            ],
+            'page_unread_count': 1,
+            'read_receipt': 'receipt',
+          },
+          'get_feed_inbox_unread' => {
+            'unread_count': 0,
+            'next_cursor': 'more-untested-groups',
+          },
+          'mark_feed_inbox_read' => false,
+          _ => throw StateError('Unexpected inbox RPC'),
+        };
+        return http.Response(
+          jsonEncode(result),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+    await _signIn(client, viewer);
+    final accounts = AccountSessionController(initialUserId: viewer);
+    final IFeedInboxRepository repository = FeedRepository(
+      client: client,
+      accounts: accounts,
+    );
+    final account = accounts.capture();
+
+    final page = await repository.getInbox(account, cursor: 'page', limit: 8);
+    expect(page.pageUnreadCount, 1);
+    expect(page.readReceipt, 'receipt');
+    expect(page.nextCursor, isNull);
+    final reply = page.items.first;
+    expect(reply.kind, FeedInboxKind.commentReply);
+    expect(reply.actors.single.avatarPath, 'actor/avatar.jpg');
+    expect(reply.actorCount, 2);
+    expect(reply.postId, 'post');
+    expect(reply.commentId, 'reply');
+    expect(reply.commentPreview, 'text');
+    expect(reply.thumbnail?.postId, 'original');
+    expect(reply.thumbnail?.friendsOnly, isTrue);
+    expect(reply.thumbnail?.photo.thumbnailPath, 'post/thumbnail.jpg');
+    final moderation = page.items.last;
+    expect(moderation.decisionId, 'decision');
+    expect(moderation.postId, isNull);
+    expect(moderation.commentPreview, isNull);
+
+    expect(await repository.getInboxUnread(account, cursor: 'unread'), (
+      unreadCount: 0,
+      nextCursor: 'more-untested-groups',
+    ));
+    expect(await repository.markInboxRead(page.readReceipt!, account), isFalse);
+    expect(requests.map((request) => [request.$1, request.$2]), [
+      [
+        'get_feed_inbox',
+        {'requested_cursor': 'page', 'requested_limit': 8},
+      ],
+      [
+        'get_feed_inbox_unread',
+        {'requested_cursor': 'unread'},
+      ],
+      [
+        'mark_feed_inbox_read',
+        {'requested_receipt': 'receipt'},
+      ],
+    ]);
+  });
+
+  test('inbox reads are discarded after an account switch', () async {
+    const viewer = '10000000-0000-4000-8000-000000000083';
+    const other = '10000000-0000-4000-8000-000000000084';
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final authorization = <String?>[];
+    final client = SupabaseClient(
+      'http://127.0.0.1:1',
+      'test-key',
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+      httpClient: MockClient((request) async {
+        authorization.add(request.headers['authorization']);
+        entered.complete();
+        await release.future;
+        return http.Response(
+          '{"unread_count":1}',
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+    await _signIn(client, viewer);
+    final token = client.auth.currentSession!.accessToken;
+    final accounts = AccountSessionController(initialUserId: viewer);
+    final repository = FeedRepository(client: client, accounts: accounts);
+    final account = accounts.capture();
+    final read = expectLater(
+      repository.getInboxUnread(account),
+      throwsA(isA<StaleAccountSessionException>()),
+    );
+    await entered.future;
+    await _signIn(client, other);
+    accounts.setAuthenticatedUser(other);
+    release.complete();
+    await read;
+    await expectLater(
+      repository.markInboxRead('old-receipt', account),
+      throwsA(isA<StaleAccountSessionException>()),
+    );
+    expect(authorization, ['Bearer $token']);
+  });
+
   test('likes cannot use a session from a different account', () async {
     const viewer = '10000000-0000-4000-8000-000000000021';
     const other = '10000000-0000-4000-8000-000000000022';

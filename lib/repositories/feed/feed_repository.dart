@@ -11,6 +11,7 @@ import 'package:yap_chat/core/services/services.dart';
 import 'feed_attention_event.dart';
 import 'feed_comment_projection.dart';
 import 'feed_formatting.dart';
+import 'feed_inbox.dart';
 import 'feed_post.dart';
 import 'feed_post_projection.dart';
 import 'feed_submission.dart';
@@ -136,6 +137,21 @@ abstract interface class IFeedPublicationRepository {
   });
 }
 
+abstract interface class IFeedInboxRepository {
+  Future<FeedInboxPage> getInbox(
+    AccountSessionSnapshot account, {
+    String? cursor,
+    int limit = 20,
+  });
+
+  Future<FeedInboxUnreadPage> getInboxUnread(
+    AccountSessionSnapshot account, {
+    String? cursor,
+  });
+
+  Future<bool> markInboxRead(String receipt, AccountSessionSnapshot account);
+}
+
 abstract interface class IFeedSubmissionRepository {
   Future<FeedPost> submitPost(
     FeedSubmission submission,
@@ -158,6 +174,7 @@ class FeedRepository
         IFeedPostRepository,
         IFeedAttentionRepository,
         IFeedPublicationRepository,
+        IFeedInboxRepository,
         IFeedSubmissionRepository {
   FeedRepository({
     required this._client,
@@ -982,6 +999,46 @@ class FeedRepository
       // Access is checked separately from the file and logout clears the scope.
     }
   }
+
+  @override
+  Future<FeedInboxPage> getInbox(
+    AccountSessionSnapshot account, {
+    String? cursor,
+    int limit = 20,
+  }) async => FeedInboxPage.fromJson(
+    await _postRpc<Map<String, dynamic>>(
+      'get_feed_inbox',
+      {'requested_cursor': ?cursor, 'requested_limit': limit},
+      account,
+      bindSession: true,
+    ),
+  );
+
+  @override
+  Future<FeedInboxUnreadPage> getInboxUnread(
+    AccountSessionSnapshot account, {
+    String? cursor,
+  }) async {
+    final result = await _postRpc<Map<String, dynamic>>(
+      'get_feed_inbox_unread',
+      {'requested_cursor': ?cursor},
+      account,
+      bindSession: true,
+    );
+    return (
+      unreadCount: result['unread_count'] as int,
+      nextCursor: result['next_cursor'] as String?,
+    );
+  }
+
+  @override
+  Future<bool> markInboxRead(String receipt, AccountSessionSnapshot account) =>
+      _postRpc<bool>(
+        'mark_feed_inbox_read',
+        {'requested_receipt': receipt},
+        account,
+        bindSession: true,
+      );
 
   @override
   Future<FeedCommentsPage> getComments(
