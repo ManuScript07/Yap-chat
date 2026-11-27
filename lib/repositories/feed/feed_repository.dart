@@ -135,6 +135,12 @@ abstract interface class IFeedSubmissionRepository {
   Future<FeedPost> submitPost(
     FeedSubmission submission,
     File Function(FeedDraftPhoto) photoFile,
+    AccountSessionSnapshot account, {
+    void Function(FeedPublicationPhase)? onPhase,
+  });
+
+  Future<FeedSubmissionCancellation> cancelSubmission(
+    String id,
     AccountSessionSnapshot account,
   );
 
@@ -359,13 +365,16 @@ class FeedRepository
     String requestId,
     AccountSessionSnapshot account,
   ) async {
-    final response =
-        await _postRpc<Map<String, dynamic>>('set_feed_author_followed', {
-          'requested_id': requestId,
-          'requested_author': authorId,
-          'requested_following': !current.following,
-          'expected_version': current.version,
-        }, account);
+    final response = await _postRpc<Map<String, dynamic>>(
+      'set_feed_author_followed',
+      {
+        'requested_id': requestId,
+        'requested_author': authorId,
+        'requested_following': !current.following,
+        'expected_version': current.version,
+      },
+      account,
+    );
     return (
       version: response['version'] as int,
       following: response['following'] as bool,
@@ -441,14 +450,16 @@ class FeedRepository
   Future<FeedPost> submitPost(
     FeedSubmission submission,
     File Function(FeedDraftPhoto) photoFile,
-    AccountSessionSnapshot account,
-  ) async {
+    AccountSessionSnapshot account, {
+    void Function(FeedPublicationPhase)? onPhase,
+  }) async {
     final text = submission.text;
     final formatting = encodeFeedFormatting(
       submission.formatting,
       submission.links,
     );
     if (submission.editId case final id?) {
+      onPhase?.call(FeedPublicationPhase.sending);
       try {
         return decodeFeedPost(
           await _postRpc<Map<String, dynamic>>(
@@ -478,6 +489,11 @@ class FeedRepository
       }
     }
 
+    onPhase?.call(
+      submission.photos.isEmpty
+          ? FeedPublicationPhase.sending
+          : FeedPublicationPhase.processing,
+    );
     if (await _previousIfLocationExpired(submission, account)
         case final previous?) {
       return previous;
@@ -498,6 +514,7 @@ class FeedRepository
             },
     };
     if (submission.originalId case final original?) {
+      onPhase?.call(FeedPublicationPhase.sending);
       await _postRpc<Object?>(
         'create_feed_repost',
         {...fields, 'requested_original': original},
@@ -511,6 +528,7 @@ class FeedRepository
         submission,
         photoFile,
         account,
+        onPhase,
       );
       if (published) return _readSubmittedPost(submission.id, account);
       if (await _previousIfLocationExpired(submission, account)
@@ -518,6 +536,7 @@ class FeedRepository
         return previous;
       }
     }
+    onPhase?.call(FeedPublicationPhase.sending);
     final row = await _postRpc<Map<String, dynamic>>(
       'publish_feed_post',
       {
@@ -540,33 +559,29 @@ class FeedRepository
         submission.hasFreshLocation(DateTime.now())) {
       return null;
     }
-    final previous = await _postRpc<Map<String, dynamic>?>(
-      'get_feed_post',
-      {'requested_id': submission.id},
-      account,
-      bindSession: true,
-    );
-    if (previous != null && previous['author_id'] == account.userId) {
-      return decodeFeedPost(previous);
-    }
-    throw const FeedSubmissionRejected('post_location_expired');
+    return await _readOwnPost(submission.id, account) ??
+        (throw const FeedSubmissionRejected('post_location_expired'));
   }
 
   Future<FeedPost> _readSubmittedPost(
     String id,
     AccountSessionSnapshot account,
   ) async =>
-      await getPost(id, account) ??
+      await _readOwnPost(id, account) ??
       (throw const FeedSubmissionRejected('post_not_found'));
 
   Future<bool> _preparePostPhotos(
     FeedSubmission submission,
     File Function(FeedDraftPhoto) photoFile,
     AccountSessionSnapshot account,
+    void Function(FeedPublicationPhase)? onPhase,
   ) async {
     final draft = await _postPhotoStatus(submission.id, account);
     if (draft?['state'] == 'published') return true;
-    if (draft?['state'] == 'expired' || draft?['state'] == 'cancelled') {
+    if (draft?['state'] == 'cancelled') {
+      throw const FeedSubmissionRejected('feed_submission_cancelled');
+    }
+    if (draft?['state'] == 'expired') {
       throw const FeedSubmissionRejected('photo_reservation_expired');
     }
     final states = <String, String>{
@@ -580,6 +595,7 @@ class FeedRepository
         throw const FeedSubmissionRejected('photo_rejected');
       }
       if (state != null && state != 'waiting') continue;
+      onPhase?.call(FeedPublicationPhase.uploading);
       final reservation = await _postRpc<Map<String, dynamic>>(
         'reserve_feed_photo',
         {
@@ -596,12 +612,14 @@ class FeedRepository
       if (!await file.exists()) {
         throw const FeedSubmissionRejected('photo_missing');
       }
+      onPhase?.call(FeedPublicationPhase.uploading);
       await _uploadPostPhoto(
         reservation['path'] as String,
         file,
         photo,
         account,
       );
+      onPhase?.call(FeedPublicationPhase.uploading);
       await _postRpc<Object?>(
         'confirm_feed_photo',
         {'requested_photo': id},
@@ -621,6 +639,42 @@ class FeedRepository
     FeedSubmission submission,
     FeedDraftPhoto photo,
   ) => const Uuid().v5(submission.id, photo.id);
+
+  @override
+  Future<FeedSubmissionCancellation> cancelSubmission(
+    String id,
+    AccountSessionSnapshot account,
+  ) async {
+    final outcome = await _postRpc<String>(
+      'cancel_feed_submission',
+      {'requested_post': id},
+      account,
+      bindSession: true,
+    );
+    return switch (outcome) {
+      'cancelled' => (wasPublished: false, post: null),
+      'published' => (
+        wasPublished: true,
+        post: await _readOwnPost(id, account),
+      ),
+      _ => throw const FeedSubmissionRejected('cancellation_failed'),
+    };
+  }
+
+  Future<FeedPost?> _readOwnPost(
+    String id,
+    AccountSessionSnapshot account,
+  ) async {
+    final row = await _postRpc<Map<String, dynamic>?>(
+      'get_feed_post',
+      {'requested_id': id},
+      account,
+      bindSession: true,
+    );
+    return row != null && row['author_id'] == account.userId
+        ? decodeFeedPost(row, delivery: _delivery(row))
+        : null;
+  }
 
   Future<Map<String, dynamic>?> _postPhotoStatus(
     String id,

@@ -66,6 +66,8 @@ class _FeedPublishingFeedbackState extends State<FeedPublishingFeedback> {
         return;
       }
       final message = switch (event.failure) {
+        'cancellation_failed' => l10n.feedComposerCancelFailed,
+        'publication_no_longer_available' => l10n.feedPostUnavailable,
         'post_hourly_rate_limited' => l10n.feedComposerHourlyLimit,
         'post_not_found' =>
           event.submission.originalId != null

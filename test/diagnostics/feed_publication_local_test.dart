@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as image;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -11,43 +14,17 @@ void main() {
   test(
     'local publication handles photo uploads, removed originals and the hourly cap',
     () async {
-      final previousOverrides = HttpOverrides.current;
-      HttpOverrides.global = _RealHttp();
-      addTearDown(() => HttpOverrides.global = previousOverrides);
-
-      final env = Platform.environment;
-      final url = Uri.parse(env['FEED_LAB_API_URL']!);
-      expect(url.host, anyOf('127.0.0.1', 'localhost', '::1'));
-      const authOptions = AuthClientOptions(autoRefreshToken: false);
-      final admin = SupabaseClient(
-        url.toString(),
-        env['FEED_LAB_SERVICE_ROLE_KEY']!,
-        authOptions: authOptions,
-      );
-      addTearDown(admin.dispose);
-      final client = SupabaseClient(
-        url.toString(),
-        env['FEED_LAB_ANON_KEY']!,
-        authOptions: authOptions,
-      );
-      addTearDown(client.dispose);
-
-      const uuid = Uuid();
-      final email = 'feed-media-${uuid.v4()}@example.com';
-      final password = uuid.v4();
-      final user = (await admin.auth.admin.createUser(
-        AdminUserAttributes(
-          email: email,
-          password: password,
-          emailConfirm: true,
-          appMetadata: const {'feed_lab_enforce_hourly_limit': true},
-        ),
-      )).user!;
-      addTearDown(() => admin.auth.admin.deleteUser(user.id));
-      await client.auth.signInWithPassword(email: email, password: password);
-      final accounts = AccountSessionController(initialUserId: user.id);
+      final (
+        :client,
+        :admin,
+        :user,
+        :email,
+        :password,
+        :accounts,
+        :repository,
+      ) = await _openLocalFeed();
       final account = accounts.capture();
-      final repository = FeedRepository(client: client, accounts: accounts);
+      const uuid = Uuid();
       final directory = await Directory.systemTemp.createTemp('feed-media-');
       addTearDown(() => directory.delete(recursive: true));
       final files = <String, File>{};
@@ -252,6 +229,227 @@ void main() {
     skip: !const bool.fromEnvironment('FEED_PUBLICATION_LOCAL_TEST'),
     timeout: const Timeout(Duration(seconds: 90)),
   );
+  test(
+    'local outbox cancels uploaded photos after an offline restart and reconciles a committed post',
+    () async {
+      final transport = _HoldPublicationResponse();
+      final (
+        :client,
+        :accounts,
+        :repository,
+        admin: _,
+        user: _,
+        email: _,
+        password: _,
+      ) = await _openLocalFeed(
+        transport: transport,
+      );
+      final account = accounts.capture();
+      const uuid = Uuid();
+      final directory = await Directory.systemTemp.createTemp(
+        'feed-cancellation-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final online = ValueNotifier<bool?>(true);
+      addTearDown(online.dispose);
+      FeedPostPublisher open() => FeedPostPublisher(
+        accounts: accounts,
+        repository: repository,
+        supportDirectory: () async => directory,
+        environment: 'isolated-cancellation',
+        online: online,
+      );
+
+      final first = open();
+      final source = await File('${directory.path}/selected.png')
+          .writeAsBytes(image.encodePng(image.Image(width: 32, height: 24)));
+      final photo = await first.stagePhoto(account, source);
+      final submission = FeedSubmission(
+        id: uuid.v4(),
+        text: 'draft with an uploaded photo',
+        language: 'en',
+        photos: [photo],
+      );
+
+      Future<Map<String, dynamic>> status() => client
+          .rpc<Map<String, dynamic>>(
+            'get_feed_photo_status',
+            params: {'requested_post': submission.id},
+          )
+          .timeout(const Duration(seconds: 3));
+
+      try {
+        await first.enqueue(account, submission);
+        await _waitUntil(() async {
+          try {
+            final photos = (await status())['photos'] as List<dynamic>;
+            return photos.length == 1 && photos.single['state'] == 'queued';
+          } on PostgrestException catch (error) {
+            if (error.code != 'PT404') rethrow;
+            return false;
+          }
+        });
+        online.value = false;
+        await first.requestCancellation(account, submission.id);
+        expect(
+          (await first.loadComposer(account, 'new')).pending?.phase,
+          FeedPublicationPhase.cancellationOffline,
+        );
+      } finally {
+        await first.dispose();
+      }
+
+      final reopened = open();
+      addTearDown(reopened.dispose);
+      online.value = true;
+      await _waitUntil(
+        () async => (await reopened.loadDraft(account, 'new')) != null,
+      );
+      final restored = (await reopened.loadDraft(account, 'new'))!;
+      expect(restored.id, isNot(submission.id));
+      expect(restored.text, submission.text);
+      expect(restored.photos.single.id, photo.id);
+      expect(
+        await FeedPostPublisher.photoFile(
+          await reopened.directoryFor(account),
+          photo,
+        ).exists(),
+        isTrue,
+      );
+      expect((await status())['state'], 'cancelled');
+      expect(await repository.getPost(submission.id, account), isNull);
+      await expectLater(
+        repository.submitPost(submission, (_) => source, account),
+        throwsA(
+          isA<FeedSubmissionRejected>().having(
+            (error) => error.code,
+            'code',
+            'feed_submission_cancelled',
+          ),
+        ),
+      );
+
+      final committed = FeedSubmission(
+        id: uuid.v4(),
+        text: 'already visible',
+        language: 'en',
+      );
+      final receipt = reopened.deliveries.first.timeout(
+        const Duration(seconds: 5),
+      );
+      try {
+        await reopened.enqueue(account, committed);
+        await transport.committed.future.timeout(const Duration(seconds: 5));
+        await reopened.requestCancellation(account, committed.id);
+        expect(
+          (await reopened.loadComposer(account, 'new')).pending?.cancelling,
+          isTrue,
+        );
+      } finally {
+        transport.dropResponse.complete();
+      }
+      expect((await receipt).post?.id, committed.id);
+      expect(transport.publicationRequests, 1);
+      expect(await reopened.loadDraft(account, 'new'), isNull);
+      expect(
+        (await repository.getPost(committed.id, account))?.id,
+        committed.id,
+      );
+    },
+    skip: !const bool.fromEnvironment('FEED_CANCELLATION_LOCAL_TEST'),
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
+}
+
+Future<
+  ({
+    SupabaseClient admin,
+    SupabaseClient client,
+    User user,
+    String email,
+    String password,
+    AccountSessionController accounts,
+    FeedRepository repository,
+  })
+>
+_openLocalFeed({http.Client? transport}) async {
+  final previousOverrides = HttpOverrides.current;
+  HttpOverrides.global = _RealHttp();
+  addTearDown(() => HttpOverrides.global = previousOverrides);
+
+  final env = Platform.environment;
+  final url = Uri.parse(env['FEED_LAB_API_URL']!);
+  expect(url.host, anyOf('127.0.0.1', 'localhost', '::1'));
+  const authOptions = AuthClientOptions(autoRefreshToken: false);
+  final admin = SupabaseClient(
+    url.toString(),
+    env['FEED_LAB_SERVICE_ROLE_KEY']!,
+    authOptions: authOptions,
+  );
+  addTearDown(admin.dispose);
+  final client = SupabaseClient(
+    url.toString(),
+    env['FEED_LAB_ANON_KEY']!,
+    authOptions: authOptions,
+    httpClient: transport,
+  );
+  addTearDown(client.dispose);
+
+  const uuid = Uuid();
+  final email = 'feed-media-${uuid.v4()}@example.com';
+  final password = uuid.v4();
+  final user = (await admin.auth.admin.createUser(
+    AdminUserAttributes(
+      email: email,
+      password: password,
+      emailConfirm: true,
+      appMetadata: const {'feed_lab_enforce_hourly_limit': true},
+    ),
+  )).user!;
+  addTearDown(() => admin.auth.admin.deleteUser(user.id));
+  await client.auth.signInWithPassword(email: email, password: password);
+  final accounts = AccountSessionController(initialUserId: user.id);
+  final repository = FeedRepository(client: client, accounts: accounts);
+  return (
+    admin: admin,
+    client: client,
+    user: user,
+    email: email,
+    password: password,
+    accounts: accounts,
+    repository: repository,
+  );
+}
+
+Future<void> _waitUntil(Future<bool> Function() ready) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 6));
+  do {
+    if (await ready()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+  } while (DateTime.now().isBefore(deadline));
+  throw StateError('Expected local publication state was not reached');
 }
 
 class _RealHttp extends HttpOverrides {}
+
+class _HoldPublicationResponse extends http.BaseClient {
+  late final _client = http.Client();
+  final committed = Completer<void>();
+  final dropResponse = Completer<void>();
+  var publicationRequests = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _client.send(request);
+    if (request.url.path != '/rest/v1/rpc/publish_feed_post') return response;
+    publicationRequests++;
+    if (response.statusCode >= 300 || committed.isCompleted) return response;
+    await response.stream.drain<void>();
+    committed.complete();
+    await dropResponse.future;
+    throw http.ClientException('Simulated lost publication response');
+  }
+
+  @override
+  void close() => _client.close();
+}

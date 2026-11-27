@@ -1,6 +1,26 @@
 import 'feed_formatting.dart';
 import 'feed_post.dart';
 
+enum FeedPublicationPhase {
+  queued,
+  offline,
+  uploading,
+  processing,
+  sending,
+  backingOff,
+  paused,
+  cancelling,
+  cancellationOffline,
+  cancellationBackoff,
+  cancellationPaused,
+}
+
+typedef FeedSubmissionCancellation = ({bool wasPublished, FeedPost? post});
+
+class FeedSubmissionInterrupted implements Exception {
+  const FeedSubmissionInterrupted();
+}
+
 class FeedDraftPhoto {
   const FeedDraftPhoto(this.id, this.mime, this.bytes);
 
@@ -88,7 +108,7 @@ class FeedSubmission {
   bool get isEditable => editId != null;
   String get draftKey => draftKeyFor(editId: editId, originalId: originalId);
 
-  FeedSubmission renewExpiredUpload(String newId) => FeedSubmission(
+  FeedSubmission withNewPublicationId(String newId) => FeedSubmission(
     id: newId,
     text: text,
     language: language,

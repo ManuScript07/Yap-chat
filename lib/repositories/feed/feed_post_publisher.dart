@@ -21,7 +21,12 @@ typedef FeedPostDelivery = ({
   bool retryable,
 });
 
-typedef FeedPublicationJob = ({String operationId, FeedSubmission submission});
+typedef FeedPublicationJob = ({
+  String operationId,
+  FeedSubmission submission,
+  FeedPublicationPhase phase,
+  bool cancelling,
+});
 
 typedef FeedComposerState = ({
   FeedSubmission? draft,
@@ -40,7 +45,7 @@ class FeedPostPublisher {
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now {
     _accounts.generationChanges.addListener(_wake);
-    _online?.addListener(_wake);
+    _online?.addListener(_connectionChanged);
     _wake();
   }
 
@@ -48,6 +53,7 @@ class FeedPostPublisher {
   static const maxPhotoBytes = 5 * 1024 * 1024;
   static const _maxJobs = 8;
   static const _maxDrafts = 24;
+  static const _processingBudget = Duration(minutes: 2);
   static const _uuid = Uuid();
   static final _fileId = RegExp(r'^[a-f0-9-]{36}$');
   final AccountSessionController _accounts;
@@ -60,6 +66,7 @@ class FeedPostPublisher {
   final _queueChanges = StreamController<AccountSessionSnapshot>.broadcast();
   Timer? _timer;
   Future<void>? _run;
+  _PublicationAttempt? _activeAttempt;
   bool _rerun = false;
   bool _closed = false;
 
@@ -117,7 +124,7 @@ class FeedPostPublisher {
     String key,
   ) => _accounts.commit(
     account,
-    () async => (await _read(await _directory(account.userId))).drafts[key],
+    () async => (await _read(await _directory(account.userId))).draftFor(key),
   );
 
   Future<FeedComposerState> loadComposer(
@@ -125,7 +132,7 @@ class FeedPostPublisher {
     String key,
   ) => _accounts.commit(account, () async {
     final manifest = await _read(await _directory(account.userId));
-    final draft = manifest.drafts[key];
+    final draft = manifest.draftFor(key);
     FeedPublicationJob? pending;
     FeedPublicationJob? retry;
     for (final job in manifest.jobs) {
@@ -134,15 +141,33 @@ class FeedPostPublisher {
           : job.data.isEditable) {
         continue;
       }
-      if (!job.stopped) {
-        pending = job.publication;
+      if (!job.unresolved) continue;
+      final attempt = _activeAttempt;
+      final phase = job.phase(
+        online: _online?.value != false,
+        now: _now(),
+        activePhase: attempt != null && attempt.matches(account, job)
+            ? attempt.phase
+            : null,
+      );
+      final view = (
+        operationId: job.operationId,
+        submission: job.data,
+        phase: phase,
+        cancelling: job.cancelling,
+      );
+      if (job.stopped) {
+        retry ??= view;
+      } else {
+        pending = view;
         break;
       }
-      if (draft == null && job.data.draftKey == key && job.canRetry) {
-        retry ??= job.publication;
-      }
     }
-    return (draft: draft, pending: pending, retry: retry);
+    return (
+      draft: draft,
+      pending: pending,
+      retry: pending == null ? retry : null,
+    );
   });
 
   Future<void> saveDraft(
@@ -153,17 +178,22 @@ class FeedPostPublisher {
         state.drafts.length >= _maxDrafts) {
       throw const FeedSubmissionRejected('drafts_full');
     }
+    state.removeParkedDraft(draft.draftKey);
     state.drafts[draft.draftKey] = draft;
   });
 
   Future<void> discardDraft(AccountSessionSnapshot account, String key) =>
-      _edit(account, (state) => state.drafts.remove(key));
+      _edit(account, (state) {
+        state.removeParkedDraft(key);
+        state.drafts.remove(key);
+      });
 
   Future<void> enqueue(
     AccountSessionSnapshot account,
     FeedSubmission submission,
   ) async {
     await _edit(account, (state) {
+      state.removeParkedDraft(submission.draftKey);
       if (state.jobs.any((job) => job.data.id == submission.id)) return;
       if (!submission.isEditable && state.hasActiveCreation) {
         throw const FeedSubmissionRejected('queue_busy');
@@ -195,22 +225,65 @@ class FeedPostPublisher {
   ) async {
     await _edit(account, (state) {
       final index = state.jobs.indexWhere((job) => job.data.id == submissionId);
-      if (index < 0 || !state.jobs[index].canRetry) return;
-      final submission = state.jobs[index].data;
-      if (!submission.isEditable && state.hasActiveCreation) {
+      if (index < 0) return;
+      final job = state.jobs[index];
+      if (!job.stopped || !job.unresolved) return;
+      if (!job.data.isEditable &&
+          state.jobs.any(
+            (other) => other != job && !other.data.isEditable && !other.stopped,
+          )) {
         throw const FeedSubmissionRejected('queue_busy');
       }
       state.jobs[index] = _PublishJob(
-        submission,
-        operationId: state.jobs[index].operationId,
+        job.data,
+        operationId: job.operationId,
+        cancelling: job.cancelling,
+        next: job.next,
       );
     });
     _notifyQueue(account);
     _wake();
   }
 
+  Future<void> requestCancellation(
+    AccountSessionSnapshot account,
+    String operationId,
+  ) async {
+    var requested = false;
+    await _edit(account, (state) {
+      final index = state.jobs.indexWhere(
+        (job) => job.operationId == operationId,
+      );
+      if (index < 0) return;
+      final job = state.jobs[index];
+      if (!job.unresolved || job.data.isEditable || job.cancelling) return;
+      state.jobs[index] = _PublishJob(
+        job.data,
+        operationId: operationId,
+        cancelling: true,
+      );
+      requested = true;
+    });
+    if (!requested || !_current(account)) return;
+    final attempt = _activeAttempt;
+    if (attempt != null &&
+        attempt.operationId == operationId &&
+        attempt.belongsTo(account)) {
+      attempt.interrupted = true;
+    }
+    _notifyQueue(account);
+    _wake();
+  }
+
   Future<void> deletePost(AccountSessionSnapshot account, String id) =>
       _repository.deletePost(id, account);
+
+  void _connectionChanged() {
+    if (!_closed && _accounts.userId != null) {
+      _notifyQueue(_accounts.capture());
+    }
+    _wake();
+  }
 
   void _wake() {
     _timer?.cancel();
@@ -245,13 +318,26 @@ class FeedPostPublisher {
     final dir = await _directory(account.userId);
     while (_current(account) && _online?.value != false) {
       final jobs = (await _read(dir)).jobs.where((job) => !job.stopped).toList()
-        ..sort((a, b) => a.next.compareTo(b.next));
+        ..sort((a, b) => a.wakeAt.compareTo(b.wakeAt));
       if (jobs.isEmpty || !_current(account)) return;
       final job = jobs.first;
-      final delay = job.next.difference(_now());
+      final now = _now();
+      final delay = job.wakeAt.difference(now);
       if (delay > Duration.zero) {
         _schedule(delay);
         return;
+      }
+      if (job.processingDeadline case final deadline?
+          when !deadline.isAfter(now)) {
+        await _edit(account, (state) {
+          final index = state.jobs.indexWhere(
+            (current) =>
+                current.operationId == job.operationId && !current.cancelling,
+          );
+          if (index >= 0) state.jobs[index] = job.advance(stopped: true);
+        });
+        _notifyQueue(account);
+        continue;
       }
       await _deliver(account, dir, job);
     }
@@ -271,24 +357,47 @@ class FeedPostPublisher {
     String? failure;
     _PublishJob? next;
     var retryable = false;
+    var restoreDraft = false;
+    var renewId = false;
+    final attempt = _PublicationAttempt(account, job.operationId);
+    _activeAttempt = attempt;
     try {
-      post = await _repository.submitPost(
-        job.data,
-        (photo) => photoFile(dir, photo),
-        account,
-      );
+      if (job.cancelling) {
+        final result = await _repository.cancelSubmission(job.data.id, account);
+        post = result.post;
+        restoreDraft = renewId = !result.wasPublished;
+        if (result.wasPublished && post == null) {
+          failure = 'publication_no_longer_available';
+        }
+      } else {
+        post = await _repository.submitPost(
+          job.data,
+          (photo) => photoFile(dir, photo),
+          account,
+          onPhase: (phase) {
+            if (!_current(account)) throw const StaleAccountSessionException();
+            if (attempt.interrupted) throw const FeedSubmissionInterrupted();
+            final previous =
+                attempt.phase ??
+                job.phase(online: _online?.value != false, now: _now());
+            attempt.phase = phase;
+            if (previous != phase) _notifyQueue(account);
+          },
+        );
+      }
     } on FeedPhotosProcessing {
       final delay = Duration(
         seconds: (2 << job.polls.clamp(0, 3)).clamp(2, 15),
       );
-      next = _PublishJob(
-        job.data,
-        operationId: job.operationId,
-        renewals: job.renewals,
+      final now = _now();
+      next = job.advance(
+        processingSince: job.processingSince ?? now,
         polls: job.polls + 1,
-        next: _now().add(delay),
+        next: now.add(delay),
       );
     } on StaleAccountSessionException {
+      return;
+    } on FeedSubmissionInterrupted {
       return;
     } catch (error) {
       final code = error is FeedSubmissionRejected
@@ -306,63 +415,87 @@ class FeedPostPublisher {
           }.contains(error.code);
       // A per-account hourly cap needs a new window. Release the queue and
       // restore the draft instead of keeping its editor blocked by retries.
-      retryable =
+      final automatic =
           code != 'post_hourly_rate_limited' &&
           (rateLimited || _transient(error));
       final tries = job.attempts + 1;
-      if (code == 'photo_reservation_expired' &&
-          job.data.photos.isNotEmpty &&
-          job.renewals == 0) {
-        next = _PublishJob(
-          job.data.renewExpiredUpload(_uuid.v4()),
-          operationId: job.operationId,
-          renewals: 1,
-        );
-      } else if (retryable && tries < OutboxRetryPolicy.maxAutomaticAttempts) {
+      if (automatic && tries < OutboxRetryPolicy.maxAutomaticAttempts) {
         final delay = OutboxRetryPolicy.delayAfterFailure(
           attempts: tries,
           operationId: job.data.id,
           rateLimited: rateLimited,
         );
         final serverDelay = _mediaRetryDelay(error);
-        next = _PublishJob(
-          job.data,
-          operationId: job.operationId,
+        next = job.advance(
           attempts: tries,
-          renewals: job.renewals,
-          polls: job.polls,
           next: _now().add(serverDelay > delay ? serverDelay : delay),
         );
       } else {
-        failure = code;
+        failure = job.cancelling ? 'cancellation_failed' : code;
+        retryable = automatic || job.cancelling;
         if (retryable) {
-          next = _PublishJob(
-            job.data,
+          final now = _now();
+          final serverDelay = _mediaRetryDelay(error);
+          final rateLimitFloor = OutboxRetryPolicy.delayAfterFailure(
+            attempts: 1,
             operationId: job.operationId,
-            attempts: tries,
-            renewals: job.renewals,
-            stopped: true,
+            rateLimited: true,
           );
-        }
-      }
-    }
-    if (!_current(account)) return;
-    await _edit(account, (state) {
-      state.jobs.removeWhere((item) => item.data.id == job.data.id);
-      if (next != null) state.jobs.add(next);
-      if (failure != null && !retryable) {
-        if (state.drafts.containsKey(job.data.draftKey) ||
-            state.drafts.length >= _maxDrafts) {
-          state.jobs.add(
-            _PublishJob(job.data, operationId: job.operationId, stopped: true),
+          next = job.advance(
+            attempts: tries,
+            stopped: true,
+            next: rateLimited
+                ? now.add(
+                    serverDelay > rateLimitFloor ? serverDelay : rateLimitFloor,
+                  )
+                : now,
           );
         } else {
-          state.drafts[job.data.draftKey] = job.data;
+          restoreDraft = true;
+          renewId =
+              code == 'photo_reservation_expired' ||
+              code == 'feed_submission_cancelled';
+        }
+      }
+    } finally {
+      _activeAttempt = null;
+    }
+    if (!_current(account)) return;
+    var settled = false;
+    await _edit(account, (state) {
+      final index = state.jobs.indexWhere(
+        (item) =>
+            item.operationId == job.operationId && item.data.id == job.data.id,
+      );
+      if (index < 0) return;
+      final current = state.jobs[index];
+      // A known successful publish wins. A late error or pending result
+      // cannot replace an already persisted cancellation intent.
+      if (current.cancelling != job.cancelling && post == null) return;
+      settled = true;
+      state.jobs.removeAt(index);
+      if (next != null) state.jobs.insert(index, next);
+      if (restoreDraft) {
+        final draft = renewId
+            ? job.data.withNewPublicationId(_uuid.v4())
+            : job.data;
+        if (state.drafts.containsKey(job.data.draftKey) ||
+            state.drafts.length >= _maxDrafts) {
+          state.jobs.add(_PublishJob(draft, stopped: true));
+        } else {
+          state.drafts[draft.draftKey] = draft;
         }
       }
     });
-    if (_current(account) && (post != null || failure != null)) {
+    if (!settled || !_current(account)) return;
+    if (post != null ||
+        failure != null ||
+        restoreDraft ||
+        next?.phase(online: true, now: _now()) !=
+            job.phase(online: true, now: _now())) {
       _notifyQueue(account);
+    }
+    if (_current(account) && (post != null || failure != null)) {
       _events.add((
         account: account,
         operationId: job.operationId,
@@ -455,7 +588,7 @@ class FeedPostPublisher {
     _closed = true;
     _timer?.cancel();
     _accounts.generationChanges.removeListener(_wake);
-    _online?.removeListener(_wake);
+    _online?.removeListener(_connectionChanged);
     await _run;
     await _queueChanges.close();
     await _events.close();
@@ -480,7 +613,17 @@ class _Manifest {
   final List<_PublishJob> jobs;
 
   bool get hasActiveCreation =>
-      jobs.any((job) => !job.stopped && !job.data.isEditable);
+      jobs.any((job) => job.unresolved && !job.data.isEditable);
+
+  FeedSubmission? draftFor(String key) =>
+      drafts[key] ??
+      jobs
+          .where((job) => !job.unresolved && job.data.draftKey == key)
+          .firstOrNull
+          ?.data;
+
+  void removeParkedDraft(String key) =>
+      jobs.removeWhere((job) => !job.unresolved && job.data.draftKey == key);
 
   List<FeedDraftPhoto> get photos => [
     for (final draft in drafts.values) ...draft.photos,
@@ -493,13 +636,29 @@ class _Manifest {
   };
 }
 
+class _PublicationAttempt {
+  _PublicationAttempt(this.account, this.operationId);
+
+  final AccountSessionSnapshot account;
+  final String operationId;
+  FeedPublicationPhase? phase;
+  bool interrupted = false;
+
+  bool belongsTo(AccountSessionSnapshot other) =>
+      account.userId == other.userId && account.generation == other.generation;
+
+  bool matches(AccountSessionSnapshot other, _PublishJob job) =>
+      belongsTo(other) && operationId == job.operationId;
+}
+
 class _PublishJob {
   _PublishJob(
     this.data, {
     String? operationId,
     this.attempts = 0,
     this.polls = 0,
-    this.renewals = 0,
+    this.processingSince,
+    this.cancelling = false,
     DateTime? next,
     this.stopped = false,
   }) : operationId = operationId ?? data.id,
@@ -510,26 +669,78 @@ class _PublishJob {
     operationId: json['operationId'] as String?,
     attempts: json['attempts'] as int,
     polls: json['polls'] as int,
-    renewals: json['renewals'] as int? ?? 0,
+    processingSince: DateTime.tryParse(
+      json['processingSince'] as String? ?? '',
+    ),
+    cancelling: json['cancelling'] == true,
     next: DateTime.parse(json['next'] as String),
     stopped: json['stopped'] == true,
   );
 
   final FeedSubmission data;
   final String operationId;
-  FeedPublicationJob get publication =>
-      (operationId: operationId, submission: data);
-  final int attempts, polls, renewals;
+  final int attempts, polls;
+  final DateTime? processingSince;
   final DateTime next;
-  final bool stopped;
-  bool get canRetry => stopped && attempts > 0;
+  final bool stopped, cancelling;
+  bool get unresolved =>
+      !stopped || cancelling || attempts > 0 || processingSince != null;
+
+  DateTime? get processingDeadline =>
+      processingSince?.add(FeedPostPublisher._processingBudget);
+
+  DateTime get wakeAt {
+    final deadline = processingDeadline;
+    return deadline != null && deadline.isBefore(next) ? deadline : next;
+  }
+
+  FeedPublicationPhase phase({
+    required bool online,
+    required DateTime now,
+    FeedPublicationPhase? activePhase,
+  }) {
+    if (cancelling) {
+      if (stopped) return FeedPublicationPhase.cancellationPaused;
+      if (!online) return FeedPublicationPhase.cancellationOffline;
+      return next.isAfter(now)
+          ? FeedPublicationPhase.cancellationBackoff
+          : FeedPublicationPhase.cancelling;
+    }
+    if (stopped) return FeedPublicationPhase.paused;
+    if (!online) return FeedPublicationPhase.offline;
+    if (activePhase != null) return activePhase;
+    if (next.isAfter(now) && (attempts > 0 || processingSince == null)) {
+      return FeedPublicationPhase.backingOff;
+    }
+    if (processingSince != null) return FeedPublicationPhase.processing;
+    return FeedPublicationPhase.queued;
+  }
+
+  _PublishJob advance({
+    int? attempts,
+    int? polls,
+    DateTime? processingSince,
+    DateTime? next,
+    bool? stopped,
+  }) => _PublishJob(
+    data,
+    operationId: operationId,
+    attempts: attempts ?? this.attempts,
+    polls: polls ?? this.polls,
+    processingSince: processingSince ?? this.processingSince,
+    next: next ?? this.next,
+    stopped: stopped ?? this.stopped,
+    cancelling: cancelling,
+  );
 
   Map<String, Object> toJson() => {
     'data': data.toJson(),
     if (operationId != data.id) 'operationId': operationId,
     'attempts': attempts,
     'polls': polls,
-    'renewals': renewals,
+    if (processingSince != null)
+      'processingSince': processingSince!.toIso8601String(),
+    if (cancelling) 'cancelling': true,
     'next': next.toIso8601String(),
     'stopped': stopped,
   };

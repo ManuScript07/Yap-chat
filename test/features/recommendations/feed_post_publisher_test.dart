@@ -9,6 +9,221 @@ import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 
 void main() {
+  test('a failed cancellation can only retry cancellation', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'feed-cancel-retry',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final online = ValueNotifier<bool?>(false);
+    addTearDown(online.dispose);
+    final accounts = AccountSessionController(initialUserId: 'viewer');
+    final account = accounts.capture();
+    final remote = _SubmissionRepository(
+      firstCancelError: const PostgrestException(
+        message: 'cancellation contract unavailable',
+        code: 'PGRST202',
+      ),
+    );
+    final publisher = FeedPostPublisher(
+      accounts: accounts,
+      repository: remote,
+      environment: 'local',
+      online: online,
+      supportDirectory: () async => directory,
+    );
+    addTearDown(publisher.dispose);
+    const submission = FeedSubmission(
+      id: 'cancel-retry',
+      text: 'keep',
+      language: 'en',
+    );
+    await publisher.enqueue(account, submission);
+    await publisher.requestCancellation(account, submission.id);
+    online.value = true;
+    final paused = await _waitForComposer(
+      publisher,
+      account,
+      (s) => s.retry != null,
+    );
+    expect(paused.retry?.phase, FeedPublicationPhase.cancellationPaused);
+    await publisher.retry(account, paused.retry!.submission.id);
+    await _waitForComposer(publisher, account, (s) => s.draft != null);
+    expect(remote.cancelled, [submission.id, submission.id]);
+    expect(remote.sent, isEmpty);
+  });
+
+  test(
+    'offline cancellation survives restart and keeps the original photo',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'feed-cancel-test',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final online = ValueNotifier<bool?>(false);
+      addTearDown(online.dispose);
+      final accounts = AccountSessionController(initialUserId: 'viewer');
+      final account = accounts.capture();
+      final remote = _SubmissionRepository();
+      FeedPostPublisher open() => FeedPostPublisher(
+        accounts: accounts,
+        repository: remote,
+        environment: 'local',
+        online: online,
+        supportDirectory: () async => directory,
+      );
+      final first = open();
+      final jpg = await File('${directory.path}/selected.jpg')
+          .writeAsBytes([255, 216, 255, 0, 0, 0, 0, 0]);
+      final photo = await first.stagePhoto(account, jpg);
+      final submission = FeedSubmission(
+        id: 'offline-post',
+        text: 'keep my draft',
+        language: 'en',
+        photos: [photo],
+        links: [(start: 0, end: 4, url: Uri.parse('https://example.com'))],
+        friendsOnly: true,
+      );
+      await first.enqueue(account, submission);
+      await Future.wait([
+        first.requestCancellation(account, submission.id),
+        first.requestCancellation(account, submission.id),
+      ]);
+      await first.dispose();
+
+      final reopened = open();
+      addTearDown(reopened.dispose);
+      final pending = await reopened.loadComposer(account, 'new');
+      expect(pending.pending?.phase, FeedPublicationPhase.cancellationOffline);
+      expect(pending.pending?.submission.text, submission.text);
+      expect(remote.sent, isEmpty);
+      expect(remote.cancelled, isEmpty);
+      await expectLater(
+        reopened.enqueue(account, submission.withNewPublicationId('too-soon')),
+        throwsA(
+          isA<FeedSubmissionRejected>().having(
+            (e) => e.code,
+            'code',
+            'queue_busy',
+          ),
+        ),
+      );
+      online.value = true;
+      final state = await _waitForComposer(
+        reopened,
+        account,
+        (s) => s.draft != null,
+      );
+      final restored = state.draft!;
+      expect(restored.id, isNot(submission.id));
+      expect(restored.text, submission.text);
+      expect(restored.links, submission.links);
+      expect(restored.friendsOnly, isTrue);
+      expect(restored.photos.single.id, photo.id);
+      final staged = await reopened.directoryFor(account);
+      expect(await FeedPostPublisher.photoFile(staged, photo).exists(), isTrue);
+      expect(remote.cancelled, [submission.id]);
+      expect(remote.sent, isEmpty);
+      final receipt = reopened.deliveries.first.timeout(
+        const Duration(seconds: 5),
+      );
+      await reopened.enqueue(account, restored);
+      expect((await receipt).post?.id, restored.id);
+    },
+  );
+
+  for (final returnedPost in [false, true]) {
+    test(
+      'in-flight submit racing with cancel, returnedPost=$returnedPost',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('feed-cancel-race');
+        addTearDown(() => dir.delete(recursive: true));
+        final gate = Completer<void>();
+        final accounts = AccountSessionController(initialUserId: 'viewer');
+        final account = accounts.capture();
+        final remote = _SubmissionRepository(
+          publishGate: gate,
+          loseResponse: !returnedPost,
+          publishedOnCancel: true,
+        );
+        final publisher = FeedPostPublisher(
+          accounts: accounts,
+          repository: remote,
+          environment: 'local',
+          supportDirectory: () async => dir,
+        );
+        addTearDown(publisher.dispose);
+        addTearDown(() {
+          if (!gate.isCompleted) gate.complete();
+        });
+        const submission = FeedSubmission(
+          id: 'racing',
+          text: 'hello',
+          language: 'en',
+        );
+        await publisher.enqueue(account, submission);
+        await remote.started.future.timeout(const Duration(seconds: 5));
+        await publisher.requestCancellation(account, submission.id);
+        expect(remote.cancelled, isEmpty);
+        final receipt = publisher.deliveries.first.timeout(
+          const Duration(seconds: 5),
+        );
+        gate.complete();
+        expect((await receipt).post?.id, submission.id);
+        expect(await publisher.loadDraft(account, 'new'), isNull);
+        expect(remote.sent, hasLength(1));
+        expect(remote.cancelled, returnedPost ? isEmpty : [submission.id]);
+      },
+    );
+  }
+
+  test(
+    'expired processing budget pauses polling and still allows cancelling',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('feed-processing-test');
+      addTearDown(() => dir.delete(recursive: true));
+      final online = ValueNotifier<bool?>(true);
+      addTearDown(online.dispose);
+      final accounts = AccountSessionController(initialUserId: 'viewer');
+      final account = accounts.capture();
+      final remote = _SubmissionRepository(keepsProcessing: true);
+      var now = DateTime.utc(2026, 11, 27);
+      final publisher = FeedPostPublisher(
+        accounts: accounts,
+        repository: remote,
+        environment: 'local',
+        online: online,
+        supportDirectory: () async => dir,
+        now: () => now,
+      );
+      addTearDown(publisher.dispose);
+      const submission = FeedSubmission(
+        id: 'processing',
+        text: 'hello',
+        language: 'en',
+      );
+      await publisher.enqueue(account, submission);
+      await _waitForComposer(
+        publisher,
+        account,
+        (s) => s.pending?.phase == FeedPublicationPhase.processing,
+      );
+      online.value = false;
+      now = now.add(const Duration(minutes: 3));
+      online.value = true;
+      final paused = await _waitForComposer(
+        publisher,
+        account,
+        (s) => s.retry != null,
+      );
+      expect(paused.retry?.phase, FeedPublicationPhase.paused);
+      expect(remote.sent, hasLength(1));
+      await publisher.requestCancellation(account, submission.id);
+      await _waitForComposer(publisher, account, (s) => s.draft != null);
+      expect(remote.cancelled, [submission.id]);
+      expect(remote.sent, hasLength(1));
+    },
+  );
+
   for (final (serverCode, reason) in [
     ('PT404', 'post_not_found'),
     ('42901', 'post_hourly_rate_limited'),
@@ -281,10 +496,37 @@ void main() {
   );
 }
 
+Future<FeedComposerState> _waitForComposer(
+  FeedPostPublisher publisher,
+  AccountSessionSnapshot account,
+  bool Function(FeedComposerState) matches,
+) async {
+  final end = DateTime.now().add(const Duration(seconds: 4));
+  do {
+    final state = await publisher.loadComposer(account, 'new');
+    if (matches(state)) return state;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  } while (DateTime.now().isBefore(end));
+  throw StateError('Expected composer state was not reached');
+}
+
 class _SubmissionRepository implements IFeedSubmissionRepository {
-  _SubmissionRepository({this.fail, this.firstError});
+  _SubmissionRepository({
+    this.fail,
+    this.firstError,
+    this.firstCancelError,
+    this.publishGate,
+    this.loseResponse = false,
+    this.publishedOnCancel = false,
+    this.keepsProcessing = false,
+  });
   final String? fail;
   final Exception? firstError;
+  final Exception? firstCancelError;
+  final Completer<void>? publishGate;
+  final bool loseResponse, publishedOnCancel, keepsProcessing;
+  final started = Completer<void>();
+  final cancelled = <String>[];
   final sent = <FeedSubmission>[];
   final photoBytes = <int>[];
 
@@ -292,20 +534,43 @@ class _SubmissionRepository implements IFeedSubmissionRepository {
   Future<FeedPost> submitPost(
     FeedSubmission submission,
     File Function(FeedDraftPhoto) photoFile,
-    AccountSessionSnapshot account,
-  ) async {
+    AccountSessionSnapshot account, {
+    void Function(FeedPublicationPhase)? onPhase,
+  }) async {
     sent.add(submission);
+    if (!started.isCompleted) started.complete();
+    if (publishGate case final gate?) await gate.future;
+    if (loseResponse) throw TimeoutException('post response lost');
+    if (keepsProcessing) throw const FeedPhotosProcessing();
     if (sent.length == 1 && firstError != null) throw firstError!;
     if (fail case final code?) throw FeedSubmissionRejected(code);
     for (final photo in submission.photos) {
       photoBytes.addAll(await photoFile(photo).readAsBytes());
     }
-    return FeedPost(
-      id: submission.id,
-      authorId: account.userId,
-      authorName: 'viewer',
-      text: submission.text,
-      createdAt: DateTime.utc(2026, 11, 22),
+    return _post(submission, account);
+  }
+
+  FeedPost _post(FeedSubmission submission, AccountSessionSnapshot account) =>
+      FeedPost(
+        id: submission.id,
+        authorId: account.userId,
+        authorName: 'viewer',
+        text: submission.text,
+        createdAt: DateTime.utc(2026, 11, 22),
+      );
+
+  @override
+  Future<FeedSubmissionCancellation> cancelSubmission(
+    String id,
+    AccountSessionSnapshot account,
+  ) async {
+    cancelled.add(id);
+    if (cancelled.length == 1 && firstCancelError != null) {
+      throw firstCancelError!;
+    }
+    return (
+      wasPublished: publishedOnCancel,
+      post: publishedOnCancel ? _post(sent.single, account) : null,
     );
   }
 

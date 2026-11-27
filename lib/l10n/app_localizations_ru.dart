@@ -117,6 +117,46 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedComposerQueued => 'пост в очереди на отправку';
 
   @override
+  String get feedComposerWaitingForNetwork =>
+      'отправим пост, когда появится связь';
+
+  @override
+  String get feedComposerUploadingPhotos => 'загружаем фото';
+
+  @override
+  String get feedComposerProcessingPhotos =>
+      'фото на обработке. можно выйти из редактора';
+
+  @override
+  String get feedComposerSending => 'отправляем пост';
+
+  @override
+  String get feedComposerWaitingToRetry =>
+      'пост в очереди на повторную отправку';
+
+  @override
+  String get feedComposerSendingPaused =>
+      'отправка приостановлена. можно продолжить или отменить её';
+
+  @override
+  String get feedComposerCancelSending => 'отменить и сохранить черновик';
+
+  @override
+  String get feedComposerCancelling => 'отменяем отправку';
+
+  @override
+  String get feedComposerCancelWaitingForNetwork =>
+      'черновик сохранён. отменим отправку, когда появится связь';
+
+  @override
+  String get feedComposerCancelWaitingToRetry =>
+      'черновик сохранён. попробуем отменить отправку ещё раз';
+
+  @override
+  String get feedComposerCancelFailed =>
+      'не удалось подтвердить отмену отправки';
+
+  @override
   String get feedComposerFailed => 'не удалось отправить пост';
 
   @override

@@ -22,12 +22,14 @@ void main() {
     'reopened',
     'immediate',
     'accessible',
+    'cancelled',
   ]) {
     final staleDraft = completion == 'reopened';
     final accessible = completion == 'accessible';
     final immediate = completion == 'immediate' || accessible;
+    final cancelled = completion == 'cancelled';
     testWidgets(
-      'publishing preserves the location choice and closes on $completion success',
+      'publishing preserves the location choice with $completion delivery',
       (tester) async {
         tester.view.physicalSize = completion == 'background'
             ? const Size(640, 680)
@@ -436,7 +438,31 @@ void main() {
         if (staleDraft) expect(sent.hasFreshLocation(DateTime.now()), isTrue);
         if (!immediate) {
           expect(tester.widget<TextField>(text).enabled, isFalse);
-          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          expect(find.byType(CircularProgressIndicator), findsNothing);
+          expect(find.text('post queued'), findsOneWidget);
+          final cancel = find.widgetWithText(
+            TextButton,
+            'cancel and keep draft',
+          );
+          expect(cancel, findsOneWidget);
+          if (cancelled) {
+            await tester.tap(cancel);
+            await tester.pumpAndSettle();
+            expect(publisher.cancelledId, sent.id);
+            expect(
+              find.text(
+                'draft saved. we’ll cancel sending when you’re back online',
+              ),
+              findsOneWidget,
+            );
+            expect(cancel, findsNothing);
+            publisher.confirmCancellation(accounts.capture());
+            await tester.pumpAndSettle();
+            expect(tester.widget<TextField>(text).enabled, isTrue);
+            expect(tester.widget<TextField>(text).controller!.text, sent.text);
+            expect(find.text('post published'), findsNothing);
+            return;
+          }
           final audienceSwitch = find.descendant(
             of: audience,
             matching: find.byType(Switch),
@@ -565,6 +591,7 @@ class _Publisher implements FeedPostPublisher {
   final bool finishOnEnqueue;
   FeedSubmission? draft;
   FeedSubmission? pending;
+  String? cancelledId;
   String? retriedId;
   final submission = Completer<FeedSubmission>();
   final changes = StreamController<AccountSessionSnapshot>.broadcast();
@@ -619,7 +646,14 @@ class _Publisher implements FeedPostPublisher {
     draft: draft,
     pending: pending == null
         ? null
-        : (operationId: pending!.id, submission: pending!),
+        : (
+            operationId: pending!.id,
+            submission: pending!,
+            phase: cancelledId == null
+                ? FeedPublicationPhase.queued
+                : FeedPublicationPhase.cancellationOffline,
+            cancelling: cancelledId != null,
+          ),
     retry: null,
   );
 
@@ -629,6 +663,21 @@ class _Publisher implements FeedPostPublisher {
     FeedSubmission draft,
   ) async {
     this.draft = draft;
+  }
+
+  @override
+  Future<void> requestCancellation(
+    AccountSessionSnapshot account,
+    String operationId,
+  ) async {
+    cancelledId = operationId;
+    changes.add(account);
+  }
+
+  void confirmCancellation(AccountSessionSnapshot account) {
+    draft = pending;
+    pending = null;
+    changes.add(account);
   }
 
   @override

@@ -117,6 +117,44 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedComposerQueued => 'post queued';
 
   @override
+  String get feedComposerWaitingForNetwork =>
+      'we’ll send your post when you’re back online';
+
+  @override
+  String get feedComposerUploadingPhotos => 'uploading photos';
+
+  @override
+  String get feedComposerProcessingPhotos =>
+      'photos are awaiting processing. you can leave the editor';
+
+  @override
+  String get feedComposerSending => 'sending post';
+
+  @override
+  String get feedComposerWaitingToRetry => 'waiting to retry sending your post';
+
+  @override
+  String get feedComposerSendingPaused =>
+      'sending paused. you can resume or cancel';
+
+  @override
+  String get feedComposerCancelSending => 'cancel and keep draft';
+
+  @override
+  String get feedComposerCancelling => 'cancelling your post';
+
+  @override
+  String get feedComposerCancelWaitingForNetwork =>
+      'draft saved. we’ll cancel sending when you’re back online';
+
+  @override
+  String get feedComposerCancelWaitingToRetry =>
+      'draft saved. we’ll try cancelling again';
+
+  @override
+  String get feedComposerCancelFailed => 'couldn’t confirm cancellation';
+
+  @override
   String get feedComposerFailed => 'couldn’t send the post';
 
   @override
