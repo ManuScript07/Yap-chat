@@ -70,7 +70,22 @@ begin
   end;
 
   perform public.reserve_feed_photo(reserved_id, photo_id, 1200, 'image/jpeg');
+  reset role;
+  insert into storage.objects (bucket_id, name, owner_id, metadata)
+    select 'feed-uploads', source_path, owner_id::text,
+      '{"size":1200,"mimetype":"image/jpeg"}'::jsonb
+    from feed.photo_uploads where id = photo_id;
+  set local role authenticated;
+  if public.confirm_feed_photo(photo_id)->>'state' is distinct from 'queued' then
+    raise exception 'The owner could not confirm their upload';
+  end if;
   perform set_config('request.jwt.claim.sub', other_id::text, true);
+  begin
+    perform public.confirm_feed_photo(photo_id);
+    raise exception 'Another account confirmed a photo';
+  exception when sqlstate '22023' then
+    if sqlerrm <> 'photo_unavailable' then raise; end if;
+  end;
   if public.cancel_feed_submission(reserved_id) is distinct from 'cancelled' then
     raise exception 'A foreign draft disclosed its existence';
   end if;
@@ -83,6 +98,12 @@ begin
     or public.get_feed_photo_status(reserved_id)->>'state' is distinct from 'cancelled' then
     raise exception 'Legacy draft cancellation did not persist';
   end if;
+  begin
+    perform public.confirm_feed_photo(photo_id);
+    raise exception 'Confirmation accepted a cancelled photo';
+  exception when sqlstate '22023' then
+    if sqlerrm <> 'photo_unavailable' then raise; end if;
+  end;
 
   published := public.publish_feed_post(published_id, 'Already published', 'public', 'en', '{}', null, null);
   if public.cancel_feed_submission(published_id) is distinct from 'published'

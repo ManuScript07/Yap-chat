@@ -136,7 +136,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedComposerSendingPaused => 'sending paused';
 
   @override
-  String get feedComposerCancelSending => 'cancel and keep draft';
+  String get feedComposerCancelConfirm => 'yes';
 
   @override
   String get feedComposerCancelAction => 'cancel';
@@ -149,7 +149,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'your post and photos will stay in the draft';
 
   @override
-  String get feedComposerContinueSending => 'continue sending';
+  String get feedComposerCancelDecline => 'no';
 
   @override
   String get feedComposerRetryCancellation => 'retry cancellation';

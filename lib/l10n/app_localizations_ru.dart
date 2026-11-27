@@ -137,7 +137,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedComposerSendingPaused => 'отправка приостановлена';
 
   @override
-  String get feedComposerCancelSending => 'отменить и сохранить черновик';
+  String get feedComposerCancelConfirm => 'да';
 
   @override
   String get feedComposerCancelAction => 'отмена';
@@ -150,7 +150,7 @@ class AppLocalizationsRu extends AppLocalizations {
       'публикация останется в черновике вместе с фото';
 
   @override
-  String get feedComposerContinueSending => 'продолжить отправку';
+  String get feedComposerCancelDecline => 'нет';
 
   @override
   String get feedComposerRetryCancellation => 'повторить отмену';

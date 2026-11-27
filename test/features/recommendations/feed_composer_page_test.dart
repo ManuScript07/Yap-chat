@@ -438,15 +438,46 @@ void main() {
         if (staleDraft) expect(sent.hasFreshLocation(DateTime.now()), isTrue);
         if (!immediate) {
           expect(tester.widget<TextField>(text).enabled, isFalse);
-          expect(find.byType(CircularProgressIndicator), findsOneWidget);
-          expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+          final cancel = find.widgetWithText(FilledButton, 'cancel');
+          expect(cancel, findsOneWidget);
+          expect(publish, findsNothing);
+          expect(
+            find.descendant(
+              of: cancel,
+              matching: find.byType(CircularProgressIndicator),
+            ),
+            findsOneWidget,
+          );
           final queuedStatus = find.byKey(
             const ValueKey(FeedPublicationPhase.queued),
           );
           expect(queuedStatus, findsOneWidget);
-          final cancel = find.widgetWithText(TextButton, 'cancel');
-          expect(cancel, findsOneWidget);
           if (cancelled) {
+            tester.view.physicalSize = const Size(680, 640);
+            tester.view.viewPadding = const FakeViewPadding(
+              left: 24,
+              right: 12,
+            );
+            tester.view.padding = const FakeViewPadding(left: 24, right: 12);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 240));
+            final footerEdge = tester.getBottomRight(queuedStatus);
+            final contentRight = tester
+                .getTopRight(find.byType(EditableText))
+                .dx;
+            expect(footerEdge.dx, contentRight);
+            expect(tester.getBottomRight(cancel).dx, contentRight);
+            expect(footerEdge.dy, 640 - 12);
+            await tester.ensureVisible(audience);
+            await tester.pump();
+            expect(tester.getBottomRight(queuedStatus), footerEdge);
+            final audienceSwitch = find.descendant(
+              of: audience,
+              matching: find.byType(Switch),
+            );
+            expect(tester.getTopRight(audienceSwitch).dx, contentRight);
+            tester.view.resetViewPadding();
+            tester.view.resetPadding();
             tester.view.physicalSize = const Size(280, 520);
             tester.platformDispatcher.textScaleFactorTestValue = 1.5;
             addTearDown(
@@ -454,13 +485,10 @@ void main() {
             );
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 240));
-            final buttonTop = tester.getTopLeft(publish).dy;
-            final anchor = tester.getTopLeft(queuedStatus);
-            final cancelText = find.descendant(
-              of: cancel,
-              matching: find.text('cancel'),
-            );
-            expect(tester.getTopLeft(cancelText).dx, anchor.dx);
+            final buttonEdge = tester.getBottomRight(cancel);
+            final anchor = tester.getBottomRight(queuedStatus);
+            expect(anchor.dx, buttonEdge.dx);
+            expect(tester.widget<Text>(queuedStatus).textAlign, TextAlign.end);
             final previousHeight = tester.getSize(queuedStatus).height;
             publisher.changePhase(
               accounts.capture(),
@@ -471,28 +499,39 @@ void main() {
             final offlineStatus = find.byKey(
               const ValueKey(FeedPublicationPhase.offline),
             );
-            expect(tester.getTopLeft(queuedStatus), anchor);
-            expect(tester.getTopLeft(offlineStatus), anchor);
+            expect(tester.getBottomRight(queuedStatus), anchor);
+            expect(tester.getBottomRight(offlineStatus), anchor);
             expect(
               tester.getSize(offlineStatus).height,
               greaterThan(previousHeight),
             );
-            expect(tester.getTopLeft(publish).dy, buttonTop);
+            expect(tester.getBottomRight(cancel), buttonEdge);
             await tester.pumpAndSettle();
-            expect(tester.getTopLeft(offlineStatus), anchor);
-            expect(tester.getTopLeft(publish).dy, buttonTop);
+            expect(tester.getBottomRight(offlineStatus), anchor);
+            expect(tester.getBottomRight(cancel), buttonEdge);
 
-            final confirm = find.widgetWithText(
-              FilledButton,
-              'cancel and keep draft',
+            publisher.changePhase(
+              accounts.capture(),
+              FeedPublicationPhase.paused,
             );
+            await tester.pumpAndSettle();
+            expect(cancel.hitTestable(), findsOneWidget);
+            expect(
+              find.widgetWithText(FilledButton, 'try again').hitTestable(),
+              findsOneWidget,
+            );
+            publisher.changePhase(
+              accounts.capture(),
+              FeedPublicationPhase.offline,
+            );
+            await tester.pumpAndSettle();
+
+            final confirm = find.widgetWithText(FilledButton, 'yes');
             await tester.tap(cancel);
             await tester.pumpAndSettle();
             expect(find.text('cancel sending?'), findsOneWidget);
             expect(publisher.cancelledId, isNull);
-            await tester.tap(
-              find.widgetWithText(TextButton, 'continue sending'),
-            );
+            await tester.tap(find.widgetWithText(TextButton, 'no'));
             await tester.pumpAndSettle();
             expect(publisher.cancelledId, isNull);
             expect(offlineStatus, findsOneWidget);

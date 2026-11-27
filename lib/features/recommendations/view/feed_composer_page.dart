@@ -533,8 +533,8 @@ class _FeedComposerPageState extends State<FeedComposerPage>
         context,
         title: l10n.feedComposerCancelTitle,
         content: l10n.feedComposerCancelPrompt,
-        confirmLabel: l10n.feedComposerCancelSending,
-        cancelLabel: l10n.feedComposerContinueSending,
+        confirmLabel: l10n.feedComposerCancelConfirm,
+        cancelLabel: l10n.feedComposerCancelDecline,
         scrollable: true,
       );
       if (confirmed != true || !_active() || _published) return;
@@ -937,13 +937,30 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 180);
+    final canCancel =
+        job != null &&
+        !_published &&
+        !_submitting &&
+        !job.cancelling &&
+        !job.submission.isEditable;
+    final buttons = [
+      if (canCancel) _publicationCancelButton(context, job, duration),
+      if (!canCancel || _retry != null) _submitButton(context, duration),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         Align(
           alignment: AlignmentDirectional.centerEnd,
-          child: _submitButton(context, duration),
+          child: buttons.length == 1
+              ? buttons.single
+              : Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: buttons,
+                ),
         ),
         ComposerReplyTransition(
           fadeOutInPlace: true,
@@ -952,6 +969,56 @@ class _FeedComposerPageState extends State<FeedComposerPage>
               : null,
         ),
       ],
+    );
+  }
+
+  bool get _publicationInProgress => switch (_pending?.phase) {
+    FeedPublicationPhase.queued ||
+    FeedPublicationPhase.uploading ||
+    FeedPublicationPhase.processing ||
+    FeedPublicationPhase.sending ||
+    FeedPublicationPhase.cancelling => true,
+    _ => false,
+  };
+
+  Widget _publicationSpinner(BuildContext context) => SizedBox.square(
+    dimension: 16,
+    child: CircularProgressIndicator(
+      strokeWidth: 2.5,
+      color: context.colorScheme.onSurfaceVariant,
+      semanticsLabel: context.l10n.feedComposerQueued,
+    ),
+  );
+
+  Widget _publicationCancelButton(
+    BuildContext context,
+    FeedPublicationJob job,
+    Duration duration,
+  ) {
+    final colors = context.colorScheme;
+    return FilledButton(
+      style: RetryPillButton.style(context).copyWith(
+        backgroundColor: WidgetStatePropertyAll(
+          colors.onSurface.withValues(alpha: .12),
+        ),
+        foregroundColor: WidgetStatePropertyAll(colors.onSurfaceVariant),
+      ),
+      onPressed: _requestingCancellation ? null : () => _cancelPublication(job),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedSize(
+            duration: duration,
+            child: _publicationInProgress
+                ? Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: _publicationSpinner(context),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          Flexible(child: Text(context.l10n.feedComposerCancelAction)),
+        ],
+      ),
     );
   }
 
@@ -964,16 +1031,9 @@ class _FeedComposerPageState extends State<FeedComposerPage>
         _operationId != null ||
         _pending != null ||
         _requestingCancellation;
-    final active = switch (_pending?.phase) {
-      FeedPublicationPhase.queued ||
-      FeedPublicationPhase.uploading ||
-      FeedPublicationPhase.processing ||
-      FeedPublicationPhase.sending ||
-      FeedPublicationPhase.cancelling => true,
-      _ => false,
-    };
     final showProgress =
-        !_published && (_submitting || _operationId != null || active);
+        !_published &&
+        (_submitting || _operationId != null || _publicationInProgress);
     final label = retry == null
         ? (_isEdit ? l10n.feedComposerSave : l10n.feedComposerPublish)
         : (retry.cancelling
@@ -1007,16 +1067,7 @@ class _FeedComposerPageState extends State<FeedComposerPage>
             child: AnimatedSwitcher(
               duration: duration,
               child: showProgress
-                  ? Center(
-                      child: SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: context.colorScheme.onSurfaceVariant,
-                          semanticsLabel: l10n.feedComposerQueued,
-                        ),
-                      ),
-                    )
+                  ? Center(child: _publicationSpinner(context))
                   : const SizedBox.shrink(),
             ),
           ),
@@ -1048,72 +1099,44 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     };
     final status = label(job.phase);
     final statusStyle = context.textTheme.bodyMedium;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Semantics(
-            label: status,
-            liveRegion: true,
-            child: ExcludeSemantics(
-              child: Stack(
-                alignment: AlignmentDirectional.topStart,
-                children: [
-                  // Keep the height of the longest status at the current
-                  // width and text scale while only painting the active one.
-                  IndexedStack(
-                    index: null,
-                    sizing: StackFit.passthrough,
-                    children: [
-                      for (final phase in FeedPublicationPhase.values)
-                        Text(label(phase), style: statusStyle),
-                    ],
-                  ),
-                  Positioned.fill(
-                    child: AnimatedStatusSwitcher(
-                      alignment: AlignmentDirectional.topStart,
-                      duration: duration,
-                      scaleTransition: false,
-                      child: Text(
-                        status,
-                        key: ValueKey(job.phase),
-                        textAlign: TextAlign.start,
-                        style: statusStyle,
-                      ),
-                    ),
-                  ),
-                ],
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Semantics(
+        label: status,
+        liveRegion: true,
+        child: ExcludeSemantics(
+          child: Stack(
+            alignment: AlignmentDirectional.bottomEnd,
+            children: [
+              // Reserve enough space for wrapping at the current text scale.
+              SizedBox(
+                width: double.infinity,
+                child: IndexedStack(
+                  index: null,
+                  sizing: StackFit.passthrough,
+                  children: [
+                    for (final phase in FeedPublicationPhase.values)
+                      Text(label(phase), style: statusStyle),
+                  ],
+                ),
               ),
-            ),
+              Positioned.fill(
+                child: AnimatedStatusSwitcher(
+                  alignment: AlignmentDirectional.bottomEnd,
+                  duration: duration,
+                  scaleTransition: false,
+                  child: Text(
+                    status,
+                    key: ValueKey(job.phase),
+                    textAlign: TextAlign.end,
+                    style: statusStyle,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        if (!job.submission.isEditable)
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Visibility(
-              visible: !job.cancelling,
-              maintainState: true,
-              maintainAnimation: true,
-              maintainSize: true,
-              child: TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: context.colorScheme.primary,
-                  textStyle: context.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                  padding: EdgeInsets.zero,
-                  alignment: AlignmentDirectional.centerStart,
-                ),
-                onPressed: _requestingCancellation
-                    ? null
-                    : () => _cancelPublication(job),
-                child: Text(l10n.feedComposerCancelAction),
-              ),
-            ),
-          ),
-      ],
+      ),
     );
   }
 

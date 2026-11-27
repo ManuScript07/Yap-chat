@@ -344,11 +344,11 @@ abstract class AppLocalizations {
   /// **'отправка приостановлена'**
   String get feedComposerSendingPaused;
 
-  /// No description provided for @feedComposerCancelSending.
+  /// No description provided for @feedComposerCancelConfirm.
   ///
   /// In ru, this message translates to:
-  /// **'отменить и сохранить черновик'**
-  String get feedComposerCancelSending;
+  /// **'да'**
+  String get feedComposerCancelConfirm;
 
   /// No description provided for @feedComposerCancelAction.
   ///
@@ -368,11 +368,11 @@ abstract class AppLocalizations {
   /// **'публикация останется в черновике вместе с фото'**
   String get feedComposerCancelPrompt;
 
-  /// No description provided for @feedComposerContinueSending.
+  /// No description provided for @feedComposerCancelDecline.
   ///
   /// In ru, this message translates to:
-  /// **'продолжить отправку'**
-  String get feedComposerContinueSending;
+  /// **'нет'**
+  String get feedComposerCancelDecline;
 
   /// No description provided for @feedComposerRetryCancellation.
   ///
