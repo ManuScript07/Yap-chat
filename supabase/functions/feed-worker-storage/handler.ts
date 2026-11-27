@@ -242,7 +242,9 @@ export function feedWorkerStorage(
         ...upstream, headers,
       });
       if (!response.ok) {
-        if (operation === 'vision' && (response.status === 400 || response.status === 404)) {
+        // A leased read uses the service identity. A confirmed missing
+        // object is terminal for that job, while other failures can recover.
+        if (response.status === 400 || response.status === 404) {
           const bytes = await readBounded(response.body, 4096);
           const failure = JSON.parse(new TextDecoder().decode(bytes));
           if (failure?.code === 'NoSuchKey') {

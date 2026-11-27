@@ -359,7 +359,74 @@ void main() {
     skip: !const bool.fromEnvironment('FEED_CANCELLATION_LOCAL_TEST'),
     timeout: const Timeout(Duration(seconds: 30)),
   );
+
+  test(
+    'local API confirmation advances a transport retry without a new ID',
+    () async {
+      final transport = _FirstPublicationOffline();
+      final (
+        :client,
+        :accounts,
+        admin: _,
+        user: _,
+        email: _,
+        password: _,
+        repository: _,
+      ) = await _openLocalFeed(
+        transport: transport,
+      );
+      final connection = AppConnectionStatus(
+        accountSessionController: accounts,
+      );
+      addTearDown(connection.dispose);
+      final repository = FeedRepository(
+        client: client,
+        accounts: accounts,
+        connection: connection,
+      );
+      final account = accounts.capture();
+      final directory = await Directory.systemTemp.createTemp('feed-recovery-');
+      addTearDown(() => directory.delete(recursive: true));
+      final publisher = FeedPostPublisher(
+        accounts: accounts,
+        repository: repository,
+        supportDirectory: () async => directory,
+        environment: 'isolated-recovery',
+        online: connection.networkAvailability,
+        apiReadyGeneration: connection.apiReadyGeneration,
+        now: () => DateTime.utc(2026, 11, 27),
+      );
+      addTearDown(publisher.dispose);
+
+      final draft = FeedSubmission(
+        id: const Uuid().v4(),
+        text: 'recovery fixture',
+        language: 'en',
+      );
+      await publisher.enqueue(account, draft);
+      await _waitUntil(
+        () async =>
+            (await publisher.loadComposer(account, 'new')).pending?.phase ==
+            FeedPublicationPhase.backingOff,
+      );
+      connection.reportNetworkAvailability(false);
+      connection.reportNetworkAvailability(true);
+      expect(transport.publications, 1);
+      final receipt = publisher.deliveries.first.timeout(
+        const Duration(seconds: 5),
+      );
+      // An ordinary post lookup supplies evidence. The retry clock remains frozen.
+      expect(await repository.getPost(draft.id, account), isNull);
+      expect((await receipt).post?.id, draft.id);
+      expect(transport.publications, 2);
+      expect((await repository.getPost(draft.id, account))?.id, draft.id);
+    },
+    skip: !const bool.fromEnvironment('FEED_CANCELLATION_LOCAL_TEST'),
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
 }
+
+const _publishPath = '/rest/v1/rpc/publish_feed_post';
 
 Future<
   ({
@@ -441,13 +508,29 @@ class _HoldPublicationResponse extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final response = await _client.send(request);
-    if (request.url.path != '/rest/v1/rpc/publish_feed_post') return response;
+    if (request.url.path != _publishPath) return response;
     publicationRequests++;
     if (response.statusCode >= 300 || committed.isCompleted) return response;
     await response.stream.drain<void>();
     committed.complete();
     await dropResponse.future;
     throw http.ClientException('Simulated lost publication response');
+  }
+
+  @override
+  void close() => _client.close();
+}
+
+class _FirstPublicationOffline extends http.BaseClient {
+  late final _client = http.Client();
+  var publications = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (request.url.path == _publishPath && ++publications == 1) {
+      throw http.ClientException('Simulated failed transport');
+    }
+    return _client.send(request);
   }
 
   @override

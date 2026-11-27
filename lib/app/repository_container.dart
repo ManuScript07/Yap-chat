@@ -284,6 +284,7 @@ class RepositoryContainer {
               supportDirectory: getApplicationSupportDirectory,
               environment: config.environment.name,
               online: connectionStatus?.networkAvailability,
+              apiReadyGeneration: connectionStatus?.apiReadyGeneration,
             )
           : null,
     );

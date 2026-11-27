@@ -42,10 +42,12 @@ class FeedPostPublisher {
     required this._supportDirectory,
     required this._environment,
     this._online,
+    this._apiReadyGeneration,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now {
     _accounts.generationChanges.addListener(_wake);
     _online?.addListener(_connectionChanged);
+    _apiReadyGeneration?.addListener(_apiRecovered);
     _wake();
   }
 
@@ -61,12 +63,14 @@ class FeedPostPublisher {
   final Future<Directory> Function() _supportDirectory;
   final String _environment;
   final ValueListenable<bool?>? _online;
+  final ValueListenable<int>? _apiReadyGeneration;
   final DateTime Function() _now;
   final _events = StreamController<FeedPostDelivery>.broadcast();
   final _queueChanges = StreamController<AccountSessionSnapshot>.broadcast();
   Timer? _timer;
   Future<void>? _run;
   _PublicationAttempt? _activeAttempt;
+  AccountSessionSnapshot? _recoveredAccount;
   bool _rerun = false;
   bool _closed = false;
 
@@ -239,6 +243,7 @@ class FeedPostPublisher {
         operationId: job.operationId,
         cancelling: job.cancelling,
         next: job.next,
+        earlyRetryUsed: job.earlyRetryUsed,
       );
     });
     _notifyQueue(account);
@@ -261,6 +266,7 @@ class FeedPostPublisher {
         job.data,
         operationId: operationId,
         cancelling: true,
+        earlyRetryUsed: job.earlyRetryUsed,
       );
       requested = true;
     });
@@ -282,6 +288,17 @@ class FeedPostPublisher {
     if (!_closed && _accounts.userId != null) {
       _notifyQueue(_accounts.capture());
     }
+    _wake();
+  }
+
+  void _apiRecovered() {
+    if (_closed ||
+        _accounts.userId == null ||
+        _online?.value == false ||
+        _activeAttempt != null) {
+      return;
+    }
+    _recoveredAccount = _accounts.capture();
     _wake();
   }
 
@@ -317,11 +334,22 @@ class FeedPostPublisher {
   Future<void> _drain(AccountSessionSnapshot account) async {
     final dir = await _directory(account.userId);
     while (_current(account) && _online?.value != false) {
+      final recovered = _recoveredAccount;
+      _recoveredAccount = null;
       final jobs = (await _read(dir)).jobs.where((job) => !job.stopped).toList()
         ..sort((a, b) => a.wakeAt.compareTo(b.wakeAt));
       if (jobs.isEmpty || !_current(account)) return;
       final job = jobs.first;
       final now = _now();
+      if (recovered != null && _current(recovered)) {
+        final candidate = jobs
+            .where((item) => item.canRetryEarly(now))
+            .firstOrNull;
+        if (candidate != null) {
+          await _accelerateRetry(account, candidate);
+          continue;
+        }
+      }
       final delay = job.wakeAt.difference(now);
       if (delay > Duration.zero) {
         _schedule(delay);
@@ -342,6 +370,30 @@ class FeedPostPublisher {
       await _deliver(account, dir, job);
     }
   }
+
+  Future<void> _accelerateRetry(
+    AccountSessionSnapshot account,
+    _PublishJob candidate,
+  ) => _edit(account, (state) {
+    final index = state.jobs.indexWhere(
+      (job) =>
+          job.operationId == candidate.operationId &&
+          job.cancelling == candidate.cancelling &&
+          job.next == candidate.next,
+    );
+    final now = _now();
+    if (index < 0 ||
+        _online?.value == false ||
+        !state.jobs[index].canRetryEarly(now)) {
+      return;
+    }
+    // Consume the acceleration durably before sending, even across restarts.
+    state.jobs[index] = state.jobs[index].advance(
+      next: now,
+      transportBackoff: false,
+      earlyRetryUsed: true,
+    );
+  });
 
   void _schedule(Duration delay) {
     _timer?.cancel();
@@ -394,6 +446,7 @@ class FeedPostPublisher {
         processingSince: job.processingSince ?? now,
         polls: job.polls + 1,
         next: now.add(delay),
+        transportBackoff: false,
       );
     } on StaleAccountSessionException {
       return;
@@ -406,13 +459,14 @@ class FeedPostPublisher {
           ? error.message
           : 'submission_failed';
       final rateLimited =
+          (error is StorageException && error.statusCode == '429') ||
           error is PostgrestException &&
-          {
-            '429',
-            '42901',
-            'PT429',
-            'media_capacity_exceeded',
-          }.contains(error.code);
+              {
+                '429',
+                '42901',
+                'PT429',
+                'media_capacity_exceeded',
+              }.contains(error.code);
       // A per-account hourly cap needs a new window. Release the queue and
       // restore the draft instead of keeping its editor blocked by retries.
       final automatic =
@@ -429,6 +483,8 @@ class FeedPostPublisher {
         next = job.advance(
           attempts: tries,
           next: _now().add(serverDelay > delay ? serverDelay : delay),
+          transportBackoff:
+              !rateLimited && AppConnectionStatus.isConnectionFailure(error),
         );
       } else {
         failure = job.cancelling ? 'cancellation_failed' : code;
@@ -444,6 +500,7 @@ class FeedPostPublisher {
           next = job.advance(
             attempts: tries,
             stopped: true,
+            transportBackoff: false,
             next: rateLimited
                 ? now.add(
                     serverDelay > rateLimitFloor ? serverDelay : rateLimitFloor,
@@ -589,6 +646,7 @@ class FeedPostPublisher {
     _timer?.cancel();
     _accounts.generationChanges.removeListener(_wake);
     _online?.removeListener(_connectionChanged);
+    _apiReadyGeneration?.removeListener(_apiRecovered);
     await _run;
     await _queueChanges.close();
     await _events.close();
@@ -659,6 +717,8 @@ class _PublishJob {
     this.polls = 0,
     this.processingSince,
     this.cancelling = false,
+    this.transportBackoff = false,
+    this.earlyRetryUsed = false,
     DateTime? next,
     this.stopped = false,
   }) : operationId = operationId ?? data.id,
@@ -673,6 +733,8 @@ class _PublishJob {
       json['processingSince'] as String? ?? '',
     ),
     cancelling: json['cancelling'] == true,
+    transportBackoff: json['transportBackoff'] == true,
+    earlyRetryUsed: json['earlyRetryUsed'] == true,
     next: DateTime.parse(json['next'] as String),
     stopped: json['stopped'] == true,
   );
@@ -683,6 +745,7 @@ class _PublishJob {
   final DateTime? processingSince;
   final DateTime next;
   final bool stopped, cancelling;
+  final bool transportBackoff, earlyRetryUsed;
   bool get unresolved =>
       !stopped || cancelling || attempts > 0 || processingSince != null;
 
@@ -693,6 +756,9 @@ class _PublishJob {
     final deadline = processingDeadline;
     return deadline != null && deadline.isBefore(next) ? deadline : next;
   }
+
+  bool canRetryEarly(DateTime now) =>
+      !stopped && transportBackoff && !earlyRetryUsed && wakeAt.isAfter(now);
 
   FeedPublicationPhase phase({
     required bool online,
@@ -722,6 +788,8 @@ class _PublishJob {
     DateTime? processingSince,
     DateTime? next,
     bool? stopped,
+    bool? transportBackoff,
+    bool? earlyRetryUsed,
   }) => _PublishJob(
     data,
     operationId: operationId,
@@ -731,6 +799,8 @@ class _PublishJob {
     next: next ?? this.next,
     stopped: stopped ?? this.stopped,
     cancelling: cancelling,
+    transportBackoff: transportBackoff ?? this.transportBackoff,
+    earlyRetryUsed: earlyRetryUsed ?? this.earlyRetryUsed,
   );
 
   Map<String, Object> toJson() => {
@@ -741,6 +811,8 @@ class _PublishJob {
     if (processingSince != null)
       'processingSince': processingSince!.toIso8601String(),
     if (cancelling) 'cancelling': true,
+    if (transportBackoff) 'transportBackoff': true,
+    if (earlyRetryUsed) 'earlyRetryUsed': true,
     'next': next.toIso8601String(),
     'stopped': stopped,
   };

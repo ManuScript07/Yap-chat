@@ -51,6 +51,11 @@ class AppConnectionStatus {
   _Availability _api = _Availability.unknown, _realtime = _Availability.unknown;
   final _networkAvailability = ValueNotifier<bool?>(null);
   ValueListenable<bool?> get networkAvailability => _networkAvailability;
+  final _apiReadyGeneration = ValueNotifier(0);
+
+  /// Advances when a current request first confirms or re-establishes API
+  /// reachability. A network interface or heartbeat alone is not evidence.
+  ValueListenable<int> get apiReadyGeneration => _apiReadyGeneration;
   bool? get _networkAvailable => _networkAvailability.value;
   int? _nativeNetworkGeneration;
   bool _visible = true, _suspended = false, _active = true, _disposed = false;
@@ -175,8 +180,12 @@ class AppConnectionStatus {
       return;
     }
     _appliedApiSequence = ticket.sequence;
+    final becameReady = !failed && _api != _Availability.ready;
     _api = failed ? _Availability.unavailable : _Availability.ready;
     _publish();
+    if (becameReady && _current(ticket, checkNetwork: true)) {
+      _apiReadyGeneration.value++;
+    }
   }
 
   void realtimeConnecting(ConnectionObservation? ticket) {
@@ -314,6 +323,7 @@ class AppConnectionStatus {
     unawaited(_heartbeats?.cancel());
     _presentationState.dispose();
     _networkAvailability.dispose();
+    _apiReadyGeneration.dispose();
   }
 }
 

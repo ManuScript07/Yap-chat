@@ -9,6 +9,77 @@ import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 
 void main() {
+  test(
+    'only one confirmed recovery advances a transport retry across a restart',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('feed-early-retry');
+      addTearDown(() => dir.delete(recursive: true));
+      final accounts = AccountSessionController(initialUserId: 'viewer');
+      final account = accounts.capture();
+      final online = ValueNotifier<bool?>(true);
+      final apiReady = ValueNotifier(0);
+      addTearDown(online.dispose);
+      addTearDown(apiReady.dispose);
+      final remote = _SubmissionRepository(transportFailures: 2);
+      var now = DateTime.utc(2026, 11, 27);
+      FeedPostPublisher open() => FeedPostPublisher(
+        accounts: accounts,
+        repository: remote,
+        environment: 'local',
+        supportDirectory: () async => dir,
+        online: online,
+        apiReadyGeneration: apiReady,
+        now: () => now,
+      );
+      final first = open();
+      const submission = FeedSubmission(
+        id: 'recovery-post',
+        text: 'post',
+        language: 'en',
+      );
+      try {
+        await first.enqueue(account, submission);
+        await _waitForComposer(
+          first,
+          account,
+          (s) => s.pending?.phase == FeedPublicationPhase.backingOff,
+        );
+        online.value = false;
+        online.value = true;
+        await first.loadComposer(account, 'new');
+        expect(remote.sent, hasLength(1));
+        apiReady.value++;
+        await _waitForComposer(
+          first,
+          account,
+          (s) =>
+              remote.sent.length == 2 &&
+              s.pending?.phase == FeedPublicationPhase.backingOff,
+        );
+      } finally {
+        await first.dispose();
+      }
+
+      final reopened = open();
+      addTearDown(reopened.dispose);
+      apiReady.value++;
+      apiReady.value++;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(remote.sent, hasLength(2));
+      final receipt = reopened.deliveries.first.timeout(
+        const Duration(seconds: 5),
+      );
+      now = now.add(const Duration(minutes: 1));
+      online.value = false;
+      online.value = true;
+      expect((await receipt).post?.id, submission.id);
+      expect(
+        remote.sent.map((entry) => entry.id),
+        List.filled(3, submission.id),
+      );
+    },
+  );
+
   test('a failed cancellation can only retry cancellation', () async {
     final directory = await Directory.systemTemp.createTemp(
       'feed-cancel-retry',
@@ -428,6 +499,8 @@ void main() {
       addTearDown(() => directory.delete(recursive: true));
       final online = ValueNotifier<bool?>(false);
       addTearDown(online.dispose);
+      final apiReady = ValueNotifier(0);
+      addTearDown(apiReady.dispose);
       final accounts = AccountSessionController(initialUserId: 'viewer');
       final account = accounts.capture();
       const bytes = [255, 216, 255, 0, 0, 0, 0, 0, 0];
@@ -445,6 +518,7 @@ void main() {
         repository: remote,
         environment: 'local',
         online: online,
+        apiReadyGeneration: apiReady,
         supportDirectory: () async => directory,
         now: () {
           if (remote.sent.isNotEmpty && !readRetryClock.isCompleted) {
@@ -479,6 +553,9 @@ void main() {
         await FeedPostPublisher.photoFile(stagedDirectory, photo).exists(),
         isTrue,
       );
+      expect(remote.sent, hasLength(1));
+      apiReady.value++;
+      await publisher.loadComposer(account, 'new');
       expect(remote.sent, hasLength(1));
 
       final result = publisher.deliveries.first.timeout(
@@ -515,6 +592,7 @@ class _SubmissionRepository implements IFeedSubmissionRepository {
     this.fail,
     this.firstError,
     this.firstCancelError,
+    this.transportFailures = 0,
     this.publishGate,
     this.loseResponse = false,
     this.publishedOnCancel = false,
@@ -523,6 +601,7 @@ class _SubmissionRepository implements IFeedSubmissionRepository {
   final String? fail;
   final Exception? firstError;
   final Exception? firstCancelError;
+  final int transportFailures;
   final Completer<void>? publishGate;
   final bool loseResponse, publishedOnCancel, keepsProcessing;
   final started = Completer<void>();
@@ -538,6 +617,9 @@ class _SubmissionRepository implements IFeedSubmissionRepository {
     void Function(FeedPublicationPhase)? onPhase,
   }) async {
     sent.add(submission);
+    if (sent.length <= transportFailures) {
+      throw const SocketException('offline');
+    }
     if (!started.isCompleted) started.complete();
     if (publishGate case final gate?) await gate.future;
     if (loseResponse) throw TimeoutException('post response lost');

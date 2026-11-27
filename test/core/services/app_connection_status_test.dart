@@ -15,6 +15,29 @@ const _offline = SocketException('offline');
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  _test('API recovery needs current server evidence', (h) {
+    final ready = h.status.apiReadyGeneration;
+    expect(ready.value, 0);
+    h.succeedApi();
+    h.succeedApi();
+    expect(ready.value, 1);
+
+    final stale = h.start<void>();
+    h.status.reportNetworkAvailability(false);
+    h.status.reportNetworkAvailability(true);
+    h.status.realtimeSubscribed(h.ticket);
+    stale.source.complete();
+    h.flush();
+    expect(ready.value, 1);
+
+    h.succeedApi();
+    expect(ready.value, 2);
+    h.failApi(_offline);
+    expect(ready.value, 2);
+    h.succeedApi();
+    expect(ready.value, 3);
+  });
+
   group('presentation', () {
     _test('unknown authenticated state is quiet and entirely passive', (h) {
       expect(h.status.value, isFalse);
