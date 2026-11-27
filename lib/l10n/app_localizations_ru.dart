@@ -124,8 +124,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedComposerUploadingPhotos => 'загружаем фото';
 
   @override
-  String get feedComposerProcessingPhotos =>
-      'фото на обработке. можно выйти из редактора';
+  String get feedComposerProcessingPhotos => 'фото на обработке';
 
   @override
   String get feedComposerSending => 'отправляем пост';
@@ -135,22 +134,37 @@ class AppLocalizationsRu extends AppLocalizations {
       'пост в очереди на повторную отправку';
 
   @override
-  String get feedComposerSendingPaused =>
-      'отправка приостановлена. можно продолжить или отменить её';
+  String get feedComposerSendingPaused => 'отправка приостановлена';
 
   @override
   String get feedComposerCancelSending => 'отменить и сохранить черновик';
+
+  @override
+  String get feedComposerCancelAction => 'отмена';
+
+  @override
+  String get feedComposerCancelTitle => 'отменить отправку?';
+
+  @override
+  String get feedComposerCancelPrompt =>
+      'публикация останется в черновике вместе с фото';
+
+  @override
+  String get feedComposerContinueSending => 'продолжить отправку';
+
+  @override
+  String get feedComposerRetryCancellation => 'повторить отмену';
 
   @override
   String get feedComposerCancelling => 'отменяем отправку';
 
   @override
   String get feedComposerCancelWaitingForNetwork =>
-      'черновик сохранён. отменим отправку, когда появится связь';
+      'отменим отправку, когда появится связь';
 
   @override
   String get feedComposerCancelWaitingToRetry =>
-      'черновик сохранён. попробуем отменить отправку ещё раз';
+      'отмена ожидает повторной попытки';
 
   @override
   String get feedComposerCancelFailed =>

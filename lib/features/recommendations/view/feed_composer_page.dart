@@ -528,6 +528,22 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     if (_requestingCancellation || !_active() || _published) return;
     setState(() => _requestingCancellation = true);
     try {
+      final l10n = context.l10n;
+      final confirmed = await showConfirmationDialog(
+        context,
+        title: l10n.feedComposerCancelTitle,
+        content: l10n.feedComposerCancelPrompt,
+        confirmLabel: l10n.feedComposerCancelSending,
+        cancelLabel: l10n.feedComposerContinueSending,
+        scrollable: true,
+      );
+      if (confirmed != true || !_active() || _published) return;
+      final current = _pending ?? _retry;
+      if (current == null ||
+          current.operationId != job.operationId ||
+          current.cancelling) {
+        return;
+      }
       await _publisher.requestCancellation(_account, job.operationId);
       if (_active()) await _restore();
     } catch (_) {
@@ -674,7 +690,6 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     const insets = EdgeInsets.symmetric(horizontal: gutter);
     const bottomGap = 12.0;
     final overLimit = _length > feedPostTextLimit;
-    final submitButton = _submitButton(context);
     return PopScope(
       canPop: _leaveWithoutSaving,
       onPopInvokedWithResult: (popped, _) {
@@ -903,14 +918,11 @@ class _FeedComposerPageState extends State<FeedComposerPage>
                 left: safe.left + gutter,
                 right: safe.right + gutter,
                 bottom: _bottomInsetOf(context) + bottomGap,
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: SizeReporter(
-                    onSizeChanged: (size) {
-                      if (mounted) _submitHeight.value = size.height;
-                    },
-                    child: submitButton,
-                  ),
+                child: SizeReporter(
+                  onSizeChanged: (size) {
+                    if (mounted) _submitHeight.value = size.height;
+                  },
+                  child: _publicationControls(context),
                 ),
               ),
             ),
@@ -920,34 +932,87 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     );
   }
 
-  Widget _submitButton(BuildContext context) {
+  Widget _publicationControls(BuildContext context) {
+    final job = _pending ?? _retry;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: _submitButton(context, duration),
+        ),
+        ComposerReplyTransition(
+          fadeOutInPlace: true,
+          child: job != null && !_published
+              ? _publicationStatus(context, job, duration)
+              : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _submitButton(BuildContext context, Duration duration) {
     final l10n = context.l10n;
-    final busy = _published || _submitting || _operationId != null;
-    if ((_pending ?? _retry) case final job? when !_published && !_submitting) {
-      return _publicationStatus(context, job);
-    }
-    final label = _isEdit ? l10n.feedComposerSave : l10n.feedComposerPublish;
+    final retry = _retry;
+    final busy =
+        _published ||
+        _submitting ||
+        _operationId != null ||
+        _pending != null ||
+        _requestingCancellation;
+    final active = switch (_pending?.phase) {
+      FeedPublicationPhase.queued ||
+      FeedPublicationPhase.uploading ||
+      FeedPublicationPhase.processing ||
+      FeedPublicationPhase.sending ||
+      FeedPublicationPhase.cancelling => true,
+      _ => false,
+    };
+    final showProgress =
+        !_published && (_submitting || _operationId != null || active);
+    final label = retry == null
+        ? (_isEdit ? l10n.feedComposerSave : l10n.feedComposerPublish)
+        : (retry.cancelling
+              ? l10n.feedComposerRetryCancellation
+              : l10n.feedRetry);
     return FilledButton(
       style: RetryPillButton.style(context)
           .copyWith(animationDuration: Duration.zero),
-      onPressed: busy || !_canSubmit ? null : _submit,
+      onPressed: busy
+          ? null
+          : retry != null
+          ? () => _queue(
+              retry.operationId,
+              () => _publisher.retry(_account, retry.submission.id),
+            )
+          : _canSubmit
+          ? _submit
+          : null,
       child: Stack(
         alignment: Alignment.center,
         children: [
           AnimatedOpacity(
-            opacity: busy ? 0 : 1,
-            duration: const Duration(milliseconds: 180),
-            child: ExcludeSemantics(excluding: busy, child: Text(label)),
+            opacity: showProgress ? 0 : 1,
+            duration: duration,
+            child: ExcludeSemantics(
+              excluding: showProgress,
+              child: Text(label),
+            ),
           ),
           Positioned.fill(
             child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              child: busy
+              duration: duration,
+              child: showProgress
                   ? Center(
                       child: SizedBox.square(
                         dimension: 16,
                         child: CircularProgressIndicator(
-                          strokeWidth: 2,
+                          strokeWidth: 2.5,
+                          color: context.colorScheme.onSurfaceVariant,
                           semanticsLabel: l10n.feedComposerQueued,
                         ),
                       ),
@@ -960,9 +1025,13 @@ class _FeedComposerPageState extends State<FeedComposerPage>
     );
   }
 
-  Widget _publicationStatus(BuildContext context, FeedPublicationJob job) {
+  Widget _publicationStatus(
+    BuildContext context,
+    FeedPublicationJob job,
+    Duration duration,
+  ) {
     final l10n = context.l10n;
-    final status = switch (job.phase) {
+    String label(FeedPublicationPhase phase) => switch (phase) {
       FeedPublicationPhase.queued => l10n.feedComposerQueued,
       FeedPublicationPhase.offline => l10n.feedComposerWaitingForNetwork,
       FeedPublicationPhase.uploading => l10n.feedComposerUploadingPhotos,
@@ -977,44 +1046,72 @@ class _FeedComposerPageState extends State<FeedComposerPage>
         l10n.feedComposerCancelWaitingToRetry,
       FeedPublicationPhase.cancellationPaused => l10n.feedComposerCancelFailed,
     };
-    final canCancel = !job.cancelling && !job.submission.isEditable;
+    final status = label(job.phase);
+    final statusStyle = context.textTheme.bodyMedium;
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            status,
-            textAlign: TextAlign.end,
-            style: context.textTheme.bodyMedium,
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Semantics(
+            label: status,
+            liveRegion: true,
+            child: ExcludeSemantics(
+              child: Stack(
+                alignment: AlignmentDirectional.topStart,
+                children: [
+                  // Keep the height of the longest status at the current
+                  // width and text scale while only painting the active one.
+                  IndexedStack(
+                    index: null,
+                    sizing: StackFit.passthrough,
+                    children: [
+                      for (final phase in FeedPublicationPhase.values)
+                        Text(label(phase), style: statusStyle),
+                    ],
+                  ),
+                  Positioned.fill(
+                    child: AnimatedStatusSwitcher(
+                      alignment: AlignmentDirectional.topStart,
+                      duration: duration,
+                      scaleTransition: false,
+                      child: Text(
+                        status,
+                        key: ValueKey(job.phase),
+                        textAlign: TextAlign.start,
+                        style: statusStyle,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
-        if (canCancel || _retry != null)
-          Wrap(
-            alignment: WrapAlignment.end,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            children: [
-              if (canCancel)
-                TextButton(
-                  onPressed: _requestingCancellation
-                      ? null
-                      : () => _cancelPublication(job),
-                  child: Text(l10n.feedComposerCancelSending),
+        if (!job.submission.isEditable)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Visibility(
+              visible: !job.cancelling,
+              maintainState: true,
+              maintainAnimation: true,
+              maintainSize: true,
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: context.colorScheme.primary,
+                  textStyle: context.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                  padding: EdgeInsets.zero,
+                  alignment: AlignmentDirectional.centerStart,
                 ),
-              if (_retry != null)
-                FilledButton(
-                  style: RetryPillButton.style(context),
-                  onPressed: _requestingCancellation
-                      ? null
-                      : () => _queue(
-                          job.operationId,
-                          () => _publisher.retry(_account, job.submission.id),
-                        ),
-                  child: Text(l10n.feedRetry),
-                ),
-            ],
+                onPressed: _requestingCancellation
+                    ? null
+                    : () => _cancelPublication(job),
+                child: Text(l10n.feedComposerCancelAction),
+              ),
+            ),
           ),
       ],
     );

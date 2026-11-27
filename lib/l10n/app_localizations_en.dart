@@ -124,8 +124,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedComposerUploadingPhotos => 'uploading photos';
 
   @override
-  String get feedComposerProcessingPhotos =>
-      'photos are awaiting processing. you can leave the editor';
+  String get feedComposerProcessingPhotos => 'photos are awaiting processing';
 
   @override
   String get feedComposerSending => 'sending post';
@@ -134,22 +133,37 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedComposerWaitingToRetry => 'waiting to retry sending your post';
 
   @override
-  String get feedComposerSendingPaused =>
-      'sending paused. you can resume or cancel';
+  String get feedComposerSendingPaused => 'sending paused';
 
   @override
   String get feedComposerCancelSending => 'cancel and keep draft';
+
+  @override
+  String get feedComposerCancelAction => 'cancel';
+
+  @override
+  String get feedComposerCancelTitle => 'cancel sending?';
+
+  @override
+  String get feedComposerCancelPrompt =>
+      'your post and photos will stay in the draft';
+
+  @override
+  String get feedComposerContinueSending => 'continue sending';
+
+  @override
+  String get feedComposerRetryCancellation => 'retry cancellation';
 
   @override
   String get feedComposerCancelling => 'cancelling your post';
 
   @override
   String get feedComposerCancelWaitingForNetwork =>
-      'draft saved. we’ll cancel sending when you’re back online';
+      'we’ll cancel sending when you’re back online';
 
   @override
   String get feedComposerCancelWaitingToRetry =>
-      'draft saved. we’ll try cancelling again';
+      'waiting to retry cancellation';
 
   @override
   String get feedComposerCancelFailed => 'couldn’t confirm cancellation';

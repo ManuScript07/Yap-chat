@@ -438,24 +438,86 @@ void main() {
         if (staleDraft) expect(sent.hasFreshLocation(DateTime.now()), isTrue);
         if (!immediate) {
           expect(tester.widget<TextField>(text).enabled, isFalse);
-          expect(find.byType(CircularProgressIndicator), findsNothing);
-          expect(find.text('post queued'), findsOneWidget);
-          final cancel = find.widgetWithText(
-            TextButton,
-            'cancel and keep draft',
+          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+          final queuedStatus = find.byKey(
+            const ValueKey(FeedPublicationPhase.queued),
           );
+          expect(queuedStatus, findsOneWidget);
+          final cancel = find.widgetWithText(TextButton, 'cancel');
           expect(cancel, findsOneWidget);
           if (cancelled) {
+            tester.view.physicalSize = const Size(280, 520);
+            tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+            addTearDown(
+              tester.platformDispatcher.clearTextScaleFactorTestValue,
+            );
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 240));
+            final buttonTop = tester.getTopLeft(publish).dy;
+            final anchor = tester.getTopLeft(queuedStatus);
+            final cancelText = find.descendant(
+              of: cancel,
+              matching: find.text('cancel'),
+            );
+            expect(tester.getTopLeft(cancelText).dx, anchor.dx);
+            final previousHeight = tester.getSize(queuedStatus).height;
+            publisher.changePhase(
+              accounts.capture(),
+              FeedPublicationPhase.offline,
+            );
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 90));
+            final offlineStatus = find.byKey(
+              const ValueKey(FeedPublicationPhase.offline),
+            );
+            expect(tester.getTopLeft(queuedStatus), anchor);
+            expect(tester.getTopLeft(offlineStatus), anchor);
+            expect(
+              tester.getSize(offlineStatus).height,
+              greaterThan(previousHeight),
+            );
+            expect(tester.getTopLeft(publish).dy, buttonTop);
+            await tester.pumpAndSettle();
+            expect(tester.getTopLeft(offlineStatus), anchor);
+            expect(tester.getTopLeft(publish).dy, buttonTop);
+
+            final confirm = find.widgetWithText(
+              FilledButton,
+              'cancel and keep draft',
+            );
             await tester.tap(cancel);
+            await tester.pumpAndSettle();
+            expect(find.text('cancel sending?'), findsOneWidget);
+            expect(publisher.cancelledId, isNull);
+            await tester.tap(
+              find.widgetWithText(TextButton, 'continue sending'),
+            );
+            await tester.pumpAndSettle();
+            expect(publisher.cancelledId, isNull);
+            expect(offlineStatus, findsOneWidget);
+            await tester.tap(cancel);
+            await tester.pumpAndSettle();
+            await tester.tap(confirm);
             await tester.pumpAndSettle();
             expect(publisher.cancelledId, sent.id);
             expect(
-              find.text(
-                'draft saved. we’ll cancel sending when you’re back online',
+              find.byKey(
+                const ValueKey(FeedPublicationPhase.cancellationOffline),
               ),
               findsOneWidget,
             );
-            expect(cancel, findsNothing);
+            expect(cancel.hitTestable(), findsNothing);
+            publisher.changePhase(
+              accounts.capture(),
+              FeedPublicationPhase.cancellationPaused,
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(
+              find.widgetWithText(FilledButton, 'retry cancellation'),
+            );
+            await tester.pumpAndSettle();
+            expect(publisher.retriedId, sent.id);
             publisher.confirmCancellation(accounts.capture());
             await tester.pumpAndSettle();
             expect(tester.widget<TextField>(text).enabled, isTrue);
@@ -591,6 +653,7 @@ class _Publisher implements FeedPostPublisher {
   final bool finishOnEnqueue;
   FeedSubmission? draft;
   FeedSubmission? pending;
+  FeedPublicationPhase phase = FeedPublicationPhase.queued;
   String? cancelledId;
   String? retriedId;
   final submission = Completer<FeedSubmission>();
@@ -642,20 +705,24 @@ class _Publisher implements FeedPostPublisher {
   Future<FeedComposerState> loadComposer(
     AccountSessionSnapshot account,
     String key,
-  ) async => (
-    draft: draft,
-    pending: pending == null
+  ) async {
+    final job = pending == null
         ? null
         : (
             operationId: pending!.id,
             submission: pending!,
-            phase: cancelledId == null
-                ? FeedPublicationPhase.queued
-                : FeedPublicationPhase.cancellationOffline,
+            phase: phase,
             cancelling: cancelledId != null,
-          ),
-    retry: null,
-  );
+          );
+    final paused =
+        phase == FeedPublicationPhase.paused ||
+        phase == FeedPublicationPhase.cancellationPaused;
+    return (
+      draft: draft,
+      pending: paused ? null : job,
+      retry: paused ? job : null,
+    );
+  }
 
   @override
   Future<void> saveDraft(
@@ -671,6 +738,11 @@ class _Publisher implements FeedPostPublisher {
     String operationId,
   ) async {
     cancelledId = operationId;
+    changePhase(account, FeedPublicationPhase.cancellationOffline);
+  }
+
+  void changePhase(AccountSessionSnapshot account, FeedPublicationPhase phase) {
+    this.phase = phase;
     changes.add(account);
   }
 

@@ -323,7 +323,7 @@ abstract class AppLocalizations {
   /// No description provided for @feedComposerProcessingPhotos.
   ///
   /// In ru, this message translates to:
-  /// **'фото на обработке. можно выйти из редактора'**
+  /// **'фото на обработке'**
   String get feedComposerProcessingPhotos;
 
   /// No description provided for @feedComposerSending.
@@ -341,7 +341,7 @@ abstract class AppLocalizations {
   /// No description provided for @feedComposerSendingPaused.
   ///
   /// In ru, this message translates to:
-  /// **'отправка приостановлена. можно продолжить или отменить её'**
+  /// **'отправка приостановлена'**
   String get feedComposerSendingPaused;
 
   /// No description provided for @feedComposerCancelSending.
@@ -349,6 +349,36 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'отменить и сохранить черновик'**
   String get feedComposerCancelSending;
+
+  /// No description provided for @feedComposerCancelAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'отмена'**
+  String get feedComposerCancelAction;
+
+  /// No description provided for @feedComposerCancelTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'отменить отправку?'**
+  String get feedComposerCancelTitle;
+
+  /// No description provided for @feedComposerCancelPrompt.
+  ///
+  /// In ru, this message translates to:
+  /// **'публикация останется в черновике вместе с фото'**
+  String get feedComposerCancelPrompt;
+
+  /// No description provided for @feedComposerContinueSending.
+  ///
+  /// In ru, this message translates to:
+  /// **'продолжить отправку'**
+  String get feedComposerContinueSending;
+
+  /// No description provided for @feedComposerRetryCancellation.
+  ///
+  /// In ru, this message translates to:
+  /// **'повторить отмену'**
+  String get feedComposerRetryCancellation;
 
   /// No description provided for @feedComposerCancelling.
   ///
@@ -359,13 +389,13 @@ abstract class AppLocalizations {
   /// No description provided for @feedComposerCancelWaitingForNetwork.
   ///
   /// In ru, this message translates to:
-  /// **'черновик сохранён. отменим отправку, когда появится связь'**
+  /// **'отменим отправку, когда появится связь'**
   String get feedComposerCancelWaitingForNetwork;
 
   /// No description provided for @feedComposerCancelWaitingToRetry.
   ///
   /// In ru, this message translates to:
-  /// **'черновик сохранён. попробуем отменить отправку ещё раз'**
+  /// **'отмена ожидает повторной попытки'**
   String get feedComposerCancelWaitingToRetry;
 
   /// No description provided for @feedComposerCancelFailed.
