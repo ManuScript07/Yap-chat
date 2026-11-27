@@ -53,7 +53,10 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
   final _list = GlobalKey();
   List<_CommentListItem> _rows = const [];
   final _entering = <Key, bool>{};
+  final _exiting = <Key, ({Key? before, double height})>{};
   Timer? _entryWindow;
+  Timer? _exitWindow;
+  int _deletionsSeen = 0;
   FeedCommentSort? _presentedSort;
   bool _presentedHead = false;
 
@@ -91,6 +94,75 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
       }
     }
     return anchors;
+  }
+
+  List<_CommentListItem> _withExits(
+    List<_CommentListItem> rows,
+    FeedCommentSort sort,
+  ) {
+    final deletions = widget.comments.actions.commentDeletionCount;
+    final changed = deletions != _deletionsSeen;
+    _deletionsSeen = deletions;
+    if (_presentedSort != sort || MediaQuery.disableAnimationsOf(context)) {
+      _exitWindow?.cancel();
+      _exiting.clear();
+      return rows;
+    }
+    if (!changed && _exiting.isEmpty) return rows;
+    final retained = {for (final row in rows) row.key};
+    final removesComment =
+        changed &&
+        _rows.any((row) {
+          final comment = row.comment;
+          return comment != null &&
+              !retained.contains(row.key) &&
+              widget.comments.actions.commentDeleted(comment.id);
+        });
+    final list = _list.currentContext?.findRenderObject();
+    if (removesComment &&
+        list is RenderSliverMultiBoxAdaptor &&
+        list.attached) {
+      final heights = <Key, double>{};
+      for (var box = list.firstChild; box != null; box = list.childAfter(box)) {
+        final index = list.indexOf(box);
+        if (index >= _rows.length || !box.hasSize) continue;
+        final key = _rows[index].key;
+        if (!retained.contains(key) && box.size.height > 0) {
+          heights[key] = box.size.height;
+        }
+      }
+      if (heights.isNotEmpty) {
+        Key? next;
+        for (final row in _rows.reversed) {
+          if (retained.contains(row.key)) {
+            next = row.key;
+          } else if (heights[row.key] case final height?) {
+            _exiting.putIfAbsent(row.key, () => (before: next, height: height));
+          }
+        }
+        _exitWindow?.cancel();
+        _exitWindow = Timer(feedCommentMotionDuration, () {
+          if (mounted) setState(_exiting.clear);
+        });
+      }
+    }
+    if (_exiting.isEmpty) return rows;
+    final gaps = <Key?, List<_CommentListItem>>{};
+    for (final entry in _exiting.entries.toList().reversed) {
+      final before = entry.value.before;
+      gaps.putIfAbsent(retained.contains(before) ? before : null, () => []).add(
+        (
+          key: entry.key,
+          build: () => FeedCommentExit(height: entry.value.height),
+          expandedThread: null,
+          comment: null,
+        ),
+      );
+    }
+    return [
+      for (final row in rows) ...[...?gaps[row.key], row],
+      ...?gaps[null],
+    ];
   }
 
   FeedCommentScrollAnchor? _updateRows(
@@ -146,6 +218,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
   @override
   void dispose() {
     _entryWindow?.cancel();
+    _exitWindow?.cancel();
     super.dispose();
   }
 
@@ -166,32 +239,47 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
       final locale = Localizations.localeOf(context).toString();
       final compactCount = NumberFormat.compact(locale: locale);
       final fullCount = NumberFormat.decimalPattern(locale);
-      final rows = <_CommentListItem>[];
+      final commentsAndDividers = <_CommentListItem>[];
       for (final (index, root) in state.rows.indexed) {
         final replies = comments.replies(root);
         final status = comments.threadStatus(root.id);
         final expanded = status.loaded || status.loading || status.failed;
-        final hasBranch = root.replyCount > 0 || replies.isNotEmpty;
+        final hasBranch =
+            replies.isNotEmpty ||
+            status.hasNext ||
+            !status.loaded &&
+                root.replyCount > 0 &&
+                root.hasMoreReplies != false;
         void add(
           FeedComment comment, {
           required bool before,
           required bool after,
         }) {
-          rows.add((
+          commentsAndDividers.add((
             key: ValueKey(comment.id),
-            build: () => _CommentRow(
-              comment: comment,
-              comments: comments,
-              timeline: widget.timeline,
-              onReply: widget.onReply,
-              ownProfile: comment.authorId == ownProfile?.id
-                  ? ownProfile
-                  : null,
-              compactCount: compactCount,
-              fullCount: fullCount,
-              before: before,
-              after: after,
-            ),
+            build: () {
+              final row = _CommentRow(
+                comment: comment,
+                comments: comments,
+                timeline: widget.timeline,
+                onReply: widget.onReply,
+                ownProfile: comment.authorId == ownProfile?.id
+                    ? ownProfile
+                    : null,
+                compactCount: compactCount,
+                fullCount: fullCount,
+                before: before,
+                after: after,
+              );
+              return before || MediaQuery.disableAnimationsOf(context)
+                  ? row
+                  : AnimatedSize(
+                      alignment: Alignment.topCenter,
+                      duration: feedCommentMotionDuration,
+                      curve: Curves.easeInOutCubic,
+                      child: row,
+                    );
+            },
             expandedThread: expanded ? root.id : null,
             comment: comment,
           ));
@@ -204,7 +292,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
         final canExpand =
             !status.loaded && comments.canOpenReplies(root, replies);
         if (canExpand || expanded) {
-          rows.add((
+          commentsAndDividers.add((
             key: ValueKey(('thread', root.id)),
             build: () => Padding(
               padding: EdgeInsetsDirectional.only(
@@ -250,7 +338,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
           ));
         }
         if (index + 1 < state.rows.length) {
-          rows.add((
+          commentsAndDividers.add((
             key: ValueKey(('divider', root.id)),
             build: FeedDivider.new,
             expandedThread: null,
@@ -259,7 +347,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
         }
       }
       for (final entry in comments.detachedFailedReplies) {
-        rows.add((
+        commentsAndDividers.add((
           key: ValueKey(('failed-comment', entry.id)),
           build: () => Padding(
             padding: EdgeInsets.fromLTRB(
@@ -278,6 +366,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
           comment: null,
         ));
       }
+      final rows = _withExits(commentsAndDividers, state.sort);
       final positions = {for (final (i, row) in rows.indexed) row.key: i};
       final anchor = _updateRows(rows, positions, state);
       return _CommentRefreshScope(
@@ -839,25 +928,41 @@ class _CommentRowState extends State<_CommentRow> {
     }
   }
 
-  Future<void> _report() async {
+  Future<void> _showMenu() async {
     final item = widget.comment;
     if (_menuOpen || !_current(item)) return;
     _menuOpen = true;
     try {
-      final label = context.l10n.feedReport;
+      final l10n = context.l10n;
+      final own = item.authorId == widget.comments.actions.account.userId;
       final selected = await showProfileActionSheet<bool>(
         context,
         builder: (context) => ProfileActionSheetContent(
           children: [
             ListTile(
-              leading: const Icon(Icons.flag_rounded),
-              title: Text(label),
+              leading: Icon(
+                own ? Icons.delete_outline_rounded : Icons.flag_rounded,
+              ),
+              title: Text(own ? l10n.feedCommentDelete : l10n.feedReport),
               onTap: () => Navigator.pop(context, true),
             ),
           ],
         ),
       );
       if (!mounted || selected != true || !_current(item)) return;
+      if (own) {
+        final confirmed = await showConfirmationDialog(
+          context,
+          title: l10n.feedCommentDeleteTitle,
+          content: l10n.feedCommentConfirmDelete,
+          confirmLabel: l10n.feedCommentDelete,
+          cancelLabel: l10n.cancel.toLowerCase(),
+        );
+        if (confirmed == true && _current(item)) {
+          await _perform(() => widget.comments.delete(item));
+        }
+        return;
+      }
       final reason = await showFeedReportReason(
         context,
         () => _current(item),
@@ -889,6 +994,7 @@ class _CommentRowState extends State<_CommentRow> {
         ownProfile?.displayName ?? item.authorName ?? l10n.feedUnknownAuthor;
     final actions = comments.actions;
     final canOpen = available && item.authorId != actions.account.userId;
+    final hasMenu = available && (canOpen || item.commentVersion > 0);
     final canAct = available && comments.canMutate && !comments.busy(item);
     final target = item.replyTo;
     final mention =
@@ -963,10 +1069,10 @@ class _CommentRowState extends State<_CommentRow> {
                         Stack(
                           alignment: AlignmentDirectional.topStart,
                           children: [
-                            if (canOpen) const SizedBox(height: 28),
+                            if (hasMenu) const SizedBox(height: 28),
                             Padding(
                               padding: EdgeInsetsDirectional.only(
-                                end: canOpen ? 36 : 0,
+                                end: hasMenu ? 36 : 0,
                               ),
                               child: LayoutBuilder(
                                 builder: (context, constraints) => Row(
@@ -1003,7 +1109,7 @@ class _CommentRowState extends State<_CommentRow> {
                                 ),
                               ),
                             ),
-                            if (canOpen)
+                            if (hasMenu)
                               PositionedDirectional(
                                 top: 0,
                                 end: 0,
@@ -1020,7 +1126,7 @@ class _CommentRowState extends State<_CommentRow> {
                                     tapTargetSize:
                                         MaterialTapTargetSize.shrinkWrap,
                                   ),
-                                  onPressed: canAct ? _report : null,
+                                  onPressed: canAct ? _showMenu : null,
                                   icon: Icon(
                                     Icons.more_vert,
                                     color: colors.outline,
@@ -1049,6 +1155,8 @@ class _CommentRowState extends State<_CommentRow> {
                             TextSpan(
                               text: showContent
                                   ? '${mention == null ? '' : ' '}${item.text!}'
+                                  : item.deleted
+                                  ? l10n.feedCommentDeleted
                                   : l10n.feedCommentUnavailable,
                             ),
                           ],

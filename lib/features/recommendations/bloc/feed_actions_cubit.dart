@@ -61,8 +61,18 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
   final thumbnailFrames = FeedMediaFrames(maxBytes: 8 * 1024 * 1024);
   final FeedPublicationCache publicationCache;
   final _hiddenComments = <String>{};
+  final _deletedComments = <String>{};
+  final _commentDeletions =
+      StreamController<({String postId, String id})>.broadcast(sync: true);
 
-  bool commentHidden(String id) => _hiddenComments.contains(id);
+  Stream<({String postId, String id})> get commentDeletions =>
+      _commentDeletions.stream;
+
+  bool commentDeleted(String id) => _deletedComments.contains(id);
+  int get commentDeletionCount => _deletedComments.length;
+
+  bool commentHidden(String id) =>
+      _hiddenComments.contains(id) || commentDeleted(id);
 
   void hideComment(String postId, String id) {
     _hiddenComments.add(id);
@@ -73,12 +83,13 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
   }
 
   FeedCommentsPage redactComments(FeedCommentsPage page) =>
-      _blocked.isEmpty && _hiddenComments.isEmpty
+      _blocked.isEmpty && _hiddenComments.isEmpty && _deletedComments.isEmpty
       ? page
       : redactFeedCommentPage(
           page,
           authors: _blocked,
           comments: _hiddenComments,
+          deletedComments: _deletedComments,
         );
 
   final AccountSessionSnapshot account;
@@ -648,6 +659,37 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     });
   }
 
+  Future<void> deleteOwnComment(
+    FeedPost post,
+    FeedComment comment,
+    IFeedPublicationRepository publication,
+  ) async {
+    bool allowed() => canShow(post) && !commentHidden(comment.id);
+    if (!comment.available ||
+        comment.commentVersion < 1 ||
+        comment.authorId != account.userId ||
+        !allowed()) {
+      return;
+    }
+    await _run(post, _commentLikeKey(comment), (requestId) async {
+      final count = await _retry(
+        () => publication.deleteComment(comment, requestId, account),
+        canRetry: () => allowed() && canSendLike,
+      );
+      if (!allowed()) return;
+      _deletedComments.add(comment.id);
+      _commentReactions.remove(comment.id);
+      publicationCache.updateComments(
+        (_, page) => redactFeedCommentPage(page, deletedComments: {comment.id}),
+        postId: post.id,
+        postCount: count,
+        deletedCommentId: comment.id,
+      );
+      if (count != null) recordCommentCount(post, count);
+      _commentDeletions.add((postId: post.id, id: comment.id));
+    });
+  }
+
   FeedPost? _availableRepostTarget(FeedPost post) {
     final target = post.repostTarget;
     if (target == null || alreadyReposted(post) || _busy.contains(target.id)) {
@@ -768,6 +810,8 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     thumbnailFrames.clear();
     publicationCache.clear();
     _hiddenComments.clear();
+    _deletedComments.clear();
+    unawaited(_commentDeletions.close());
     _pendingLikes.clear();
     return super.close();
   }

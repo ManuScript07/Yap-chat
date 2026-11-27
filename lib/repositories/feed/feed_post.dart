@@ -58,6 +58,7 @@ class FeedComment {
     this.replyPreview,
     this.replyCount = 0,
     this.hasMoreReplies,
+    this.deleted = false,
     this.commentVersion = 0,
     this.postVersion = 0,
     this.reaction = (version: 0, liked: false, likes: 0),
@@ -77,11 +78,12 @@ class FeedComment {
   final FeedComment? replyPreview;
   final int replyCount;
   final bool? hasMoreReplies;
+  final bool deleted;
   final int commentVersion;
   final int postVersion;
   final FeedReaction reaction;
 
-  bool get available => authorId != null && text != null;
+  bool get available => !deleted && authorId != null && text != null;
   String get threadId => rootId ?? id;
 
   FeedComment copyWith({
@@ -91,6 +93,7 @@ class FeedComment {
     bool clearPreview = false,
     bool redactContent = false,
     bool redactMention = false,
+    bool markDeleted = false,
   }) => FeedComment(
     id: id,
     rootId: rootId,
@@ -106,6 +109,7 @@ class FeedComment {
     replyPreview: clearPreview ? null : replyPreview ?? this.replyPreview,
     replyCount: replyCount ?? this.replyCount,
     hasMoreReplies: hasMoreReplies,
+    deleted: deleted || markDeleted,
     commentVersion: commentVersion,
     postVersion: postVersion,
     reaction: redactContent
@@ -124,19 +128,25 @@ FeedCommentsPage redactFeedCommentPage(
   FeedCommentsPage page, {
   Set<String> authors = const {},
   Set<String> comments = const {},
+  Set<String> deletedComments = const {},
 }) {
   FeedComment redact(FeedComment row) {
-    final content = authors.contains(row.authorId) || comments.contains(row.id);
+    final deleted = !row.deleted && deletedComments.contains(row.id);
+    final content =
+        deleted || authors.contains(row.authorId) || comments.contains(row.id);
     final target = row.replyTo;
     final mention =
         target != null &&
-        (authors.contains(target.userId) || comments.contains(target.id));
+        (authors.contains(target.userId) ||
+            comments.contains(target.id) ||
+            deletedComments.contains(target.id));
     final preview = row.replyPreview;
     final updated = preview == null ? null : redact(preview);
     if (!content && !mention && identical(preview, updated)) return row;
     return row.copyWith(
       redactContent: content,
       redactMention: mention,
+      markDeleted: deleted,
       clearPreview: updated != null && !updated.available,
       replyPreview: updated,
     );

@@ -3,6 +3,21 @@ import 'package:flutter/rendering.dart';
 
 const feedCommentMotionDuration = Duration(milliseconds: 180);
 
+/// Collapses a measured row after its content has been removed from the list.
+class FeedCommentExit extends StatelessWidget {
+  const FeedCommentExit({super.key, required this.height});
+
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: height, end: 0),
+    duration: feedCommentMotionDuration,
+    curve: Curves.easeInOutCubic,
+    builder: (_, height, _) => SizedBox(height: height),
+  );
+}
+
 typedef FeedCommentScrollAnchor = ({int index, double offset});
 
 /// Corrects the viewport during layout, before the reordered list is painted.

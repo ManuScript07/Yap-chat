@@ -932,6 +932,146 @@ void main() {
     expect(tester.widget<Opacity>(fade.first).opacity, 1);
   });
 
+  testWidgets('deleting an own root animates its exit and keeps the cursor', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(440, 870);
+    addTearDown(tester.view.reset);
+    const own = FeedComment(
+      id: 'own',
+      authorId: 'viewer',
+      text: 'my comment',
+      commentVersion: 2,
+    );
+    const other = FeedComment(
+      id: 'other',
+      authorId: 'author',
+      text: 'kept comment',
+    );
+    const later = FeedComment(
+      id: 'later',
+      authorId: 'author',
+      text: 'next comment',
+    );
+    const cursor = (sessionId: 'older-page', position: 1);
+    final nextPage = Completer<FeedCommentsPage>();
+    repository.commentPage = (_, _) => repository.commentCursors.last == null
+        ? Future.value((comments: [own, other], next: cursor))
+        : nextPage.future;
+    await show(tester);
+    final menu = find.descendant(
+      of: find.byKey(const ValueKey('own')),
+      matching: find.byTooltip('comment options'),
+    );
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'delete'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'report'), findsNothing);
+    await tester.tap(find.widgetWithText(ListTile, 'delete'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppActionDialog), findsOneWidget);
+    await tester.tap(find.text('cancel'));
+    await tester.pumpAndSettle();
+    expect(repository.deletions, isEmpty);
+
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'delete'));
+    await tester.pumpAndSettle();
+    final comments = tester
+        .widget<FeedCommentsSliver>(find.byType(FeedCommentsSliver))
+        .comments;
+    expect(repository.deletions.single.$1.commentVersion, 2);
+    expect(find.text('my comment'), findsOneWidget);
+    await comments.delete(own);
+    expect(repository.deletions, hasLength(1));
+
+    final retained = find.byKey(const ValueKey('other'));
+    final before = tester.getTopLeft(retained).dy;
+    final next = comments.next();
+    repository.pendingDelete!.complete((count: 1, revision: 3));
+    await tester.idle();
+    await tester.pump();
+    expect(find.text('my comment'), findsNothing);
+    expect(find.byType(FeedCommentExit), findsWidgets);
+    expect(tester.getTopLeft(retained).dy, closeTo(before, 1));
+    await tester.pump(const Duration(milliseconds: 90));
+    final midway = tester.getTopLeft(retained).dy;
+    expect(midway, lessThan(before));
+    await tester.pump(feedCommentMotionDuration);
+    expect(tester.getTopLeft(retained).dy, lessThan(midway));
+    expect(comments.actions.commentCountFor(repository.post!), 1);
+
+    nextPage.complete((comments: [own, later], next: null));
+    await next;
+    await tester.pumpAndSettle();
+    expect(find.text('my comment'), findsNothing);
+    expect(find.text('next comment'), findsOneWidget);
+    expect(repository.commentCursors, [null, cursor]);
+  });
+
+  testWidgets('an own reply collapses independently of its open branch', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(440, 870);
+    addTearDown(tester.view.reset);
+    const root = FeedComment(
+      id: 'root',
+      authorId: 'author',
+      text: 'branch root',
+      replyCount: 2,
+    );
+    const reply = FeedComment(
+      id: 'own-reply',
+      rootId: 'root',
+      authorId: 'viewer',
+      text: 'my reply',
+      commentVersion: 1,
+    );
+    const second = FeedComment(
+      id: 'second-reply',
+      rootId: 'root',
+      authorId: 'author',
+      text: 'kept reply',
+    );
+    repository.commentPage = (_, rootId) async =>
+        (comments: rootId == null ? [root] : [reply, second], next: null);
+    await show(tester);
+    await tester.tap(find.text('show replies'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('own-reply')),
+        matching: find.byTooltip('comment options'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'delete'));
+    await tester.pumpAndSettle();
+    final retained = find.byKey(const ValueKey('second-reply'));
+    final before = tester.getTopLeft(retained).dy;
+    repository.pendingDelete!.complete((count: 2, revision: 4));
+    await tester.idle();
+    await tester.pump();
+    expect(find.text('my reply'), findsNothing);
+    expect(tester.getTopLeft(retained).dy, closeTo(before, 1));
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(tester.getTopLeft(retained).dy, lessThan(before));
+    await tester.pumpAndSettle();
+    expect(find.text('branch root'), findsOneWidget);
+    expect(find.text('kept reply'), findsOneWidget);
+    expect(repository.commentQueries, [
+      (FeedCommentSort.popular, null),
+      (FeedCommentSort.old, 'root'),
+    ]);
+  });
+
   testWidgets('loading an expanded branch animates its new rows only once', (
     tester,
   ) async {
@@ -2221,6 +2361,8 @@ class _Repository extends MockFeedRepository
   final writes = <(String, Completer<FeedCommentCreation>)>[];
   final likes = <(FeedComment, FeedReaction)>[];
   final reported = <(String, FeedReportReason)>[];
+  final deletions = <(FeedComment, String)>[];
+  Completer<FeedCommentCount?>? pendingDelete;
   Completer<FeedCommentLike>? pendingLike;
   final commentQueries = <(FeedCommentSort, String?)>[];
   final commentCursors = <FeedCommentsCursor?>[];
@@ -2272,6 +2414,16 @@ class _Repository extends MockFeedRepository
     String requestId,
     AccountSessionSnapshot account,
   ) async => reported.add((id, reason));
+
+  @override
+  Future<FeedCommentCount?> deleteComment(
+    FeedComment comment,
+    String requestId,
+    AccountSessionSnapshot account,
+  ) {
+    deletions.add((comment, requestId));
+    return (pendingDelete ??= Completer<FeedCommentCount?>()).future;
+  }
 
   @override
   Future<FeedCommentCreation> createComment(

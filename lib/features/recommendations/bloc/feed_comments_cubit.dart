@@ -86,6 +86,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   final _sent = <String, FeedComment>{};
   Map<String, FeedCommentOutboxEntry> _queued = const {};
   StreamSubscription<List<FeedCommentOutboxEntry>>? _outboxSubscription;
+  StreamSubscription<({String postId, String id})>? _deletionSubscription;
   final _busy = <String>{};
   final _clock = Stopwatch()..start();
   ({String text, String? replyTo, String id})? _pending;
@@ -131,6 +132,9 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     _offlineUntil = offlineUntil;
     if (!_hydrated) {
       _hydrated = true;
+      _deletionSubscription = actions.commentDeletions.listen((deletion) {
+        if (deletion.postId == _post.id) _applyDeletion(deletion.id);
+      });
       _outboxSubscription = actions.outbox
           ?.watch(actions.account, post.id)
           .listen(_acceptOutbox, onError: (Object _) {});
@@ -176,7 +180,10 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
             (replaced == null || confirmed.isAfter(replaced)) &&
             !_isBlocked(comment) &&
             !actions.commentHidden(comment.id)) {
-          yield comment;
+          final target = comment.replyTo;
+          yield target != null && actions.commentDeleted(target.id)
+              ? comment.copyWith(redactMention: true)
+              : comment;
         }
       } else {
         yield entry.pendingComment(
@@ -350,7 +357,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   List<FeedComment> replies(FeedComment root) {
     final page = _threads[root.id];
     final preview = root.replyPreview;
-    if (page == null) return [?preview];
+    if (page == null) return [if (preview != null && !preview.deleted) preview];
     final rows = <String, FeedComment>{
       if (preview != null && !page.started) preview.id: preview,
       ...page.rows,
@@ -363,7 +370,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
         if (page.started || row.id != preview?.id)
           row.id: preview?.id == row.id ? preview! : row,
     };
-    return rows.values.toList(growable: false);
+    return rows.values.where((row) => !row.deleted).toList(growable: false);
   }
 
   bool isExpanded(String root) => _threads.containsKey(root);
@@ -751,6 +758,51 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     }
   }
 
+  Future<void> delete(FeedComment comment) async {
+    if (!canMutate ||
+        !available(comment) ||
+        busy(comment) ||
+        comment.authorId != actions.account.userId ||
+        comment.commentVersion < 1) {
+      return;
+    }
+    if (!canReadPages) {
+      throw StateError('Comment deletion requires a connection');
+    }
+    try {
+      await actions.deleteOwnComment(_post, comment, repository);
+    } catch (error) {
+      _handleAccessError(error, comment: comment);
+      if (error is PostgrestException && error.code == 'PT409') {
+        final page = _threads[comment.threadId] ?? _root;
+        await _revalidateAfterConflict(page);
+      }
+      rethrow;
+    }
+  }
+
+  List<FeedComment> _redact(Iterable<FeedComment> rows) => actions
+      .redactComments((comments: rows.toList(growable: false), next: null))
+      .comments;
+
+  void _applyDeletion(String id) {
+    // A confirmed outbox root can be visible before the first server page
+    // contains it. Keep its branch attached if replies are already open.
+    if (_queued[id]?.receipt?.comment case final root?
+        when _threads.containsKey(id)) {
+      _sent.putIfAbsent(id, () => root);
+    }
+    for (final page in [..._roots.values, ..._threads.values]) {
+      for (final row in _redact(page.rows.values)) {
+        page.rows[row.id] = row;
+      }
+    }
+    for (final row in _redact(_sent.values)) {
+      _sent[row.id] = row;
+    }
+    _publish();
+  }
+
   bool _begin(FeedComment comment) {
     if (!_active || !_ready || !available(comment) || busy(comment)) {
       return false;
@@ -789,6 +841,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   @override
   Future<void> close() {
     unawaited(_outboxSubscription?.cancel());
+    unawaited(_deletionSubscription?.cancel());
     visibleAnchors = null;
     return super.close();
   }
@@ -818,11 +871,13 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       ..._outboxRows(root),
     ];
     emit((
-      rows: List.unmodifiable([
-        if (_sort != FeedCommentSort.old) ...sent.reversed,
-        ...root.rows.values,
-        if (_sort == FeedCommentSort.old) ...sent,
-      ]),
+      rows: List.unmodifiable(
+        [
+          if (_sort != FeedCommentSort.old) ...sent.reversed,
+          ...root.rows.values,
+          if (_sort == FeedCommentSort.old) ...sent,
+        ].where(_showRoot),
+      ),
       sort: _sort,
       pendingSort: _pendingSort,
       failedSort: _failedSort,
@@ -831,6 +886,15 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       loaded: root.started,
       hasMore: root.more,
     ));
+  }
+
+  bool _showRoot(FeedComment root) {
+    if (!root.deleted) return true;
+    final thread = _threads[root.id];
+    return replies(root).isNotEmpty ||
+        (thread?.started == true
+            ? thread?.cursor != null
+            : root.replyCount > 0 && root.hasMoreReplies != false);
   }
 }
 

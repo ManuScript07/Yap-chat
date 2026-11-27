@@ -371,6 +371,7 @@ class _PublicationState extends State<_Publication> {
   final _focus = FocusNode();
   final _composerHeight = ValueNotifier<double?>(null);
   final _commentList = GlobalKey<FeedCommentsSliverState>();
+  StreamSubscription<({String postId, String id})>? _commentDeletions;
   FeedCommentsCubit? get _comments => widget.comments;
   String? _submitError;
   FeedComment? _replyTo;
@@ -380,6 +381,7 @@ class _PublicationState extends State<_Publication> {
     super.initState();
     _controller.addListener(_maybeLoadMore);
     _comments?.visibleAnchors = _visibleAnchors;
+    _listenForDeletedReplies();
   }
 
   @override
@@ -389,6 +391,16 @@ class _PublicationState extends State<_Publication> {
       oldWidget.comments?.visibleAnchors = null;
       _comments?.visibleAnchors = _visibleAnchors;
     }
+    if (oldWidget.actions != widget.actions) _listenForDeletedReplies();
+  }
+
+  void _listenForDeletedReplies() {
+    unawaited(_commentDeletions?.cancel());
+    _commentDeletions = widget.actions.commentDeletions.listen((deletion) {
+      if (deletion.postId == widget.post.id && _replyTo?.id == deletion.id) {
+        setState(() => _replyTo = null);
+      }
+    });
   }
 
   Map<String?, String> _visibleAnchors() => mounted
@@ -701,6 +713,7 @@ class _PublicationState extends State<_Publication> {
 
   @override
   void dispose() {
+    unawaited(_commentDeletions?.cancel());
     _comments?.visibleAnchors = null;
     _controller.dispose();
     _focus.dispose();

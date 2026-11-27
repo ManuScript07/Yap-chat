@@ -16,6 +16,7 @@ Map<String, Object?> encodeFeedComment(
       'avatar_updated_at': comment.avatarRevision,
     },
   'text': comment.text,
+  if (comment.deleted) 'state': 'deleted',
   'created_at': comment.createdAt?.toIso8601String(),
   if (comment.replyTo case final target?)
     'reply_to': encodeFeedCommentReplyTarget(target),
@@ -49,6 +50,7 @@ FeedComment decodeFeedComment(
     avatarPath: author?['avatar_storage_path'] as String?,
     avatarRevision: author?['avatar_updated_at'] as String?,
     text: row['text'] as String?,
+    deleted: row['state'] == 'deleted',
     createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
     replyTo: decodeFeedCommentReplyTarget(row['reply_to']),
     replyPreview: preview == null || !includePreview
@@ -76,10 +78,9 @@ Map<String, Object?> encodeFeedCommentReplyTarget(
 
 FeedCommentReplyTarget? decodeFeedCommentReplyTarget(Object? value) {
   if (value is! Map) return null;
-  if (value case {
-    'comment_id': final String id,
-    'username': final String username,
-  } when username.trim().isNotEmpty) {
+  if (value
+      case {'comment_id': final String id, 'username': final String username}
+      when username.trim().isNotEmpty) {
     final userId = value['user_id'];
     return (
       id: id,

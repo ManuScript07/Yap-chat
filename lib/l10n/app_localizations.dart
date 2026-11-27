@@ -818,6 +818,30 @@ abstract class AppLocalizations {
   /// **'действия с комментарием'**
   String get feedCommentMenu;
 
+  /// No description provided for @feedCommentDelete.
+  ///
+  /// In ru, this message translates to:
+  /// **'удалить'**
+  String get feedCommentDelete;
+
+  /// No description provided for @feedCommentDeleteTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'удалить комментарий?'**
+  String get feedCommentDeleteTitle;
+
+  /// No description provided for @feedCommentConfirmDelete.
+  ///
+  /// In ru, this message translates to:
+  /// **'комментарий будет удалён'**
+  String get feedCommentConfirmDelete;
+
+  /// No description provided for @feedCommentDeleted.
+  ///
+  /// In ru, this message translates to:
+  /// **'комментарий удалён'**
+  String get feedCommentDeleted;
+
   /// No description provided for @feedUnlike.
   ///
   /// In ru, this message translates to:

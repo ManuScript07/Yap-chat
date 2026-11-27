@@ -131,6 +131,12 @@ void main() {
             'changed': true,
           },
           'submit_feed_content_report' => <String, Object?>{},
+          'delete_feed_comment' => {
+            'id': arguments['requested_comment'],
+            'deleted': true,
+            'post_comment_count': 20,
+            'post_comment_count_revision': 25,
+          },
           'create_feed_comment' => {
             'id': arguments['requested_id'],
             'text': arguments['requested_text'],
@@ -229,6 +235,10 @@ void main() {
     );
     expect(olderResponse.comment.id, 'legacy');
     expect(olderResponse.postCount, isNull);
+    expect(await repository.deleteComment(comment, 'delete', account), (
+      count: 20,
+      revision: 25,
+    ));
     final expected = [
       (
         'get_feed_comments',
@@ -291,6 +301,14 @@ void main() {
           'requested_id': 'legacy',
           'requested_post': 'post',
           'requested_text': 'comment',
+        },
+      ),
+      (
+        'delete_feed_comment',
+        {
+          'requested_id': 'delete',
+          'requested_comment': 'comment',
+          'expected_version': 2,
         },
       ),
     ];

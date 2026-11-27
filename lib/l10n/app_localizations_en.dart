@@ -387,6 +387,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedCommentMenu => 'comment options';
 
   @override
+  String get feedCommentDelete => 'delete';
+
+  @override
+  String get feedCommentDeleteTitle => 'delete comment?';
+
+  @override
+  String get feedCommentConfirmDelete => 'this comment will be deleted';
+
+  @override
+  String get feedCommentDeleted => 'comment deleted';
+
+  @override
   String get feedUnlike => 'unlike';
 
   @override

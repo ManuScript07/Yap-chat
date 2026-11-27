@@ -117,6 +117,11 @@ abstract interface class IFeedPublicationRepository {
     String requestId,
     AccountSessionSnapshot account,
   );
+  Future<FeedCommentCount?> deleteComment(
+    FeedComment comment,
+    String requestId,
+    AccountSessionSnapshot account,
+  );
   Future<void> reportComment(
     String id,
     FeedReportReason reason,
@@ -1033,14 +1038,37 @@ class FeedRepository
       account,
       bindSession: true,
     );
+    return (comment: decodeFeedComment(row), postCount: _commentCount(row));
+  }
+
+  @override
+  Future<FeedCommentCount?> deleteComment(
+    FeedComment comment,
+    String requestId,
+    AccountSessionSnapshot account,
+  ) async {
+    final row = await _postRpc<Map<String, dynamic>>(
+      'delete_feed_comment',
+      {
+        'requested_id': requestId,
+        'requested_comment': comment.id,
+        'expected_version': comment.commentVersion,
+      },
+      account,
+      bindSession: true,
+    );
+    if (row['id'] != comment.id || row['deleted'] != true) {
+      throw const FormatException('Invalid comment deletion receipt');
+    }
+    return _commentCount(row);
+  }
+
+  FeedCommentCount? _commentCount(Map<String, dynamic> row) {
     final count = row['post_comment_count'];
     final revision = row['post_comment_count_revision'];
-    return (
-      comment: decodeFeedComment(row),
-      postCount: count is int && revision is int
-          ? (count: count, revision: revision)
-          : null,
-    );
+    return count is int && revision is int && count >= 0 && revision >= 0
+        ? (count: count, revision: revision)
+        : null;
   }
 
   @override

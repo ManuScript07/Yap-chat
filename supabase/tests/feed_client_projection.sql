@@ -30,6 +30,7 @@ declare
   replies jsonb;
   event_payload jsonb;
   attempt jsonb;
+  delete_request constant uuid := '70000000-0000-4000-8000-000000000008';
   n integer;
 begin
   perform set_config('request.jwt.claim.sub', author::text, true);
@@ -201,7 +202,28 @@ begin
 
   perform set_config('request.jwt.claim.sub', replier::text, true);
   set local role authenticated;
-  perform public.delete_feed_comment(extensions.gen_random_uuid(), reply, 1);
+  begin
+    perform public.delete_feed_comment(extensions.gen_random_uuid(), root, 1);
+    raise exception 'A non-author was able to delete the root';
+  exception when sqlstate 'PT404' then null;
+  end;
+  begin
+    perform public.delete_feed_comment(extensions.gen_random_uuid(), reply, 2);
+    raise exception 'A stale comment version was accepted';
+  exception when sqlstate 'PT409' then null;
+  end;
+  attempt := public.delete_feed_comment(delete_request, reply, 1);
+  if attempt -> 'deleted' is distinct from 'true'::jsonb
+     or attempt -> 'post_comment_count' is distinct from '1'::jsonb
+     or attempt -> 'post_comment_count_revision' is distinct from '3'::jsonb then
+    raise exception 'Invalid comment deletion receipt: %', attempt;
+  end if;
+  attempt := public.delete_feed_comment(delete_request, reply, 1);
+  if attempt -> 'replayed' is distinct from 'true'::jsonb
+     or attempt -> 'post_comment_count' is distinct from '1'::jsonb
+     or attempt -> 'post_comment_count_revision' is distinct from '3'::jsonb then
+    raise exception 'Deletion replay changed the count or its revision: %', attempt;
+  end if;
   current_post := public.get_feed_post(post);
   if current_post -> 'comment_count' is distinct from '1'::jsonb
      or current_post -> 'comment_count_revision' is distinct from '3'::jsonb then

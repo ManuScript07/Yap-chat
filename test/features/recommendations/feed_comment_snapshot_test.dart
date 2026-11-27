@@ -130,6 +130,75 @@ void main() {
   );
 
   test(
+    'confirmed deletion updates each cached order and preserves the branch',
+    () async {
+      const own = FeedComment(
+        id: 'root',
+        authorId: 'viewer',
+        text: 'deleted content',
+        commentVersion: 1,
+        replyCount: 1,
+        replyPreview: _reply,
+        hasMoreReplies: false,
+      );
+      const neighboring = FeedComment(
+        id: 'neighbor',
+        authorId: 'author',
+        text: 'neighbor',
+      );
+      await save(_popular, [own, neighboring], next: _cursor);
+      await save(_oldest, [neighboring, own]);
+      await save(_branch, [_reply]);
+      await database
+          .into(database.feedCommentOperations)
+          .insert(
+            FeedCommentOperationsCompanion.insert(
+              ownerUserId: 'viewer',
+              id: own.id,
+              postId: _postId,
+              body: own.text!,
+              createdAt: DateTime.now().microsecondsSinceEpoch,
+            ),
+          );
+      final repository = _Repository();
+      final comments = open(repository);
+      final loaded = comments.stream.firstWhere((state) => state.loaded);
+      comments.updatePost(post, confirmed: true);
+      await loaded;
+      await comments.delete(own);
+      expect(comments.state.rows.first.deleted, isTrue);
+      expect(comments.replies(comments.state.rows.first).single.id, _reply.id);
+      await accounts.drainCommits();
+      expect(
+        await database.select(database.feedCommentOperations).get(),
+        isEmpty,
+      );
+      final cached = await store.readComments(accounts.capture(), _postId);
+      expect(cached[_popular]?.page.next, _cursor);
+      expect(cached[_oldest]?.page.comments.last.deleted, isTrue);
+      expect(cached[_oldest]?.page.comments.last.text, isNull);
+      expect(cached[_oldest]?.page.comments.last.authorId, isNull);
+      expect(cached[_branch]?.page.comments.single.id, _reply.id);
+      expect(
+        (await store.read(
+          accounts.capture(),
+          _postId,
+        ))?.post.commentCountRevision,
+        4,
+      );
+
+      final offline = open(repository, network: () => false);
+      final restored = offline.stream.firstWhere((state) => state.loaded);
+      offline.updatePost(post, confirmed: false);
+      expect((await restored).rows.first.deleted, isTrue);
+      offline.selectSort(FeedCommentSort.old);
+      expect(offline.state.rows.last.deleted, isTrue);
+      expect(offline.replies(offline.state.rows.last).single.text, _reply.text);
+      expect(repository.reads, isEmpty);
+    },
+  );
+
+  test(
     'an expired saved cursor keeps rows until a successful head retry',
     () async {
       await save(_popular, [_root], next: _cursor);
@@ -360,6 +429,13 @@ class _Repository extends MockFeedRepository
     String requestId,
     AccountSessionSnapshot account,
   ) async {}
+
+  @override
+  Future<FeedCommentCount?> deleteComment(
+    FeedComment comment,
+    String requestId,
+    AccountSessionSnapshot account,
+  ) async => (count: 1, revision: 4);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

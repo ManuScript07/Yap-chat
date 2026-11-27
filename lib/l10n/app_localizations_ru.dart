@@ -391,6 +391,18 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedCommentMenu => 'действия с комментарием';
 
   @override
+  String get feedCommentDelete => 'удалить';
+
+  @override
+  String get feedCommentDeleteTitle => 'удалить комментарий?';
+
+  @override
+  String get feedCommentConfirmDelete => 'комментарий будет удалён';
+
+  @override
+  String get feedCommentDeleted => 'комментарий удалён';
+
+  @override
   String get feedUnlike => 'убрать лайк';
 
   @override

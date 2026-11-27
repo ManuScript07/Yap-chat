@@ -12,8 +12,10 @@ import 'feed_post_projection.dart';
 typedef FeedPostSnapshot = ({FeedPost post, DateTime expiresAt});
 typedef FeedCommentCacheKey = (String, FeedCommentSort, String?);
 typedef CachedFeedComments = ({FeedCommentsPage page, DateTime expiresAt});
-typedef FeedCommentPageUpdate =
-    FeedCommentsPage Function(FeedCommentCacheKey key, FeedCommentsPage page);
+typedef FeedCommentPageUpdate = FeedCommentsPage Function(
+  FeedCommentCacheKey key,
+  FeedCommentsPage page,
+);
 
 /// Stores confirmed details in the application's environment-specific database.
 class FeedPostSnapshotStore {
@@ -160,10 +162,22 @@ class FeedPostSnapshotStore {
     FeedCommentPageUpdate update, {
     String? postId,
     FeedCommentCount? postCount,
+    String? deletedCommentId,
   }) => _accounts.commit(account, () async {
     await _database.transaction(() async {
       if (postId != null && postCount != null) {
         await _updatePostCount(account.userId, postId, postCount);
+      }
+      if (postId != null && deletedCommentId != null) {
+        // A confirmed server deletion supersedes any local creation receipt,
+        // including a receipt whose outbox acknowledgement is still in flight.
+        await (_database.delete(_database.feedCommentOperations)..where(
+              (row) =>
+                  row.ownerUserId.equals(account.userId) &
+                  row.postId.equals(postId) &
+                  row.id.equals(deletedCommentId),
+            ))
+            .go();
       }
       final rows = await _commentRows(account.userId, postId);
       final table = _database.cachedFeedCommentSnapshots;

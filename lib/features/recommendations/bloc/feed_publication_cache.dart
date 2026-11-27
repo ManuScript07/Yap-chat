@@ -140,6 +140,7 @@ class FeedPublicationCache {
     FeedCommentPageUpdate update, {
     String? postId,
     FeedCommentCount? postCount,
+    String? deletedCommentId,
   }) {
     for (final key in _entries.keys.toList(growable: false)) {
       if (postId != null && key.$1 != postId) continue;
@@ -155,6 +156,7 @@ class FeedPublicationCache {
         update,
         postId: postId,
         postCount: postCount,
+        deletedCommentId: deletedCommentId,
       ),
     );
   }
