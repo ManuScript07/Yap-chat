@@ -16463,6 +16463,239 @@ class CachedFeedTimelineRowsCompanion
   }
 }
 
+class $CachedFeedInboxSnapshotsTable extends CachedFeedInboxSnapshots
+    with TableInfo<$CachedFeedInboxSnapshotsTable, CachedFeedInboxSnapshot> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedFeedInboxSnapshotsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _ownerUserIdMeta = const VerificationMeta(
+    'ownerUserId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerUserId = GeneratedColumn<String>(
+    'owner_user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [ownerUserId, payload];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_feed_inbox_snapshots';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedFeedInboxSnapshot> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('owner_user_id')) {
+      context.handle(
+        _ownerUserIdMeta,
+        ownerUserId.isAcceptableOrUnknown(
+          data['owner_user_id']!,
+          _ownerUserIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerUserIdMeta);
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {ownerUserId};
+  @override
+  CachedFeedInboxSnapshot map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedFeedInboxSnapshot(
+      ownerUserId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_user_id'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedFeedInboxSnapshotsTable createAlias(String alias) {
+    return $CachedFeedInboxSnapshotsTable(attachedDatabase, alias);
+  }
+}
+
+class CachedFeedInboxSnapshot extends DataClass
+    implements Insertable<CachedFeedInboxSnapshot> {
+  final String ownerUserId;
+  final String payload;
+  const CachedFeedInboxSnapshot({
+    required this.ownerUserId,
+    required this.payload,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['owner_user_id'] = Variable<String>(ownerUserId);
+    map['payload'] = Variable<String>(payload);
+    return map;
+  }
+
+  CachedFeedInboxSnapshotsCompanion toCompanion(bool nullToAbsent) {
+    return CachedFeedInboxSnapshotsCompanion(
+      ownerUserId: Value(ownerUserId),
+      payload: Value(payload),
+    );
+  }
+
+  factory CachedFeedInboxSnapshot.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedFeedInboxSnapshot(
+      ownerUserId: serializer.fromJson<String>(json['ownerUserId']),
+      payload: serializer.fromJson<String>(json['payload']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'ownerUserId': serializer.toJson<String>(ownerUserId),
+      'payload': serializer.toJson<String>(payload),
+    };
+  }
+
+  CachedFeedInboxSnapshot copyWith({String? ownerUserId, String? payload}) =>
+      CachedFeedInboxSnapshot(
+        ownerUserId: ownerUserId ?? this.ownerUserId,
+        payload: payload ?? this.payload,
+      );
+  CachedFeedInboxSnapshot copyWithCompanion(
+    CachedFeedInboxSnapshotsCompanion data,
+  ) {
+    return CachedFeedInboxSnapshot(
+      ownerUserId: data.ownerUserId.present
+          ? data.ownerUserId.value
+          : this.ownerUserId,
+      payload: data.payload.present ? data.payload.value : this.payload,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedFeedInboxSnapshot(')
+          ..write('ownerUserId: $ownerUserId, ')
+          ..write('payload: $payload')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(ownerUserId, payload);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedFeedInboxSnapshot &&
+          other.ownerUserId == this.ownerUserId &&
+          other.payload == this.payload);
+}
+
+class CachedFeedInboxSnapshotsCompanion
+    extends UpdateCompanion<CachedFeedInboxSnapshot> {
+  final Value<String> ownerUserId;
+  final Value<String> payload;
+  final Value<int> rowid;
+  const CachedFeedInboxSnapshotsCompanion({
+    this.ownerUserId = const Value.absent(),
+    this.payload = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedFeedInboxSnapshotsCompanion.insert({
+    required String ownerUserId,
+    required String payload,
+    this.rowid = const Value.absent(),
+  }) : ownerUserId = Value(ownerUserId),
+       payload = Value(payload);
+  static Insertable<CachedFeedInboxSnapshot> custom({
+    Expression<String>? ownerUserId,
+    Expression<String>? payload,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (ownerUserId != null) 'owner_user_id': ownerUserId,
+      if (payload != null) 'payload': payload,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedFeedInboxSnapshotsCompanion copyWith({
+    Value<String>? ownerUserId,
+    Value<String>? payload,
+    Value<int>? rowid,
+  }) {
+    return CachedFeedInboxSnapshotsCompanion(
+      ownerUserId: ownerUserId ?? this.ownerUserId,
+      payload: payload ?? this.payload,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (ownerUserId.present) {
+      map['owner_user_id'] = Variable<String>(ownerUserId.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedFeedInboxSnapshotsCompanion(')
+          ..write('ownerUserId: $ownerUserId, ')
+          ..write('payload: $payload, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -16520,6 +16753,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $CachedFeedTimelinesTable(this);
   late final $CachedFeedTimelineRowsTable cachedFeedTimelineRows =
       $CachedFeedTimelineRowsTable(this);
+  late final $CachedFeedInboxSnapshotsTable cachedFeedInboxSnapshots =
+      $CachedFeedInboxSnapshotsTable(this);
   late final Index feedCommentOutboxDue = Index(
     'feed_comment_outbox_due',
     'CREATE INDEX IF NOT EXISTS feed_comment_outbox_due ON feed_comment_operations (owner_user_id, next_attempt_at, created_at, id) WHERE next_attempt_at IS NOT NULL',
@@ -16562,6 +16797,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     feedCommentOperations,
     cachedFeedTimelines,
     cachedFeedTimelineRows,
+    cachedFeedInboxSnapshots,
     feedCommentOutboxDue,
     feedCommentOutboxPost,
   ];
@@ -25288,6 +25524,182 @@ typedef $$CachedFeedTimelineRowsTableProcessedTableManager =
       CachedFeedTimelineRow,
       PrefetchHooks Function()
     >;
+typedef $$CachedFeedInboxSnapshotsTableCreateCompanionBuilder =
+    CachedFeedInboxSnapshotsCompanion Function({
+      required String ownerUserId,
+      required String payload,
+      Value<int> rowid,
+    });
+typedef $$CachedFeedInboxSnapshotsTableUpdateCompanionBuilder =
+    CachedFeedInboxSnapshotsCompanion Function({
+      Value<String> ownerUserId,
+      Value<String> payload,
+      Value<int> rowid,
+    });
+
+class $$CachedFeedInboxSnapshotsTableFilterComposer
+    extends Composer<_$AppDatabase, $CachedFeedInboxSnapshotsTable> {
+  $$CachedFeedInboxSnapshotsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedFeedInboxSnapshotsTableOrderingComposer
+    extends Composer<_$AppDatabase, $CachedFeedInboxSnapshotsTable> {
+  $$CachedFeedInboxSnapshotsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedFeedInboxSnapshotsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CachedFeedInboxSnapshotsTable> {
+  $$CachedFeedInboxSnapshotsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+}
+
+class $$CachedFeedInboxSnapshotsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CachedFeedInboxSnapshotsTable,
+          CachedFeedInboxSnapshot,
+          $$CachedFeedInboxSnapshotsTableFilterComposer,
+          $$CachedFeedInboxSnapshotsTableOrderingComposer,
+          $$CachedFeedInboxSnapshotsTableAnnotationComposer,
+          $$CachedFeedInboxSnapshotsTableCreateCompanionBuilder,
+          $$CachedFeedInboxSnapshotsTableUpdateCompanionBuilder,
+          (
+            CachedFeedInboxSnapshot,
+            BaseReferences<
+              _$AppDatabase,
+              $CachedFeedInboxSnapshotsTable,
+              CachedFeedInboxSnapshot
+            >,
+          ),
+          CachedFeedInboxSnapshot,
+          PrefetchHooks Function()
+        > {
+  $$CachedFeedInboxSnapshotsTableTableManager(
+    _$AppDatabase db,
+    $CachedFeedInboxSnapshotsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedFeedInboxSnapshotsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$CachedFeedInboxSnapshotsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$CachedFeedInboxSnapshotsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> ownerUserId = const Value.absent(),
+                Value<String> payload = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedFeedInboxSnapshotsCompanion(
+                ownerUserId: ownerUserId,
+                payload: payload,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String ownerUserId,
+                required String payload,
+                Value<int> rowid = const Value.absent(),
+              }) => CachedFeedInboxSnapshotsCompanion.insert(
+                ownerUserId: ownerUserId,
+                payload: payload,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $CachedFeedInboxSnapshotsTable,
+                    CachedFeedInboxSnapshot
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $CachedFeedInboxSnapshotsTable,
+                    CachedFeedInboxSnapshot
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedFeedInboxSnapshotsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CachedFeedInboxSnapshotsTable,
+      CachedFeedInboxSnapshot,
+      $$CachedFeedInboxSnapshotsTableFilterComposer,
+      $$CachedFeedInboxSnapshotsTableOrderingComposer,
+      $$CachedFeedInboxSnapshotsTableAnnotationComposer,
+      $$CachedFeedInboxSnapshotsTableCreateCompanionBuilder,
+      $$CachedFeedInboxSnapshotsTableUpdateCompanionBuilder,
+      (
+        CachedFeedInboxSnapshot,
+        BaseReferences<
+          _$AppDatabase,
+          $CachedFeedInboxSnapshotsTable,
+          CachedFeedInboxSnapshot
+        >,
+      ),
+      CachedFeedInboxSnapshot,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -25398,5 +25810,10 @@ class $AppDatabaseManager {
       $$CachedFeedTimelineRowsTableTableManager(
         _db,
         _db.cachedFeedTimelineRows,
+      );
+  $$CachedFeedInboxSnapshotsTableTableManager get cachedFeedInboxSnapshots =>
+      $$CachedFeedInboxSnapshotsTableTableManager(
+        _db,
+        _db.cachedFeedInboxSnapshots,
       );
 }

@@ -494,15 +494,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<CustomScrollView>(list).controller!.offset, offset);
     expect(feed.calls, [FeedTab.forYou, FeedTab.friends]);
-    await tester.timedDragFrom(
-      const Offset(180, 335),
-      const Offset(0, 185),
-      const Duration(milliseconds: 650),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('inbox').hitTestable());
-    await tester.pumpAndSettle();
-    expect(find.text('coming soon'), findsOneWidget);
   });
 
   testWidgets('the header collapses and floats back on a reverse drag', (
@@ -1539,7 +1530,7 @@ Future<void> _expectSmoothScrollToStart(
   expect(controller.offset, 0);
 }
 
-class _Feed implements IFeedRepository {
+class _Feed implements IFeedRepository, IFeedInboxRepository {
   final calls = <FeedTab>[];
   final cursors = <FeedCursor?>[];
   Future<FeedPageResult>? next;
@@ -1576,6 +1567,23 @@ class _Feed implements IFeedRepository {
     required AccountSessionSnapshot account,
     required bool Function() stillNeeded,
   }) async => throw UnimplementedError();
+
+  @override
+  Future<FeedInboxPage> getInbox(
+    AccountSessionSnapshot account, {
+    String? cursor,
+    int limit = 20,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<FeedInboxUnreadPage> getInboxUnread(
+    AccountSessionSnapshot account, {
+    String? cursor,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<bool> markInboxRead(String receipt, AccountSessionSnapshot account) async =>
+      throw UnimplementedError();
 }
 
 class _FeedWithPhotos extends _Feed implements IFeedPostRepository {

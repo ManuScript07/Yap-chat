@@ -31,6 +31,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     this.timelines,
     this.outbox,
     this._networkAvailable,
+    this._redactInbox,
   }) : publicationCache = FeedPublicationCache(
          store: postSnapshots,
          account: account,
@@ -76,6 +77,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
 
   void hideComment(String postId, String id) {
     _hiddenComments.add(id);
+    _redactInbox?.call((item) => item.commentId == id);
     publicationCache.updateComments(
       (_, page) => redactFeedCommentPage(page, comments: {id}),
       postId: postId,
@@ -108,6 +110,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
   final _clock = Stopwatch()..start();
   final Duration Function()? _elapsedOverride;
   final bool? Function()? _networkAvailable;
+  final void Function(bool Function(FeedInboxItem))? _redactInbox;
   Duration get _elapsed => _elapsedOverride?.call() ?? _clock.elapsed;
   static const _toggleInterval = Duration(milliseconds: 350);
   Set<String> _blocked = const {};
@@ -271,6 +274,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
   void friendshipRemoved(String id) {
     if (!active) return;
     _markFriendshipRemoved(id);
+    _redactInboxFriends({id});
     _publishAccessChange();
     _evictMedia(removedFriends: {id});
   }
@@ -292,6 +296,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
   void peerBlocked(String id) {
     if (!active) return;
     _markPeerBlocked(id);
+    _redactInboxBlocked({id});
     _publishAccessChange();
     publicationCache.updateComments(
       (_, page) => redactFeedCommentPage(page, authors: {id}),
@@ -343,6 +348,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
           revoked.add(id);
         }
         if (revoked.isNotEmpty) {
+          _redactInboxFriends(revoked);
           _publishAccessChange();
           _evictMedia(removedFriends: revoked);
         }
@@ -369,12 +375,32 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     _blocked = Set.unmodifiable(blocked);
     _publish();
     if (newlyBlocked.isNotEmpty) {
+      _redactInboxBlocked(newlyBlocked);
       publicationCache.updateComments(
         (_, page) => redactFeedCommentPage(page, authors: newlyBlocked),
       );
       _evictMedia(blocked: newlyBlocked);
     }
   }
+
+  void _redactInboxFriends(Set<String> ids) => _redactInbox?.call(
+    (item) =>
+        item.involvesAny(ids) ||
+        item.thumbnail == null &&
+            (item.kind == FeedInboxKind.commentLike ||
+                item.kind == FeedInboxKind.commentReply ||
+                item.isShare),
+  );
+
+  void _redactInboxBlocked(Set<String> ids) => _redactInbox?.call(
+    (item) =>
+        !item.kind.isModeration &&
+        (item.involvesAny(ids) ||
+            item.actorCount > item.actors.length ||
+            item.thumbnail == null &&
+                (item.kind == FeedInboxKind.commentLike ||
+                    item.kind == FeedInboxKind.commentReply)),
+  );
 
   void _evictMedia({
     String? postId,
@@ -678,6 +704,7 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
       );
       if (!allowed()) return;
       _deletedComments.add(comment.id);
+      _redactInbox?.call((item) => item.commentId == comment.id);
       _commentReactions.remove(comment.id);
       publicationCache.updateComments(
         (_, page) => redactFeedCommentPage(page, deletedComments: {comment.id}),
@@ -774,6 +801,11 @@ class FeedActionsCubit extends Cubit<FeedActionsState> {
     final hiddenChanged = state.hidden.length != _hidden.length;
     if (hiddenChanged) {
       final hidden = _hidden.difference(state.hidden);
+      _redactInbox?.call(
+        (item) =>
+            hidden.any(item.matchesPost) ||
+            (item.isShare && item.thumbnail == null),
+      );
       _redactTimelines(
         (post) => post.retainVisible((item) => !hidden.contains(item.id)),
       );

@@ -48,6 +48,43 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedInbox => 'inbox';
 
   @override
+  String get feedInboxEmpty => 'your notifications will appear here';
+
+  @override
+  String get feedInboxFailed => 'couldn’t load notifications';
+
+  @override
+  String get feedInboxPostLike => 'liked your post';
+
+  @override
+  String get feedInboxPostComment => 'commented on your post';
+
+  @override
+  String get feedInboxPostRepost => 'reposted your post';
+
+  @override
+  String get feedInboxPostQuote => 'quoted your post';
+
+  @override
+  String get feedInboxCommentLike => 'liked your comment';
+
+  @override
+  String get feedInboxCommentReply => 'replied to your comment';
+
+  @override
+  String get feedInboxPostModerated =>
+      'your post was hidden for breaking the rules';
+
+  @override
+  String get feedInboxCommentModerated =>
+      'your comment was hidden for breaking the rules';
+
+  @override
+  String feedInboxOtherActors(int count) {
+    return 'and $count more';
+  }
+
+  @override
   String get feedNewPost => 'new post';
 
   @override

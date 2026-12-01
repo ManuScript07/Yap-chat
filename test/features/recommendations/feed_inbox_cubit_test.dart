@@ -1,0 +1,267 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:yap_chat/core/database/database.dart';
+import 'package:yap_chat/core/services/services.dart';
+import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
+import 'package:yap_chat/repositories/feed/feed.dart';
+
+void main() {
+  late AccountSessionController accounts;
+  late AppDatabase database;
+  late FeedInboxStore store;
+  late _InboxRepository repository;
+  late DateTime now;
+
+  test('Drift adds the inbox table to existing schema version 35', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'yap-inbox-schema-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File.fromUri(directory.uri.resolve('cache.sqlite'));
+    final previous = AppDatabase.forTesting(NativeDatabase(file));
+    try {
+      await previous.customStatement('DROP TABLE cached_feed_inbox_snapshots');
+      await previous.customStatement('PRAGMA user_version = 35');
+    } finally {
+      await previous.close();
+    }
+    final upgraded = AppDatabase.forTesting(NativeDatabase(file));
+    addTearDown(upgraded.close);
+    expect(
+      await upgraded.select(upgraded.cachedFeedInboxSnapshots).get(),
+      isEmpty,
+    );
+  });
+
+  setUp(() {
+    accounts = AccountSessionController(initialUserId: 'owner');
+    database = AppDatabase.forTesting(NativeDatabase.memory());
+    store = FeedInboxStore(database, accounts);
+    repository = _InboxRepository();
+    now = DateTime.utc(2026, 12, 1);
+    addTearDown(database.close);
+  });
+
+  FeedInboxCubit cubit({bool online = true, Set<String> blocked = const {}}) {
+    final account = accounts.capture();
+    final inbox = FeedInboxCubit(
+      repository: repository,
+      account: account,
+      isCurrent: () => accounts.isCurrent(account),
+      store: store,
+      networkAvailable: () => online,
+      readBlockedUsers: () async => blocked,
+      clock: () => now,
+    );
+    addTearDown(inbox.close);
+    return inbox;
+  }
+
+  List<String> ids(FeedInboxCubit inbox) =>
+      inbox.state.entries.map((entry) => entry.item.id).toList();
+
+  test('refresh coalesces and discards an older append response', () async {
+    repository.respond = (_) async => _page(['initial'], next: 'a');
+    final inbox = cubit();
+    await inbox.open();
+
+    final oldPage = Completer<FeedInboxPage>();
+    final newHead = Completer<FeedInboxPage>();
+    repository.respond = (cursor) =>
+        cursor == null ? newHead.future : oldPage.future;
+    final append = inbox.loadMore();
+    expect(identical(append, inbox.loadMore()), isTrue);
+    final refresh = inbox.refresh();
+    expect(identical(refresh, inbox.refresh()), isTrue);
+    oldPage.complete(_page(['stale'], next: 'b'));
+    await append;
+    newHead.complete(_page(['fresh']));
+    await refresh;
+
+    expect(repository.cursors, [null, 'a', null]);
+    expect(ids(inbox), ['fresh']);
+    expect(
+      (await store.read(accounts.capture(), now))!.single.item.id,
+      'fresh',
+    );
+  });
+
+  test(
+    'empty continuation advances once, repeats stay on the current cursor',
+    () async {
+      repository.respond = (cursor) async => switch (cursor) {
+        null => _page(['first'], next: 'a'),
+        'a' => _page([], next: 'b'),
+        _ => _page(['first', 'last'], next: 'b'),
+      };
+      final inbox = cubit();
+      await inbox.open();
+      await inbox.loadMore();
+      expect(inbox.state.cursor, 'b');
+      expect(ids(inbox), ['first']);
+      await inbox.loadMore();
+      expect(inbox.state.cursor, isNull);
+      expect(ids(inbox), ['first', 'last']);
+      expect(repository.cursors, [null, 'a', 'b']);
+    },
+  );
+
+  test('an expired continuation reloads the head once', () async {
+    repository.respond = (cursor) async {
+      if (cursor != null) {
+        throw const PostgrestException(message: 'expired', code: 'PT410');
+      }
+      return _page(['head'], next: 'next');
+    };
+    final inbox = cubit();
+    await inbox.open();
+    await inbox.loadMore();
+    expect(repository.cursors, [null, 'next', null]);
+    expect(ids(inbox), ['head']);
+  });
+
+  test('offline retry shows refresh feedback without a request', () async {
+    final inbox = cubit(online: false);
+    await inbox.open();
+    final retry = inbox.refresh(
+      offlineFeedback: const Duration(milliseconds: 10),
+    );
+    expect(inbox.state.status, FeedInboxStatus.refreshing);
+    expect(identical(retry, inbox.refresh()), isTrue);
+    await retry;
+    expect(inbox.state.status, FeedInboxStatus.refreshFailed);
+    expect(repository.cursors, isEmpty);
+  });
+
+  test('offline snapshot keeps valid pages, strips signed URLs and skips blocked actors', () async {
+    repository.respond = (cursor) async => cursor == null
+        ? _page(['old'], next: 'next')
+        : _page(['new', 'blocked']);
+    final online = cubit();
+    await online.open();
+    now = now.add(const Duration(minutes: 30));
+    await online.loadMore();
+    now = now.add(const Duration(minutes: 31));
+
+    final offline = cubit(online: false, blocked: {'author-blocked'});
+    await offline.open();
+    expect(ids(offline), ['new']);
+    expect(offline.state.entries.single.item.actors.single.avatarUrl, isNull);
+    expect(offline.state.cursor, isNull);
+    expect(repository.cursors, [null, 'next']);
+    expect((await store.read(accounts.capture(), now))!.map((e) => e.item.id), [
+      'new',
+    ]);
+  });
+
+  test(
+    'access revocation clears cache and defeats a response already in flight',
+    () async {
+      repository.respond = (_) async => _page(['private', 'public']);
+      final inbox = cubit();
+      await inbox.open();
+      final delayed = Completer<FeedInboxPage>();
+      repository.respond = (_) => delayed.future;
+      final request = inbox.refresh();
+      inbox.invalidate((item) => item.matchesPost('post-private'));
+      delayed.complete(_page(['private']));
+      await request;
+      await accounts.drainCommits();
+      expect(ids(inbox), ['public']);
+      expect(
+        (await store.read(accounts.capture(), now))!.single.item.id,
+        'public',
+      );
+    },
+  );
+
+  test(
+    'session change prevents a late page from rendering or being written',
+    () async {
+      final pending = Completer<FeedInboxPage>();
+      repository.respond = (_) => pending.future;
+      final inbox = cubit();
+      final old = accounts.capture();
+      final request = inbox.refresh();
+      accounts.setAuthenticatedUser('other');
+      pending.complete(_page(['private']));
+      await request;
+      expect(ids(inbox), isEmpty);
+      expect(await store.read(old, now), isNull);
+      expect(await store.read(accounts.capture(), now), isNull);
+      expect(
+        await database.select(database.cachedFeedInboxSnapshots).get(),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'server access denial erases a previously visible offline snapshot',
+    () async {
+      repository.respond = (_) async => _page(['private']);
+      final inbox = cubit();
+      await inbox.open();
+      repository.respond = (_) async =>
+          throw const PostgrestException(message: 'denied', code: '42501');
+      await inbox.refresh();
+      await accounts.drainCommits();
+      expect(ids(inbox), isEmpty);
+      expect(inbox.state.status, FeedInboxStatus.refreshFailed);
+      expect(await store.read(accounts.capture(), now), isNull);
+    },
+  );
+}
+
+FeedInboxPage _page(List<String> ids, {String? next}) =>
+    FeedInboxPage.fromJson({
+      'items': [
+        for (final id in ids)
+          {
+            'id': id,
+            'kind': 'post_like',
+            'occurred_at': '2026-12-01T00:00:00Z',
+            'unread': true,
+            'actor_count': 1,
+            'actors': [
+              {
+                'id': 'author-$id',
+                'avatar_url': 'https://example.test/avatar?token=secret',
+              },
+            ],
+            'post_id': 'post-$id',
+          },
+      ],
+      'next_cursor': next,
+      'read_receipt': 'receipt',
+      'page_unread_count': ids.length,
+    });
+
+class _InboxRepository implements IFeedInboxRepository {
+  final cursors = <String?>[];
+  late Future<FeedInboxPage> Function(String?) respond;
+
+  @override
+  Future<FeedInboxPage> getInbox(
+    AccountSessionSnapshot account, {
+    String? cursor,
+    int limit = 20,
+  }) {
+    cursors.add(cursor);
+    return respond(cursor);
+  }
+
+  @override
+  Future<FeedInboxUnreadPage> getInboxUnread(
+    AccountSessionSnapshot account, {
+    String? cursor,
+  }) => throw UnsupportedError('Unread summary is not needed');
+
+  @override
+  Future<bool> markInboxRead(String receipt, AccountSessionSnapshot account) =>
+      throw UnsupportedError('Read receipt is not needed');
+}

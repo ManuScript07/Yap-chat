@@ -29,6 +29,7 @@ class RepositoryContainer {
     required this.feedRepository,
     this.feedPostSnapshots,
     this.feedTimelines,
+    this.feedInboxStore,
     this.feedCommentOutbox,
     this.feedPostPublisher,
   });
@@ -270,6 +271,10 @@ class RepositoryContainer {
         config.accountSessionController,
         blocklist: blocklistCache,
       ),
+      feedInboxStore: FeedInboxStore(
+        config.database,
+        config.accountSessionController,
+      ),
       feedCommentOutbox: FeedCommentOutbox(
         config.database,
         config.accountSessionController,
@@ -350,6 +355,7 @@ class RepositoryContainer {
   final IFeedRepository feedRepository;
   final FeedPostSnapshotStore? feedPostSnapshots;
   final FeedTimelineStore? feedTimelines;
+  final FeedInboxStore? feedInboxStore;
   final FeedCommentOutbox? feedCommentOutbox;
   final FeedPostPublisher? feedPostPublisher;
 

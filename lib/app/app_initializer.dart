@@ -117,6 +117,7 @@ class _AppInitializerState extends State<AppInitializer>
       nearbyRepository: _repositories.nearbyRepository,
       feedPostSnapshots: _repositories.feedPostSnapshots,
       feedTimelines: _repositories.feedTimelines,
+      feedInboxStore: _repositories.feedInboxStore,
       feedCommentOutbox: _repositories.feedCommentOutbox,
       feedPostPublisher: _repositories.feedPostPublisher,
       talker: widget.config.talker,
@@ -233,6 +234,7 @@ class _AppInitializerState extends State<AppInitializer>
                 _repositories.feedRepository,
                 postSnapshots: _repositories.feedPostSnapshots,
                 timelines: _repositories.feedTimelines,
+                inboxStore: _repositories.feedInboxStore,
                 outbox: _repositories.feedCommentOutbox,
                 networkAvailable: () =>
                     _connectionStatus.networkAvailability.value,

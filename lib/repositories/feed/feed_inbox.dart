@@ -44,6 +44,19 @@ class FeedInboxActor {
   final String? avatarUrl;
   final String? avatarPath;
   final String? avatarRevision;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'display_name': displayName,
+    'username': username,
+    // A storage-backed avatar is resolved under the current session.
+    'avatar_url':
+        avatarPath == null && Uri.tryParse(avatarUrl ?? '')?.hasQuery == false
+        ? avatarUrl
+        : null,
+    'avatar_storage_path': avatarPath,
+    'avatar_updated_at': avatarRevision,
+  };
 }
 
 class FeedInboxThumbnail {
@@ -66,6 +79,16 @@ class FeedInboxThumbnail {
   final String authorId;
   final bool friendsOnly;
   final FeedPhoto photo;
+
+  Map<String, Object?> toJson() => {
+    'post_id': postId,
+    'author_id': authorId,
+    'audience': friendsOnly ? 'friends' : 'public',
+    'id': photo.id,
+    'path': photo.thumbnailPath,
+    'width': photo.width,
+    'height': photo.height,
+  };
 }
 
 class FeedInboxItem {
@@ -128,6 +151,29 @@ class FeedInboxItem {
   final String? commentPreview;
   final FeedInboxThumbnail? thumbnail;
   final String? decisionId;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'kind': kind.wireValue,
+    'occurred_at': occurredAt.toIso8601String(),
+    'unread': unread,
+    'actors': [for (final actor in actors) actor.toJson()],
+    'actor_count': actorCount,
+    'post_id': postId,
+    'comment_id': commentId,
+    'comment_preview': commentPreview,
+    'thumbnail': thumbnail?.toJson(),
+    'decision_id': decisionId,
+  };
+
+  bool matchesPost(String id) => postId == id || thumbnail?.postId == id;
+
+  bool involvesAny(Set<String> users) =>
+      users.contains(thumbnail?.authorId) ||
+      actors.any((actor) => users.contains(actor.id));
+
+  bool get isShare =>
+      kind == FeedInboxKind.postRepost || kind == FeedInboxKind.postQuote;
 }
 
 class FeedInboxPage {

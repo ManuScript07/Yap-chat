@@ -816,6 +816,29 @@ class FeedRepository
     metric: 'feed_photo',
   );
 
+  Future<Uint8List> downloadInboxThumbnail(
+    FeedInboxThumbnail thumbnail, {
+    required AccountSessionSnapshot account,
+    required bool Function() stillNeeded,
+    bool? Function()? networkAvailable,
+  }) => _downloadMedia(
+    thumbnail.photo.thumbnailPath,
+    FeedPost(
+      id: thumbnail.postId,
+      authorId: thumbnail.authorId,
+      authorName: null,
+      text: '',
+      createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      friendsOnly: thumbnail.friendsOnly,
+    ),
+    account,
+    stillNeeded,
+    _thumbnails,
+    limit: _maxThumbnailDownloads,
+    metric: 'feed_thumbnail',
+    networkAvailable: networkAvailable,
+  );
+
   Future<Uint8List> _downloadMedia(
     String path,
     FeedPost post,
@@ -824,6 +847,7 @@ class FeedRepository
     Map<(int, String, String?), Future<Uint8List>> inFlight, {
     required int limit,
     required String metric,
+    bool? Function()? networkAvailable,
   }) async {
     final group = _mediaCache == null || kIsWeb
         ? null
@@ -847,7 +871,14 @@ class FeedRepository
       if (!stillNeeded()) throw const StaleAccountSessionException();
       return bytes;
     }
-    final download = _download(path, group, account, metric, stillNeeded);
+    final download = _download(
+      path,
+      group,
+      account,
+      metric,
+      stillNeeded,
+      networkAvailable,
+    );
     inFlight[key] = download;
     try {
       final bytes = await download;
@@ -865,6 +896,7 @@ class FeedRepository
     AccountSessionSnapshot account,
     String metric,
     bool Function() stillNeeded,
+    bool? Function()? networkAvailable,
   ) async {
     final cache = _mediaCache;
     if (cache != null && group != null) {
@@ -911,6 +943,12 @@ class FeedRepository
       }
     }
     _ensureAccount(account);
+    if (networkAvailable != null && !stillNeeded()) {
+      throw const StaleAccountSessionException();
+    }
+    if (networkAvailable?.call() == false) {
+      throw StateError('Feed thumbnail is not available offline');
+    }
     final bytes = await measureRpc(
       _diagnostics,
       metric,

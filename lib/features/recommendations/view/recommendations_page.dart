@@ -7,6 +7,7 @@ import 'package:yap_chat/app/location_tracking_coordinator.dart';
 import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/repositories.dart';
+import 'package:yap_chat/router/router.gr.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 import 'feed_tab_view.dart';
@@ -640,25 +641,15 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     }
   }
 
-  void _showPlaceholder(String title) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: context.scaffoldBackgroundColor,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(title, style: context.textTheme.titleLarge),
-              const SizedBox(height: 12),
-              Text(context.l10n.feedComingSoon),
-            ],
-          ),
-        ),
-      ),
-    );
+  void _openInbox() {
+    final router = StackRouterScope.of(context)?.controller.root
+        .innerRouterOf<StackRouter>(AuthGateRoute.name);
+    if (router == null ||
+        router.current.name == FeedInboxRoute.name ||
+        !_activeRoute) {
+      return;
+    }
+    unawaited(router.push<void>(const FeedInboxRoute()));
   }
 
   @override
@@ -706,9 +697,11 @@ class _RecommendationsPageState extends State<RecommendationsPage>
               ],
             )
           : title,
-      actionIcon: _repository == null ? null : Icons.inbox_outlined,
+      actionIcon: _repository is IFeedInboxRepository
+          ? Icons.inbox_outlined
+          : null,
       actionTooltip: l10n.feedInbox,
-      onActionPressed: () => _showPlaceholder(l10n.feedInbox),
+      onActionPressed: _openInbox,
     );
     final header = DecoratedBox(
       decoration: BoxDecoration(

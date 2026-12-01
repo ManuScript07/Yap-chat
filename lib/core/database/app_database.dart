@@ -429,6 +429,14 @@ class CachedFeedTimelineRows extends Table {
   Set<Column> get primaryKey => {ownerUserId, timelineKey, position};
 }
 
+class CachedFeedInboxSnapshots extends Table {
+  TextColumn get ownerUserId => text()();
+  TextColumn get payload => text()();
+
+  @override
+  Set<Column> get primaryKey => {ownerUserId};
+}
+
 @TableIndex.sql(
   'CREATE INDEX IF NOT EXISTS feed_comment_outbox_due '
   'ON feed_comment_operations (owner_user_id, next_attempt_at, created_at, id) '
@@ -489,6 +497,7 @@ class FeedCommentOperations extends Table {
     FeedCommentOperations,
     CachedFeedTimelines,
     CachedFeedTimelineRows,
+    CachedFeedInboxSnapshots,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -507,7 +516,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(QueryExecutor executor) : super(executor);
 
   @override
-  int get schemaVersion => 35;
+  int get schemaVersion => 36;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -853,6 +862,9 @@ class AppDatabase extends _$AppDatabase {
       if (from < 35) {
         await migrator.createTable(cachedFeedTimelines);
         await migrator.createTable(cachedFeedTimelineRows);
+      }
+      if (from < 36) {
+        await migrator.createTable(cachedFeedInboxSnapshots);
       }
     },
     beforeOpen: (details) async {

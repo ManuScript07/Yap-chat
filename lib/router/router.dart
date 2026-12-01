@@ -127,6 +127,13 @@ class AppRouter extends RootStackRouter {
           reverseDuration: const Duration(milliseconds: 150),
         ),
         CustomRoute(
+          path: 'feed-inbox',
+          page: FeedInboxRoute.page,
+          transitionsBuilder: _slideRightWithFade,
+          duration: const Duration(milliseconds: 220),
+          reverseDuration: const Duration(milliseconds: 180),
+        ),
+        CustomRoute(
           path: 'publication/:id',
           page: FeedPostDetailsRoute.page,
           transitionsBuilder: _slideRightWithFade,

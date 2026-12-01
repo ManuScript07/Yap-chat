@@ -48,6 +48,42 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedInbox => 'входящие';
 
   @override
+  String get feedInboxEmpty => 'здесь появятся уведомления';
+
+  @override
+  String get feedInboxFailed => 'не удалось загрузить уведомления';
+
+  @override
+  String get feedInboxPostLike => 'отметка «нравится» на вашем посте';
+
+  @override
+  String get feedInboxPostComment => 'комментарий к вашему посту';
+
+  @override
+  String get feedInboxPostRepost => 'репост вашего поста';
+
+  @override
+  String get feedInboxPostQuote => 'цитата вашего поста';
+
+  @override
+  String get feedInboxCommentLike => 'отметка «нравится» на вашем комментарии';
+
+  @override
+  String get feedInboxCommentReply => 'ответ на ваш комментарий';
+
+  @override
+  String get feedInboxPostModerated => 'ваш пост скрыт за нарушение правил';
+
+  @override
+  String get feedInboxCommentModerated =>
+      'ваш комментарий скрыт за нарушение правил';
+
+  @override
+  String feedInboxOtherActors(int count) {
+    return 'и ещё $count';
+  }
+
+  @override
   String get feedNewPost => 'новый пост';
 
   @override

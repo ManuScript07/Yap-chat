@@ -170,6 +170,72 @@ abstract class AppLocalizations {
   /// **'входящие'**
   String get feedInbox;
 
+  /// No description provided for @feedInboxEmpty.
+  ///
+  /// In ru, this message translates to:
+  /// **'здесь появятся уведомления'**
+  String get feedInboxEmpty;
+
+  /// No description provided for @feedInboxFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'не удалось загрузить уведомления'**
+  String get feedInboxFailed;
+
+  /// No description provided for @feedInboxPostLike.
+  ///
+  /// In ru, this message translates to:
+  /// **'отметка «нравится» на вашем посте'**
+  String get feedInboxPostLike;
+
+  /// No description provided for @feedInboxPostComment.
+  ///
+  /// In ru, this message translates to:
+  /// **'комментарий к вашему посту'**
+  String get feedInboxPostComment;
+
+  /// No description provided for @feedInboxPostRepost.
+  ///
+  /// In ru, this message translates to:
+  /// **'репост вашего поста'**
+  String get feedInboxPostRepost;
+
+  /// No description provided for @feedInboxPostQuote.
+  ///
+  /// In ru, this message translates to:
+  /// **'цитата вашего поста'**
+  String get feedInboxPostQuote;
+
+  /// No description provided for @feedInboxCommentLike.
+  ///
+  /// In ru, this message translates to:
+  /// **'отметка «нравится» на вашем комментарии'**
+  String get feedInboxCommentLike;
+
+  /// No description provided for @feedInboxCommentReply.
+  ///
+  /// In ru, this message translates to:
+  /// **'ответ на ваш комментарий'**
+  String get feedInboxCommentReply;
+
+  /// No description provided for @feedInboxPostModerated.
+  ///
+  /// In ru, this message translates to:
+  /// **'ваш пост скрыт за нарушение правил'**
+  String get feedInboxPostModerated;
+
+  /// No description provided for @feedInboxCommentModerated.
+  ///
+  /// In ru, this message translates to:
+  /// **'ваш комментарий скрыт за нарушение правил'**
+  String get feedInboxCommentModerated;
+
+  /// No description provided for @feedInboxOtherActors.
+  ///
+  /// In ru, this message translates to:
+  /// **'и ещё {count}'**
+  String feedInboxOtherActors(int count);
+
   /// No description provided for @feedNewPost.
   ///
   /// In ru, this message translates to:

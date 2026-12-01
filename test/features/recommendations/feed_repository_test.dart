@@ -689,6 +689,33 @@ void main() {
         stillNeeded: () => true,
       );
       expect(requests, hasLength(2));
+      FeedInboxThumbnail inboxThumbnail(String path) =>
+          FeedInboxThumbnail.fromJson({
+            'id': photo.id,
+            'post_id': post.id,
+            'author_id': post.authorId,
+            'audience': 'friends',
+            'path': path,
+          });
+      expect(
+        await restarted.downloadInboxThumbnail(
+          inboxThumbnail(photo.thumbnailPath),
+          account: account,
+          stillNeeded: () => true,
+          networkAvailable: () => false,
+        ),
+        [255, 216, 42, 255, 217],
+      );
+      await expectLater(
+        restarted.downloadInboxThumbnail(
+          inboxThumbnail('fixture/missing.jpg'),
+          account: account,
+          stillNeeded: () => true,
+          networkAvailable: () => false,
+        ),
+        throwsStateError,
+      );
+      expect(requests, hasLength(2));
       final actions = FeedActionsCubit(
         restarted,
         account,

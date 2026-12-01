@@ -4,6 +4,7 @@ import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/repositories/repositories.dart';
 
 import 'feed_actions_cubit.dart';
+import 'feed_inbox_cubit.dart';
 
 /// Shares mutation locks and server versions across every feed entry point.
 class FeedAccountScope {
@@ -14,6 +15,7 @@ class FeedAccountScope {
     this.friends,
     this.postSnapshots,
     this.timelines,
+    this.inboxStore,
     this.outbox,
     this.networkAvailable,
   }) {
@@ -26,12 +28,46 @@ class FeedAccountScope {
   final IFriendAccessRepository? friends;
   final FeedPostSnapshotStore? postSnapshots;
   final FeedTimelineStore? timelines;
+  final FeedInboxStore? inboxStore;
   final FeedCommentOutbox? outbox;
   final bool? Function()? networkAvailable;
   FeedActionsCubit? _actions;
+  FeedInboxCubit? _inbox;
   StreamSubscription<Set<String>>? _blocks;
   StreamSubscription<FriendAccessChange>? _friendAccess;
   StreamSubscription<FeedCommentDelivery>? _deliveries;
+
+  FeedInboxCubit? inboxFor(AccountSessionSnapshot account) {
+    final repository = _repository;
+    if (!_accounts.isCurrent(account) || repository is! IFeedInboxRepository) {
+      return null;
+    }
+    actionsFor(account);
+    return _inbox ??= FeedInboxCubit(
+      repository: repository as IFeedInboxRepository,
+      account: account,
+      isCurrent: () => _accounts.isCurrent(account),
+      store: inboxStore,
+      networkAvailable: networkAvailable,
+      readBlockedUsers: () async {
+        final snapshot = await blocks?.readCachedBlockedUsers();
+        return snapshot?.users.map((user) => user.id).toSet() ?? const {};
+      },
+    );
+  }
+
+  void _redactInbox(
+    AccountSessionSnapshot account,
+    bool Function(FeedInboxItem) remove,
+  ) {
+    if (_inbox case final inbox?) {
+      inbox.invalidate(remove);
+    } else if (inboxStore case final store?) {
+      unawaited(
+        store.redact(account, remove, DateTime.now()).catchError((Object _) {}),
+      );
+    }
+  }
 
   FeedActionsCubit? actionsFor(AccountSessionSnapshot account) {
     final repository = _repository;
@@ -47,6 +83,7 @@ class FeedAccountScope {
       timelines: timelines,
       outbox: outbox,
       networkAvailable: networkAvailable,
+      redactInbox: (remove) => _redactInbox(account, remove),
     );
     _deliveries = outbox?.deliveries.listen((delivery) {
       if (!_accounts.isCurrent(account) ||
@@ -92,10 +129,12 @@ class FeedAccountScope {
     unawaited(_friendAccess?.cancel());
     unawaited(_deliveries?.cancel());
     unawaited(_actions?.close());
+    unawaited(_inbox?.close());
     _blocks = null;
     _friendAccess = null;
     _deliveries = null;
     _actions = null;
+    _inbox = null;
   }
 
   void dispose() {

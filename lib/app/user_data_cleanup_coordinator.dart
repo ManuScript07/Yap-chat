@@ -25,6 +25,7 @@ class UserDataCleanupCoordinator {
     INearbyRepository? nearbyRepository,
     this._feedPostSnapshots,
     this._feedTimelines,
+    this._feedInboxStore,
     this._feedCommentOutbox,
     this._feedPostPublisher,
     required Talker talker,
@@ -50,6 +51,7 @@ class UserDataCleanupCoordinator {
   final INearbyRepository? _nearbyRepository;
   final FeedPostSnapshotStore? _feedPostSnapshots;
   final FeedTimelineStore? _feedTimelines;
+  final FeedInboxStore? _feedInboxStore;
   final FeedCommentOutbox? _feedCommentOutbox;
   final FeedPostPublisher? _feedPostPublisher;
   final Talker _talker;
@@ -96,6 +98,7 @@ class UserDataCleanupCoordinator {
         if (_feedPostSnapshots case final snapshots?)
           snapshots.clearUser(userId),
         if (_feedTimelines case final timelines?) timelines.clearUser(userId),
+        if (_feedInboxStore case final inbox?) inbox.clearUser(userId),
         if (_feedCommentOutbox case final outbox?) outbox.clearUser(userId),
         if (_feedPostPublisher case final publisher?)
           publisher.clearUser(userId),
