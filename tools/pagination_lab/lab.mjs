@@ -5,11 +5,12 @@ import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {seedFeed, verifyFeed, seedFeedPhotos, verifyFeedPhotos} from './feed.mjs';
+import {removeInboxReply, seedInbox, verifyInbox} from './inbox.mjs';
+import {literal, marker, uuid} from './fixture_scope.mjs';
+
+export {literal} from './fixture_scope.mjs';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-export const marker = 'yap-pagination-lab-v1';
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function literal(value) { return `'${String(value).replaceAll("'", "''")}'`; }
 const ids = values => values.map(v => { if (!uuid.test(v)) throw Error('Invalid fixture UUID'); return literal(v); }).join(',');
 export function localUrl(value) {
   const url = new URL(value);
@@ -231,6 +232,18 @@ export class PaginationLab {
     this.requireSeed();
     return verifyFeed(this);
   }
+  seedInbox() {
+    this.requireSeed();
+    return seedInbox(this);
+  }
+  verifyInbox() {
+    this.requireSeed();
+    return verifyInbox(this);
+  }
+  removeInboxReply() {
+    this.requireSeed();
+    return removeInboxReply(this);
+  }
   async verify() {
     this.requireSeed();
     const owner=this.state.owner, auth=await this.session(owner), report={};
@@ -289,6 +302,7 @@ export class PaginationLab {
   }
   async action(name) {
     this.requireSeed();
+    if (name==='remove-inbox-reply') return removeInboxReply(this);
     const owner = this.state.owner, people = this.state.users.slice(2);
     const user = id => this.state.users.find(u=>u.id===id);
     if (name==='nearby-refresh') return this.refreshNearby();
