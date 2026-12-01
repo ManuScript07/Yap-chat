@@ -44,7 +44,7 @@ jobs:
             --exclude 'studio,postgres-meta,edge-runtime,logflare,vector,mailpit' > /dev/null
       - name: Check feed contracts
         run: |
-          for test in feed_post_composer feed_post_hourly_quota feed_media_boundary feed_media_capacity_boundary feed_submission_cancellation feed_inbox_events feed_inbox_read feed_inbox_unread; do
+          for test in feed_post_composer feed_post_hourly_quota feed_media_boundary feed_media_capacity_boundary feed_submission_cancellation feed_inbox_events feed_inbox_read feed_inbox_unread feed_comment_context; do
             echo "Checking $test"
             docker exec -i supabase_db_Yap_chat psql -X -U postgres -d postgres \
               -v ON_ERROR_STOP=1 -f - < "supabase/tests/$test.sql"

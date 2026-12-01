@@ -286,10 +286,16 @@ class FeedPostDetailsRoute
     _i26.Key? key,
     required String id,
     _i11.FeedPostDetailsPreview? preview,
+    String? commentId,
     List<_i23.PageRouteInfo>? children,
   }) : super(
          FeedPostDetailsRoute.name,
-         args: FeedPostDetailsRouteArgs(key: key, id: id, preview: preview),
+         args: FeedPostDetailsRouteArgs(
+           key: key,
+           id: id,
+           preview: preview,
+           commentId: commentId,
+         ),
          rawPathParams: {'id': id},
          initialChildren: children,
        );
@@ -307,13 +313,19 @@ class FeedPostDetailsRoute
         key: args.key,
         id: args.id,
         preview: args.preview,
+        commentId: args.commentId,
       );
     },
   );
 }
 
 class FeedPostDetailsRouteArgs {
-  const FeedPostDetailsRouteArgs({this.key, required this.id, this.preview});
+  const FeedPostDetailsRouteArgs({
+    this.key,
+    required this.id,
+    this.preview,
+    this.commentId,
+  });
 
   final _i26.Key? key;
 
@@ -321,20 +333,26 @@ class FeedPostDetailsRouteArgs {
 
   final _i11.FeedPostDetailsPreview? preview;
 
+  final String? commentId;
+
   @override
   String toString() {
-    return 'FeedPostDetailsRouteArgs{key: $key, id: $id, preview: $preview}';
+    return 'FeedPostDetailsRouteArgs{key: $key, id: $id, preview: $preview, commentId: $commentId}';
   }
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! FeedPostDetailsRouteArgs) return false;
-    return key == other.key && id == other.id && preview == other.preview;
+    return key == other.key &&
+        id == other.id &&
+        preview == other.preview &&
+        commentId == other.commentId;
   }
 
   @override
-  int get hashCode => key.hashCode ^ id.hashCode ^ preview.hashCode;
+  int get hashCode =>
+      key.hashCode ^ id.hashCode ^ preview.hashCode ^ commentId.hashCode;
 }
 
 /// generated route for

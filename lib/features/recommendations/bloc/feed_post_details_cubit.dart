@@ -22,6 +22,7 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
     FeedPost? initial, {
     ValueListenable<bool?>? networkAvailability,
     IFeedPublicationRepository? publicationRepository,
+    String? commentId,
   }) {
     final cached = actions.publicationCache.readPost(id);
     final cachedPost = cached?.post;
@@ -33,6 +34,7 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
       visible == null ? null : cached?.expiresAt,
       networkAvailability,
       publicationRepository,
+      commentId,
     );
   }
 
@@ -43,6 +45,7 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
     this._snapshotExpiresAt,
     this._networkAvailability,
     this._publicationRepository,
+    this._commentId,
   ) : super((post: initial, loading: false, confirmed: false, failed: false)) {
     _lastNetworkAvailability = _networkAvailability?.value;
     _networkAvailability?.addListener(_networkChanged);
@@ -62,6 +65,7 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
   final FeedActionsCubit actions;
   final ValueListenable<bool?>? _networkAvailability;
   final IFeedPublicationRepository? _publicationRepository;
+  final String? _commentId;
   final refreshProgress = ValueNotifier(false);
   final _visibleThreads = <String>{};
   Future<void>? _feedbackWindow;
@@ -95,6 +99,7 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
   Future<void> load({Set<String>? visibleThreads, bool accessOnly = false}) {
     if (!_active) return Future.value();
     if (visibleThreads != null) {
+      if (_request == null) _comments?.dismissFocus(allowRetry: true);
       _visibleThreads.addAll(visibleThreads);
       _feedbackWindow ??= Future<void>.delayed(minimumRefreshFeedback);
       refreshProgress.value = true;
@@ -118,17 +123,23 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
   }
 
   Future<void> _refresh(bool accessOnly) async {
-    if (!await _read() || !_active) return;
+    final confirmed = await _read();
+    if (!_active) return;
     final threadIds = Set<String>.of(_visibleThreads);
     final replies = comments;
     if (replies == null) return;
-    if (!accessOnly || refreshProgress.value || replies.needsAutomaticRefresh) {
-      await replies.refresh(
-        interactive: refreshProgress.value,
-        visibleThreads: threadIds,
-      );
-    }
-    if (!_active) return;
+    await Future.wait([
+      replies.resolveFocus(),
+      if (confirmed &&
+          (!accessOnly ||
+              refreshProgress.value ||
+              replies.needsAutomaticRefresh))
+        replies.refresh(
+          interactive: refreshProgress.value,
+          visibleThreads: threadIds,
+        ),
+    ]);
+    if (!confirmed || !_active) return;
     final remaining = _visibleThreads.difference(threadIds);
     if (remaining.isNotEmpty) {
       await replies.refresh(
@@ -148,6 +159,7 @@ class FeedPostDetailsCubit extends Cubit<FeedPostDetailsState> {
       post,
       networkAvailable: () => _networkAvailability?.value,
       autoLoad: false,
+      focusCommentId: _commentId,
     );
     cubit.updatePost(
       post,

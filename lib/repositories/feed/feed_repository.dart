@@ -152,6 +152,14 @@ abstract interface class IFeedInboxRepository {
   Future<bool> markInboxRead(String receipt, AccountSessionSnapshot account);
 }
 
+abstract interface class IFeedCommentContextRepository {
+  Future<FeedCommentContext?> getCommentContext(
+    String postId,
+    String commentId,
+    AccountSessionSnapshot account,
+  );
+}
+
 abstract interface class IFeedSubmissionRepository {
   Future<FeedPost> submitPost(
     FeedSubmission submission,
@@ -175,6 +183,7 @@ class FeedRepository
         IFeedAttentionRepository,
         IFeedPublicationRepository,
         IFeedInboxRepository,
+        IFeedCommentContextRepository,
         IFeedSubmissionRepository {
   FeedRepository({
     required this._client,
@@ -1077,6 +1086,36 @@ class FeedRepository
         account,
         bindSession: true,
       );
+
+  @override
+  Future<FeedCommentContext?> getCommentContext(
+    String postId,
+    String commentId,
+    AccountSessionSnapshot account,
+  ) async {
+    final result = await _postRpc<Map<String, dynamic>?>(
+      'get_feed_comment_context',
+      {'requested_post': postId, 'requested_comment': commentId},
+      account,
+      bindSession: true,
+    );
+    if (result == null) return null;
+    if (result['post_unavailable'] == true) {
+      throw const PostgrestException(message: 'post_not_found', code: 'PT404');
+    }
+    final root = decodeFeedComment(result['root']);
+    final reply = result['reply'] == null
+        ? null
+        : decodeFeedComment(result['reply']);
+    final target = reply ?? root;
+    if (root.threadId != root.id ||
+        target.threadId != root.id ||
+        target.id != commentId ||
+        !target.available) {
+      throw const FormatException('Invalid feed comment context');
+    }
+    return (root: root, reply: reply);
+  }
 
   @override
   Future<FeedCommentsPage> getComments(

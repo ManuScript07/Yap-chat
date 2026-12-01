@@ -12,6 +12,8 @@ import 'package:yap_chat/router/router.dart';
 import 'package:yap_chat/router/router.gr.dart';
 import 'package:yap_chat/ui/ui.dart';
 
+const _commentId = '976f7987-5ee0-4156-a225-3aff43dd3020';
+
 void main() {
   setUpAll(() {
     AppTextStyles.chatName = const TextStyle(fontWeight: FontWeight.w700);
@@ -61,8 +63,15 @@ void main() {
                 name: FeedPostDetailsRoute.name,
                 path: 'post/:id',
                 builder: (_, data) {
-                  final id = data.argsAs<FeedPostDetailsRouteArgs>().id;
-                  return Scaffold(body: Text('post $id'));
+                  final args = data.argsAs<FeedPostDetailsRouteArgs>();
+                  return Scaffold(
+                    body: Column(
+                      children: [
+                        Text(args.id),
+                        if (args.commentId case final id?) Text(id),
+                      ],
+                    ),
+                  );
                 },
               ),
               NamedRouteDef(
@@ -105,7 +114,7 @@ void main() {
       expect(find.text('2'), findsOneWidget);
       await tester.tap(inboxButton);
       await tester.pumpAndSettle();
-      expect(find.text('liked your post'), findsOneWidget);
+      expect(find.text('liked your comment'), findsOneWidget);
       expect(find.text('and 2 more'), findsOneWidget);
       expect(
         find.text('your comment was hidden for breaking the rules'),
@@ -118,9 +127,10 @@ void main() {
       expect(find.text('profile author-1'), findsOneWidget);
       router.innerRouterOf<StackRouter>(AuthGateRoute.name)!.pop();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('liked your post'));
+      await tester.tap(find.text('liked your comment'));
       await tester.pumpAndSettle();
-      expect(find.text('post publication'), findsOneWidget);
+      expect(find.text('publication'), findsOneWidget);
+      expect(find.text(_commentId), findsOneWidget);
       expect(repository.listCalls, 1);
       expect(repository.receipts, isEmpty);
       expect(repository.summaryCalls, 1);
@@ -169,9 +179,10 @@ class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
     return FeedInboxPage.fromJson({
       'items': [
         {
-          'kind': 'post_like',
+          'kind': 'comment_like',
           'id': 'group',
           'post_id': 'publication',
+          'comment_id': _commentId,
           'occurred_at': DateTime.now().toIso8601String(),
           'unread': true,
           'actor_count': 4,

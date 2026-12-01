@@ -123,6 +123,7 @@ typedef FeedCommentsPage = ({
   List<FeedComment> comments,
   FeedCommentsCursor? next,
 });
+typedef FeedCommentContext = ({FeedComment root, FeedComment? reply});
 
 FeedCommentsPage redactFeedCommentPage(
   FeedCommentsPage page, {

@@ -16,7 +16,11 @@ typedef FeedCommentsState = ({
   bool failed,
   bool loaded,
   bool hasMore,
+  FeedCommentFocusStatus focusStatus,
+  String? focusedId,
 });
+
+enum FeedCommentFocusStatus { idle, loading, visible, unavailable, failed }
 
 class _CommentPage {
   _CommentPage(this.sort, this.root, [CachedFeedComments? cached]) {
@@ -65,6 +69,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     this._post, {
     this._networkAvailable,
     this._autoLoad = true,
+    this._focusCommentId,
   }) : super((
          rows: const [],
          sort: FeedCommentSort.popular,
@@ -74,12 +79,19 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
          failed: false,
          loaded: false,
          hasMore: true,
+         focusStatus: FeedCommentFocusStatus.idle,
+         focusedId: null,
        ));
 
   final IFeedPublicationRepository repository;
   final FeedActionsCubit actions;
   final bool? Function()? _networkAvailable;
   final bool _autoLoad;
+  final String? _focusCommentId;
+  FeedCommentContext? _focus;
+  var _focusStatus = FeedCommentFocusStatus.idle;
+  var _focusDismissed = false;
+  Future<void>? _focusRequest;
   FeedPost _post;
   final _roots = <FeedCommentSort, _CommentPage>{};
   final _threads = <String, _CommentPage>{};
@@ -274,6 +286,93 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     ]);
   }
 
+  Future<void> resolveFocus() {
+    final id = _focusCommentId;
+    if (id == null ||
+        _focusDismissed ||
+        isClosed ||
+        _focusStatus == FeedCommentFocusStatus.visible ||
+        _focusStatus == FeedCommentFocusStatus.unavailable) {
+      return Future.value();
+    }
+    return _focusRequest ??= _resolveFocus(id)
+        .whenComplete(() => _focusRequest = null);
+  }
+
+  Future<void> _resolveFocus(String id) async {
+    if (!canReadPages) await _restoreRequest;
+    if (!_canResolveFocus) return;
+    final postId = _post.id;
+    final source = repository;
+    final online = canReadPages && source is IFeedCommentContextRepository;
+    _focusStatus = FeedCommentFocusStatus.loading;
+    _publish();
+    try {
+      final context = online
+          ? await (source as IFeedCommentContextRepository).getCommentContext(
+              postId,
+              id,
+              actions.account,
+            )
+          : _cachedFocus(id);
+      if (!_canResolveFocus) return;
+      _focus = context;
+      _focusStatus = context != null
+          ? FeedCommentFocusStatus.visible
+          : online
+          ? FeedCommentFocusStatus.unavailable
+          : FeedCommentFocusStatus.failed;
+      if (context == null && online) actions.hideComment(postId, id);
+    } catch (error) {
+      if (!_canResolveFocus) return;
+      _handleAccessError(error);
+      _focusStatus = FeedCommentFocusStatus.failed;
+    }
+    _publish();
+  }
+
+  bool get _canResolveFocus => !_focusDismissed && _active;
+
+  FeedCommentContext? _cachedFocus(String id) {
+    final now = DateTime.now();
+    if (_offlineUntil?.isAfter(now) != true) return null;
+    final roots = <String, FeedComment>{};
+    for (final page in _roots.values) {
+      if (page.expiresAt?.isAfter(now) != true) continue;
+      for (final root in page.rows.values) {
+        if (root.id == id && available(root)) return (root: root, reply: null);
+        final preview = root.replyPreview;
+        if (preview?.id == id && available(preview!)) {
+          return (root: root, reply: preview);
+        }
+        roots.putIfAbsent(root.id, () => root);
+      }
+    }
+    for (final page in _threads.values) {
+      if (page.expiresAt?.isAfter(now) != true) continue;
+      final reply = page.rows[id];
+      final root = roots[page.root];
+      if (reply != null && root != null && available(reply)) {
+        return (root: root, reply: reply);
+      }
+    }
+    return null;
+  }
+
+  void dismissFocus({bool allowRetry = false}) {
+    if (_focusCommentId == null ||
+        _focusDismissed ||
+        allowRetry &&
+            _focusStatus != FeedCommentFocusStatus.visible &&
+            _focusStatus != FeedCommentFocusStatus.unavailable) {
+      return;
+    }
+    _focusDismissed = true;
+    _focus = null;
+    _focusStatus = FeedCommentFocusStatus.idle;
+    _publish();
+  }
+
   void _applySnapshots(
     Map<FeedCommentCacheKey, CachedFeedComments> entries, {
     bool remember = false,
@@ -318,6 +417,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   void selectSort(FeedCommentSort sort) {
     if (!_active || sort == _pendingSort) return;
     if (sort == _sort && _pendingSort == null && _failedSort == null) return;
+    dismissFocus();
     final selection = ++_sortSelection;
     _failedSort = null;
     final page = _roots.putIfAbsent(sort, () => _page(sort, null));
@@ -355,6 +455,13 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       _active && _pendingSort == null ? _load(_root) : Future.value();
 
   List<FeedComment> replies(FeedComment root) {
+    final reply = _focus?.reply;
+    final regular = _repliesFor(root);
+    if (reply == null || reply.threadId != root.id) return regular;
+    return [reply, ...regular.where((row) => row.id != reply.id)];
+  }
+
+  List<FeedComment> _repliesFor(FeedComment root) {
     final page = _threads[root.id];
     final preview = root.replyPreview;
     if (page == null) return [if (preview != null && !preview.deleted) preview];
@@ -555,7 +662,10 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   String? _anchorFor(_CommentPage page) {
     if (page.root == null && page.sort != _sort) return null;
     final id = visibleAnchors?.call()[page.root];
-    return id != null && page.rows.containsKey(id) ? id : null;
+    if (id == null || id == _focus?.root.id || id == _focus?.reply?.id) {
+      return null;
+    }
+    return page.rows.containsKey(id) ? id : null;
   }
 
   Future<FeedCommentsPage?> _replace(
@@ -863,7 +973,9 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
 
   void _publish() {
     if (!_active) return;
+    _redactFocus();
     final root = _root;
+    final focused = _focus?.root;
     final sent = [
       ..._sent.values.where(
         (row) => row.id == row.threadId && !root.rows.containsKey(row.id),
@@ -871,13 +983,14 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       ..._outboxRows(root),
     ];
     emit((
-      rows: List.unmodifiable(
-        [
+      rows: List.unmodifiable([
+        ?focused,
+        ...[
           if (_sort != FeedCommentSort.old) ...sent.reversed,
           ...root.rows.values,
           if (_sort == FeedCommentSort.old) ...sent,
-        ].where(_showRoot),
-      ),
+        ].where((row) => row.id != focused?.id && _showRoot(row)),
+      ]),
       sort: _sort,
       pendingSort: _pendingSort,
       failedSort: _failedSort,
@@ -885,7 +998,25 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       failed: root.failed,
       loaded: root.started,
       hasMore: root.more,
+      focusStatus: _focusStatus,
+      focusedId: focused == null ? null : _focus?.reply?.id ?? focused.id,
     ));
+  }
+
+  void _redactFocus() {
+    final focus = _focus;
+    if (focus == null) return;
+    final target = focus.reply ?? focus.root;
+    if (!available(target)) {
+      _focus = null;
+      _focusStatus = FeedCommentFocusStatus.unavailable;
+      return;
+    }
+    final redacted = _redact([focus.root, ?focus.reply]);
+    _focus = (
+      root: redacted.first,
+      reply: focus.reply == null ? null : redacted.last,
+    );
   }
 
   bool _showRoot(FeedComment root) {

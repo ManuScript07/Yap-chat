@@ -182,15 +182,17 @@ class _InboxContentState extends State<_InboxContent>
     }
   }
 
-  Future<void> _openPost(String id) async {
-    if (!_inbox.active ||
+  Future<void> _openPost(FeedInboxItem item) async {
+    final id = item.postId;
+    if (id == null ||
+        !_inbox.active ||
         ModalRoute.isCurrentOf(context) == false ||
-        !_inbox.state.entries.any((entry) => entry.item.postId == id) ||
+        !_inbox.state.entries.any((entry) => identical(entry.item, item)) ||
         widget.actions?.beginDetail() == false) {
       return;
     }
     try {
-      await openFeedPostRoute(context.router, id);
+      await openFeedPostRoute(context.router, id, commentId: item.commentId);
     } finally {
       widget.actions?.endDetail();
     }

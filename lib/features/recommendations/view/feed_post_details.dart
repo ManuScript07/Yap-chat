@@ -3,7 +3,8 @@ import 'dart:math' as math;
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderBox, ScrollDirection;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/chat/widgets/widgets.dart' show SizeReporter;
@@ -64,10 +65,12 @@ class FeedPostDetailsPage extends StatefulWidget {
     super.key,
     @PathParam('id') required this.id,
     this.preview,
+    this.commentId,
   });
 
   final String id;
   final FeedPostDetailsPreview? preview;
+  final String? commentId;
 
   @override
   State<FeedPostDetailsPage> createState() => _FeedPostDetailsPageState();
@@ -120,6 +123,10 @@ class _FeedPostDetailsPageState extends State<FeedPostDetailsPage> {
       widget.id,
       actions,
       initial,
+      commentId: switch (widget.commentId) {
+        final String id when FeedPostLink.isValidId(id) => id,
+        _ => null,
+      },
       publicationRepository: repository is IFeedPublicationRepository
           ? repository as IFeedPublicationRepository
           : null,
@@ -371,6 +378,12 @@ class _PublicationState extends State<_Publication> {
   final _focus = FocusNode();
   final _composerHeight = ValueNotifier<double?>(null);
   final _commentList = GlobalKey<FeedCommentsSliverState>();
+  final _highlight = ValueNotifier<String?>(null);
+  Timer? _highlightTimer;
+  String? _presentedFocus;
+  FeedCommentFocusStatus? _reportedFocusFailure;
+  bool _focusCheckScheduled = false;
+  bool _seekingFocus = false;
   StreamSubscription<({String postId, String id})>? _commentDeletions;
   FeedCommentsCubit? get _comments => widget.comments;
   String? _submitError;
@@ -382,6 +395,7 @@ class _PublicationState extends State<_Publication> {
     _controller.addListener(_maybeLoadMore);
     _comments?.visibleAnchors = _visibleAnchors;
     _listenForDeletedReplies();
+    _scheduleCommentFocus();
   }
 
   @override
@@ -390,6 +404,7 @@ class _PublicationState extends State<_Publication> {
     if (oldWidget.comments != _comments) {
       oldWidget.comments?.visibleAnchors = null;
       _comments?.visibleAnchors = _visibleAnchors;
+      _scheduleCommentFocus();
     }
     if (oldWidget.actions != widget.actions) _listenForDeletedReplies();
   }
@@ -437,6 +452,131 @@ class _PublicationState extends State<_Publication> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (ModalRoute.isCurrentOf(context) == false) _focus.unfocus();
+    _scheduleCommentFocus();
+  }
+
+  void _scheduleCommentFocus() {
+    final status = _comments?.state.focusStatus;
+    if (_focusCheckScheduled ||
+        status == null ||
+        status == FeedCommentFocusStatus.idle ||
+        status == FeedCommentFocusStatus.loading) {
+      return;
+    }
+    _focusCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focusCheckScheduled = false;
+      if (mounted) _applyCommentFocus();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _applyCommentFocus() {
+    final comments = _comments;
+    if (comments == null || ModalRoute.isCurrentOf(context) == false) return;
+    final state = comments.state;
+    final status = state.focusStatus;
+    if (status == FeedCommentFocusStatus.unavailable ||
+        status == FeedCommentFocusStatus.failed) {
+      if (_reportedFocusFailure == status) return;
+      _reportedFocusFailure = status;
+      final retry = status == FeedCommentFocusStatus.failed;
+      final l10n = context.l10n;
+      showAppSnackBar(
+        context,
+        message: retry
+            ? l10n.feedCommentsLoadFailed
+            : l10n.feedCommentUnavailable,
+        type: SnackBarType.error,
+        actionLabel: retry ? l10n.feedRetry : null,
+        onActionPressed: retry
+            ? () {
+                _reportedFocusFailure = null;
+                widget.onRetry();
+              }
+            : null,
+      );
+      return;
+    }
+    final id = state.focusedId;
+    if (id != null && id != _presentedFocus && !_seekingFocus) {
+      unawaited(_showFocusedComment(comments, id));
+    }
+  }
+
+  double _commentRevealOffset(RenderBox box, {double below = 0}) {
+    final position = _controller.position;
+    final offset =
+        RenderAbstractViewport.of(box).getOffsetToReveal(box, 0).offset -
+        widget.headerHeight -
+        8 +
+        below;
+    return offset.clamp(position.minScrollExtent, position.maxScrollExtent);
+  }
+
+  Future<void> _showFocusedComment(
+    FeedCommentsCubit comments,
+    String id,
+  ) async {
+    bool current() =>
+        mounted &&
+        _comments == comments &&
+        comments.state.focusedId == id &&
+        ModalRoute.isCurrentOf(context) != false &&
+        _controller.hasClients;
+    final list = _commentList.currentState;
+    if (list == null || !current()) return;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _seekingFocus = true;
+    try {
+      var row = list.renderedComment(id);
+      final start = list.renderedStart;
+      if (row == null && start != null) {
+        _controller.jumpTo(_commentRevealOffset(start));
+        await WidgetsBinding.instance.endOfFrame;
+        if (!current()) return;
+        row = list.renderedComment(id);
+      }
+      if (row == null && comments.state.rows.isNotEmpty) {
+        final root = list.renderedComment(comments.state.rows.first.id);
+        if (root != null) {
+          _controller.jumpTo(
+            _commentRevealOffset(root, below: root.size.height),
+          );
+          await WidgetsBinding.instance.endOfFrame;
+          if (!current()) return;
+          row = list.renderedComment(id);
+        }
+      }
+      if (row == null) return;
+      final offset = _commentRevealOffset(row);
+      if ((_controller.offset - offset).abs() > 1) {
+        if (reduceMotion) {
+          _controller.jumpTo(offset);
+        } else {
+          await _controller.animateTo(
+            offset,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+          );
+        }
+        await WidgetsBinding.instance.endOfFrame;
+        if (!current()) return;
+      }
+      final shown = list.renderedComment(id);
+      if (shown == null) return;
+      final bounds = _commentBounds();
+      final top = shown.localToGlobal(Offset.zero).dy;
+      if (top >= bounds.bottom || top + shown.size.height <= bounds.top) return;
+      _presentedFocus = id;
+      _highlight.value = id;
+      _highlightTimer?.cancel();
+      _highlightTimer = Timer(const Duration(seconds: 2), () {
+        _highlight.value = null;
+      });
+    } finally {
+      _seekingFocus = false;
+    }
   }
 
   final _commentFeedbackClock = Stopwatch()..start();
@@ -461,7 +601,8 @@ class _PublicationState extends State<_Publication> {
 
   void _maybeLoadMore() {
     final comments = _comments;
-    if (comments == null ||
+    if (_seekingFocus ||
+        comments == null ||
         !widget.confirmed ||
         widget.refreshing ||
         !_controller.hasClients ||
@@ -555,7 +696,7 @@ class _PublicationState extends State<_Publication> {
       0.0,
       media.viewInsets.bottom - media.viewPadding.bottom,
     );
-    return BlocListener<FeedActionsCubit, FeedActionsState>(
+    final view = BlocListener<FeedActionsCubit, FeedActionsState>(
       bloc: widget.actions,
       listenWhen: (previous, current) => previous.blocked != current.blocked,
       listener: (_, _) {
@@ -605,6 +746,7 @@ class _PublicationState extends State<_Publication> {
                     refreshing: widget.refreshing,
                     postFailed: widget.failed,
                     viewport: _readingViewport,
+                    highlight: _highlight,
                   ),
                 if (comments != null)
                   ValueListenableBuilder(
@@ -709,12 +851,33 @@ class _PublicationState extends State<_Publication> {
         ),
       ),
     );
+    return comments == null
+        ? view
+        : BlocListener<FeedCommentsCubit, FeedCommentsState>(
+            bloc: comments,
+            listenWhen: (previous, current) =>
+                previous.focusStatus != current.focusStatus ||
+                previous.focusedId != current.focusedId,
+            listener: (_, state) {
+              if (state.focusedId == null) {
+                _highlightTimer?.cancel();
+                _highlight.value = null;
+              }
+              if (state.focusStatus == FeedCommentFocusStatus.loading) {
+                _reportedFocusFailure = null;
+              }
+              _scheduleCommentFocus();
+            },
+            child: view,
+          );
   }
 
   @override
   void dispose() {
     unawaited(_commentDeletions?.cancel());
     _comments?.visibleAnchors = null;
+    _highlightTimer?.cancel();
+    _highlight.dispose();
     _controller.dispose();
     _focus.dispose();
     _composerHeight.dispose();

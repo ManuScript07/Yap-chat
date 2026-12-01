@@ -24,7 +24,7 @@ class FeedInboxRow extends StatefulWidget {
   final FeedInboxItem item;
   final FeedInboxCubit inbox;
   final FeedActionsCubit? actions;
-  final ValueChanged<String> onOpenPost;
+  final ValueChanged<FeedInboxItem> onOpenPost;
 
   @override
   State<FeedInboxRow> createState() => _FeedInboxRowState();
@@ -117,7 +117,7 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
     final moderation = item.kind.isModeration;
     final canShowPhoto = item.commentPreview == null && item.thumbnail != null;
     return InkWell(
-      onTap: postId == null ? null : () => widget.onOpenPost(postId),
+      onTap: postId == null ? null : () => widget.onOpenPost(item),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Row(

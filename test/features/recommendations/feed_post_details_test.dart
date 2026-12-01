@@ -31,6 +31,7 @@ import 'package:yap_chat/router/router.gr.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 const _postId = '07d220f5-ae02-4a69-b52f-0452f1637e1a';
+const _targetId = '408671ca-0cc7-4f11-b491-f4cbc8879216';
 
 void main() {
   late AccountSessionController accounts;
@@ -68,6 +69,7 @@ void main() {
     WidgetTester tester, {
     String id = _postId,
     FeedPostDetailsPreview? preview,
+    String? commentId,
     bool settle = true,
   }) async {
     await tester.pumpWidget(
@@ -84,11 +86,207 @@ void main() {
           ),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: FeedPostDetailsPage(id: id, preview: preview),
+          home: FeedPostDetailsPage(
+            id: id,
+            preview: preview,
+            commentId: commentId,
+          ),
         ),
       ),
     );
     if (settle) await tester.pumpAndSettle();
+  }
+
+  for (final size in [const Size(380, 740), const Size(740, 380)]) {
+    testWidgets(
+      'an addressed reply scrolls from a long post and highlights once at $size',
+      (tester) async {
+        await tester.binding.setSurfaceSize(size);
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        repository.post = FeedPost(
+          id: _postId,
+          authorId: 'author',
+          authorName: 'author',
+          text: List.filled(28, 'long publication line').join('\n'),
+          createdAt: DateTime.utc(2026),
+        );
+        const root = FeedComment(id: 'thread', deleted: true, replyCount: 1);
+        const reply = FeedComment(
+          id: _targetId,
+          rootId: 'thread',
+          authorId: 'reply-author',
+          text: 'addressed reply',
+        );
+        repository.focusLookup = (_, _) async => (root: root, reply: reply);
+        repository.commentPage = (_, _) async => (
+          comments: [
+            for (var i = 0; i < 12; i++)
+              FeedComment(
+                id: 'regular-$i',
+                authorId: 'regular',
+                text: 'regular $i',
+              ),
+          ],
+          next: (sessionId: 'head-cursor', position: 11),
+        );
+
+        await show(tester, commentId: _targetId);
+        final target = find.text('addressed reply');
+        final highlight = find.byKey(
+          const ValueKey(('comment-highlight', _targetId)),
+        );
+        expect(target, findsOneWidget);
+        expect(
+          tester.getTopLeft(target).dy,
+          inExclusiveRange(64.0, size.height - 60),
+        );
+        expect(
+          (tester.widget<AnimatedContainer>(highlight).decoration!
+                  as BoxDecoration)
+              .color!
+              .a,
+          greaterThan(0),
+        );
+        expect(repository.focusQueries, [(_postId, _targetId)]);
+        expect(repository.commentQueries, [(FeedCommentSort.popular, null)]);
+        final cache = scope.actionsFor(accounts.capture())!.publicationCache;
+        final saved = cache.read((_postId, FeedCommentSort.popular, null))!;
+        expect(
+          saved.page.comments.map((row) => row.id),
+          isNot(contains('thread')),
+        );
+        expect(saved.page.next, (sessionId: 'head-cursor', position: 11));
+
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        expect(
+          (tester.widget<AnimatedContainer>(highlight).decoration!
+                  as BoxDecoration)
+              .color!
+              .a,
+          0,
+        );
+        final sliver = tester.widget<FeedCommentsSliver>(
+          find.byType(FeedCommentsSliver),
+        );
+        if (size.width > size.height) {
+          sliver.onRetryPublication();
+        } else {
+          sliver.comments.selectSort(FeedCommentSort.old);
+        }
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey(('comment-highlight', _targetId))),
+          findsNothing,
+        );
+        expect(repository.focusQueries, [(_postId, _targetId)]);
+      },
+    );
+  }
+
+  testWidgets(
+    'a missing comment leaves the publication and redacts its cached target',
+    (tester) async {
+      const stale = FeedComment(
+        id: _targetId,
+        authorId: 'author',
+        text: 'stale private target',
+      );
+      final actions = scope.actionsFor(accounts.capture())!;
+      actions.publicationCache.rememberComments(
+        (_postId, FeedCommentSort.popular, null),
+        (
+          page: (comments: [stale], next: null),
+          expiresAt: DateTime.now().add(const Duration(minutes: 2)),
+        ),
+      );
+      repository.focusLookup = (_, _) async => null;
+      await show(tester, commentId: _targetId);
+      expect(find.text('test publication'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text('comment unavailable'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('stale private target'), findsNothing);
+      expect(actions.commentHidden(_targetId), isTrue);
+      expect(repository.focusQueries, [(_postId, _targetId)]);
+    },
+  );
+
+  testWidgets('a transient focus error retries the same comment', (
+    tester,
+  ) async {
+    repository.focusLookup = (_, _) async {
+      if (repository.focusQueries.length == 1) {
+        throw TimeoutException('offline');
+      }
+      return (
+        root: const FeedComment(
+          id: _targetId,
+          authorId: 'author',
+          text: 'retried target',
+        ),
+        reply: null,
+      );
+    };
+    await show(tester, commentId: _targetId);
+    expect(find.text('couldn’t load comments'), findsOneWidget);
+    await tester.tap(find.text('try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('retried target'), findsOneWidget);
+    expect(repository.focusQueries, [
+      (_postId, _targetId),
+      (_postId, _targetId),
+    ]);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+  });
+
+  for (final valid in [true, false]) {
+    testWidgets(
+      'offline comment focus respects projection freshness valid=$valid',
+      (tester) async {
+        final status = connection = AppConnectionStatus(
+          accountSessionController: accounts,
+        );
+        status.reportNetworkAvailability(false);
+        final cache = scope.actionsFor(accounts.capture())!.publicationCache;
+        final now = DateTime.now();
+        cache.rememberPost((
+          post: repository.post!,
+          expiresAt: now.add(const Duration(minutes: 2)),
+        ));
+        cache.rememberComments(
+          (_postId, FeedCommentSort.popular, null),
+          (
+            page: (
+              comments: const [
+                FeedComment(
+                  id: _targetId,
+                  authorId: 'author',
+                  text: 'saved target',
+                ),
+              ],
+              next: null,
+            ),
+            expiresAt: now.add(Duration(minutes: valid ? 2 : -2)),
+          ),
+        );
+        await show(tester, commentId: _targetId);
+        expect(
+          find.byKey(const ValueKey(('comment-highlight', _targetId))),
+          valid ? findsOneWidget : findsNothing,
+        );
+        expect(repository.focusQueries, isEmpty);
+        expect(repository.postReads, 0);
+        expect(repository.commentReads, 0);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+      },
+    );
   }
 
   testWidgets(
@@ -2350,7 +2548,10 @@ FeedPost _postWithLocation({String id = _postId, bool friendsOnly = false}) =>
     );
 
 class _Repository extends MockFeedRepository
-    implements IFeedPostRepository, IFeedPublicationRepository {
+    implements
+        IFeedPostRepository,
+        IFeedPublicationRepository,
+        IFeedCommentContextRepository {
   FeedPost? post = FeedPost(
     id: _postId,
     authorId: 'author',
@@ -2367,6 +2568,8 @@ class _Repository extends MockFeedRepository
   final commentQueries = <(FeedCommentSort, String?)>[];
   final commentCursors = <FeedCommentsCursor?>[];
   Future<FeedCommentsPage> Function(FeedCommentSort, String?)? commentPage;
+  Future<FeedCommentContext?> Function(String, String)? focusLookup;
+  final focusQueries = <(String, String)>[];
   Future<FeedPost?>? pendingPost;
   int postReads = 0;
   int commentReads = 0;
@@ -2379,6 +2582,16 @@ class _Repository extends MockFeedRepository
     postReads++;
     if (pendingPost case final pending?) return pending;
     return post;
+  }
+
+  @override
+  Future<FeedCommentContext?> getCommentContext(
+    String postId,
+    String commentId,
+    AccountSessionSnapshot account,
+  ) async {
+    focusQueries.add((postId, commentId));
+    return await focusLookup?.call(postId, commentId);
   }
 
   @override

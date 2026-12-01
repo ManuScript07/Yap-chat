@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -35,6 +36,7 @@ class FeedCommentsSliver extends StatefulWidget {
     required this.refreshing,
     required this.postFailed,
     required this.viewport,
+    required this.highlight,
   });
 
   final FeedCommentsCubit comments;
@@ -44,6 +46,7 @@ class FeedCommentsSliver extends StatefulWidget {
   final bool refreshing;
   final bool postFailed;
   final Rect? Function() viewport;
+  final ValueListenable<String?> highlight;
 
   @override
   State<FeedCommentsSliver> createState() => FeedCommentsSliverState();
@@ -51,6 +54,7 @@ class FeedCommentsSliver extends StatefulWidget {
 
 class FeedCommentsSliverState extends State<FeedCommentsSliver> {
   final _list = GlobalKey();
+  final _start = GlobalKey();
   List<_CommentListItem> _rows = const [];
   final _entering = <Key, bool>{};
   final _exiting = <Key, ({Key? before, double height})>{};
@@ -59,6 +63,25 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
   int _deletionsSeen = 0;
   FeedCommentSort? _presentedSort;
   bool _presentedHead = false;
+
+  RenderBox? get renderedStart {
+    final box = _start.currentContext?.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize ? box : null;
+  }
+
+  RenderBox? renderedComment(String id) {
+    final list = _list.currentContext?.findRenderObject();
+    if (list is! RenderSliverMultiBoxAdaptor || !list.attached) return null;
+    for (var row = list.firstChild; row != null; row = list.childAfter(row)) {
+      final index = list.indexOf(row);
+      if (index < _rows.length &&
+          row.hasSize &&
+          _rows[index].comment?.id == id) {
+        return row;
+      }
+    }
+    return null;
+  }
 
   Iterable<(_CommentListItem, double)> _visibleRows(
     double top,
@@ -258,7 +281,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
           commentsAndDividers.add((
             key: ValueKey(comment.id),
             build: () {
-              final row = _CommentRow(
+              Widget row = _CommentRow(
                 comment: comment,
                 comments: comments,
                 timeline: widget.timeline,
@@ -271,6 +294,22 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
                 before: before,
                 after: after,
               );
+              if (comment.id == state.focusedId) {
+                row = ValueListenableBuilder(
+                  valueListenable: widget.highlight,
+                  child: row,
+                  builder: (context, highlighted, child) => AnimatedContainer(
+                    key: ValueKey(('comment-highlight', comment.id)),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 280),
+                    color: context.colorScheme.primary.withValues(
+                      alpha: highlighted == comment.id ? .14 : 0,
+                    ),
+                    child: child,
+                  ),
+                );
+              }
               return before || MediaQuery.disableAnimationsOf(context)
                   ? row
                   : AnimatedSize(
@@ -375,6 +414,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
+                key: _start,
                 padding: EdgeInsets.only(
                   left: padding.left + PrimaryHeaderGeometry.horizontalPadding,
                   right:
