@@ -20,6 +20,7 @@ class PrimaryAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.titleWidget,
     this.actionIcon,
     this.actionTooltip,
+    this.actionBadge,
     this.onActionPressed,
     this.compact = false,
     this.showGradient = true,
@@ -29,6 +30,7 @@ class PrimaryAppBar extends StatelessWidget implements PreferredSizeWidget {
   final Widget? titleWidget;
   final IconData? actionIcon;
   final String? actionTooltip;
+  final Widget? actionBadge;
   final VoidCallback? onActionPressed;
   final bool compact;
   final bool showGradient;
@@ -77,7 +79,19 @@ class PrimaryAppBar extends StatelessWidget implements PreferredSizeWidget {
                     tooltip: actionTooltip,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
-                    icon: Icon(actionIcon, color: iconColor, size: 42),
+                    icon: actionBadge == null
+                        ? Icon(actionIcon, color: iconColor, size: 42)
+                        : Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(actionIcon, color: iconColor, size: 42),
+                              PositionedDirectional(
+                                top: -3,
+                                end: -4,
+                                child: IgnorePointer(child: actionBadge!),
+                              ),
+                            ],
+                          ),
                     onPressed: onActionPressed,
                   ),
                 ),

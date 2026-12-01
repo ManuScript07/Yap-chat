@@ -48,6 +48,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedInbox => 'inbox';
 
   @override
+  String feedInboxUnreadCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unread notifications',
+      one: '$count unread notification',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get feedInboxUnreadOverflow => 'more than 99 unread notifications';
+
+  @override
   String get feedInboxEmpty => 'your notifications will appear here';
 
   @override

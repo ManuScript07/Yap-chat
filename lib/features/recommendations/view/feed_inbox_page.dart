@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/rendering.dart'
+    show RenderSliverMultiBoxAdaptor, ScrollCacheExtent;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
+import 'package:yap_chat/repositories/feed/feed.dart';
 import 'package:yap_chat/router/feed_post_route_navigation.dart';
 import 'package:yap_chat/ui/ui.dart';
 
@@ -66,28 +68,112 @@ class _InboxContent extends StatefulWidget {
 
 class _InboxContentState extends State<_InboxContent>
     with WidgetsBindingObserver {
+  final _list = GlobalKey();
+  List<FeedInboxEntry> _renderedEntries = const [];
+  ModalRoute<dynamic>? _route;
+  late bool _foreground;
+  bool _paintCheckScheduled = false;
+
   FeedInboxCubit get _inbox => widget.inbox;
+  bool get _canSeeList =>
+      _foreground &&
+      _route?.isCurrent != false &&
+      _route?.animation?.isCompleted != false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
+    final binding = WidgetsBinding.instance;
+    final lifecycle = binding.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    binding.addObserver(this);
     _inbox.pruneExpired();
     unawaited(_inbox.open());
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != _route) {
+      _route?.animation?.removeStatusListener(_routeChanged);
+      _route = route;
+      route?.animation?.addStatusListener(_routeChanged);
+    }
+    if (!_canSeeList) _inbox.reads.setListVisible(false);
+    _schedulePaintCheck();
+  }
+
+  void _routeChanged(AnimationStatus _) {
+    if (!_canSeeList) _inbox.reads.setListVisible(false);
+    _schedulePaintCheck();
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _inbox.pruneExpired();
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
+      _inbox.pruneExpired();
+      _schedulePaintCheck();
+    } else {
+      _inbox.reads.setListVisible(false);
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _route?.animation?.removeStatusListener(_routeChanged);
+    _inbox.reads.setListVisible(false);
+    _inbox.reads.clearPages();
     super.dispose();
   }
 
+  void _schedulePaintCheck() {
+    if (_paintCheckScheduled) return;
+    _paintCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _paintCheckScheduled = false;
+      if (!mounted) return;
+      final visible = _canSeeList && _inbox.active;
+      _inbox.reads.setListVisible(visible);
+      if (visible && _inbox.reads.needsPaintSample) _reportVisibleRows();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _reportVisibleRows() {
+    final entries = _renderedEntries;
+    if (!identical(entries, _inbox.state.entries)) return;
+    final list = _list.currentContext?.findRenderObject();
+    if (list is! RenderSliverMultiBoxAdaptor || !list.attached) return;
+    final top = FeedScreenHeader.extentOf(context);
+    final bottom =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.paddingOf(context).bottom;
+    final visible = <FeedInboxItem>{};
+    for (var row = list.firstChild; row != null; row = list.childAfter(row)) {
+      final index = list.indexOf(row);
+      if (index >= entries.length ||
+          !row.hasSize ||
+          row.size.height <= 0 ||
+          !entries[index].item.unread) {
+        continue;
+      }
+      final start = row.localToGlobal(Offset.zero).dy;
+      final height = row.size.height;
+      final required = height.clamp(0.0, 48.0);
+      if (start + height >= top + required &&
+          start <= bottom - required &&
+          bottom - top >= required) {
+        visible.add(entries[index].item);
+      }
+    }
+    if (visible.isNotEmpty) _inbox.reads.reportPainted(visible);
+  }
+
   void _onScroll(ScrollNotification notification) {
+    if (_inbox.reads.needsPaintSample) _schedulePaintCheck();
     if (notification is ScrollUpdateNotification &&
         notification.metrics.extentAfter < 220 &&
         (notification.scrollDelta ?? 0) > 0 &&
@@ -120,6 +206,8 @@ class _InboxContentState extends State<_InboxContent>
       builder: (context, state) {
         final refreshing = state.status == FeedInboxStatus.refreshing;
         final entries = state.entries;
+        _renderedEntries = entries;
+        _schedulePaintCheck();
         final indices = {
           for (var index = 0; index < entries.length; index++)
             entries[index].item.id: index,
@@ -140,6 +228,7 @@ class _InboxContentState extends State<_InboxContent>
               SliverToBoxAdapter(child: SizedBox(height: header)),
               const SliverPullRefreshGap(preserveOffscreenPosition: true),
               SliverList(
+                key: _list,
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
                     final item = entries[index].item;

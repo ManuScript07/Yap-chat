@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show Listenable;
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/repositories/repositories.dart';
 
@@ -18,6 +19,7 @@ class FeedAccountScope {
     this.inboxStore,
     this.outbox,
     this.networkAvailable,
+    this.networkChanges,
   }) {
     _accounts.generationChanges.addListener(_reset);
   }
@@ -31,6 +33,7 @@ class FeedAccountScope {
   final FeedInboxStore? inboxStore;
   final FeedCommentOutbox? outbox;
   final bool? Function()? networkAvailable;
+  final Listenable? networkChanges;
   FeedActionsCubit? _actions;
   FeedInboxCubit? _inbox;
   StreamSubscription<Set<String>>? _blocks;
@@ -49,6 +52,7 @@ class FeedAccountScope {
       isCurrent: () => _accounts.isCurrent(account),
       store: inboxStore,
       networkAvailable: networkAvailable,
+      networkChanges: networkChanges,
       readBlockedUsers: () async {
         final snapshot = await blocks?.readCachedBlockedUsers();
         return snapshot?.users.map((user) => user.id).toSet() ?? const {};

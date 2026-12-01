@@ -99,7 +99,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('inbox'));
+      final inboxButton = find.byTooltip('inbox');
+      final buttonRect = tester.getRect(inboxButton);
+      expect(buttonRect.size, const Size(42, 42));
+      expect(find.text('2'), findsOneWidget);
+      await tester.tap(inboxButton);
       await tester.pumpAndSettle();
       expect(find.text('liked your post'), findsOneWidget);
       expect(find.text('and 2 more'), findsOneWidget);
@@ -118,16 +122,35 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('post publication'), findsOneWidget);
       expect(repository.listCalls, 1);
+      expect(repository.receipts, isEmpty);
+      expect(repository.summaryCalls, 1);
       expect(tester.takeException(), isNull);
 
+      final stack = router.innerRouterOf<StackRouter>(AuthGateRoute.name)!;
+      stack.pop();
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('tail user'),
+        140,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(repository.receipts, ['page-receipt']);
+      stack.pop();
+      await tester.pumpAndSettle();
+      expect(find.text('2'), findsNothing);
+      expect(tester.getRect(inboxButton), buttonRect);
+      expect(repository.summaryCalls, 2);
       await tester.pumpWidget(const SizedBox.shrink());
-        scope.dispose();
+      scope.dispose();
     });
   }
 }
 
 class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
   int listCalls = 0;
+  int summaryCalls = 0;
+  final receipts = <String>[];
 
   @override
   Future<FeedPageResult> fetch(
@@ -164,8 +187,42 @@ class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
           'occurred_at': DateTime.now().toIso8601String(),
           'unread': false,
         },
+        for (var index = 0; index < 9; index++)
+          {
+            'kind': 'post_like',
+            'id': 'more-$index',
+            'post_id': 'publication-$index',
+            'occurred_at': DateTime.now().toIso8601String(),
+            'unread': index == 8,
+            'actor_count': 1,
+            'actors': [
+              {
+                'id': 'author-$index',
+                'display_name': index == 8 ? 'tail user' : 'another user',
+              },
+            ],
+          },
       ],
-      'page_unread_count': 1,
+      'read_receipt': 'page-receipt',
+      'page_unread_count': 2,
     });
+  }
+
+  @override
+  Future<FeedInboxUnreadPage> getInboxUnread(
+    AccountSessionSnapshot account, {
+    String? cursor,
+  }) async {
+    summaryCalls++;
+    return (unreadCount: receipts.isEmpty ? 2 : 0, nextCursor: null);
+  }
+
+  @override
+  Future<bool> markInboxRead(
+    String receipt,
+    AccountSessionSnapshot account,
+  ) async {
+    receipts.add(receipt);
+    return true;
   }
 }

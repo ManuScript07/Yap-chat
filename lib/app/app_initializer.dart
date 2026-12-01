@@ -238,6 +238,7 @@ class _AppInitializerState extends State<AppInitializer>
                 outbox: _repositories.feedCommentOutbox,
                 networkAvailable: () =>
                     _connectionStatus.networkAvailability.value,
+                networkChanges: _connectionStatus.networkAvailability,
                 blocks: _repositories.blocklistRepository,
                 friends: friends is IFriendAccessRepository
                     ? friends as IFriendAccessRepository

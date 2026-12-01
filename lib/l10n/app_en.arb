@@ -13,6 +13,8 @@
   "feedNearby": "nearby",
   "feedFriends": "friends",
   "feedInbox": "inbox",
+  "feedInboxUnreadCount": "{count, plural, one{{count} unread notification} other{{count} unread notifications}}",
+  "feedInboxUnreadOverflow": "more than 99 unread notifications",
   "feedInboxEmpty": "your notifications will appear here",
   "feedInboxFailed": "couldn’t load notifications",
   "feedInboxPostLike": "liked your post",

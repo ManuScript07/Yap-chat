@@ -170,6 +170,18 @@ abstract class AppLocalizations {
   /// **'входящие'**
   String get feedInbox;
 
+  /// No description provided for @feedInboxUnreadCount.
+  ///
+  /// In ru, this message translates to:
+  /// **'{count, plural, one{{count} непрочитанное уведомление} few{{count} непрочитанных уведомления} many{{count} непрочитанных уведомлений} other{{count} непрочитанных уведомлений}}'**
+  String feedInboxUnreadCount(int count);
+
+  /// No description provided for @feedInboxUnreadOverflow.
+  ///
+  /// In ru, this message translates to:
+  /// **'больше 99 непрочитанных уведомлений'**
+  String get feedInboxUnreadOverflow;
+
   /// No description provided for @feedInboxEmpty.
   ///
   /// In ru, this message translates to:

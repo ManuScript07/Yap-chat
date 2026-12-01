@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
+
+import 'feed_inbox_read_cubit.dart';
 
 enum FeedInboxStatus {
   initial,
@@ -28,9 +31,21 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     this.store,
     this.networkAvailable,
     this.readBlockedUsers,
+    Listenable? networkChanges,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now,
-       super(_initial);
+       super(_initial) {
+    reads = FeedInboxReadCubit(
+      repository,
+      account,
+      active: () => active,
+      listBusy: () =>
+          _opening != null || _refreshing != null || _paging != null,
+      clock: _clock,
+      networkAvailable: networkAvailable,
+      networkChanges: networkChanges,
+    );
+  }
 
   static const FeedInboxState _initial = (
     entries: [],
@@ -45,6 +60,7 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
   final bool? Function()? networkAvailable;
   final Future<Set<String>> Function()? readBlockedUsers;
   final DateTime Function() _clock;
+  late final FeedInboxReadCubit reads;
   Future<void>? _opening, _refreshing, _paging;
   Timer? _expiry;
   var _revision = 0;
@@ -55,9 +71,10 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
 
   Future<void> open() {
     if (!active) return Future.value();
-    return _opening ??= _restoreAndRefresh().whenComplete(
-      () => _opening = null,
-    );
+    return _opening ??= _restoreAndRefresh().whenComplete(() {
+      _opening = null;
+      reads.pump();
+    });
   }
 
   Future<void> _restoreAndRefresh() async {
@@ -89,16 +106,20 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
   Future<void> _refresh({Duration offlineFeedback = Duration.zero}) {
     if (!active) return Future.value();
     return _refreshing ??= _fetch(offlineFeedback: offlineFeedback)
-        .whenComplete(() => _refreshing = null);
+        .whenComplete(() {
+          _refreshing = null;
+          reads.pump();
+        });
   }
 
   Future<void> loadMore({Duration offlineFeedback = Duration.zero}) {
     final cursor = state.cursor;
     if (!active || _refreshing != null || cursor == null) return Future.value();
-    return _paging ??= _fetch(
-      cursor: cursor,
-      offlineFeedback: offlineFeedback,
-    ).whenComplete(() => _paging = null);
+    return _paging ??= _fetch(cursor: cursor, offlineFeedback: offlineFeedback)
+        .whenComplete(() {
+          _paging = null;
+          reads.pump();
+        });
   }
 
   Future<void> _fetch({
@@ -138,6 +159,8 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
       for (final item in page.items) {
         entries.putIfAbsent(item.id, () => (item: item, expiresAt: expiresAt));
       }
+      if (head) reads.clearPages();
+      reads.registerPage(page, entries, started);
       _show(
         entries.values,
         FeedInboxStatus.ready,
@@ -168,6 +191,7 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
   void invalidate(bool Function(FeedInboxItem) remove) {
     if (!active) return;
     _revision++;
+    reads.invalidateAccess();
     _show(
       state.entries.where((entry) => !remove(entry.item)),
       FeedInboxStatus.ready,
@@ -224,9 +248,10 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
   }
 
   @override
-  Future<void> close() {
+  Future<void> close() async {
     _closed = true;
     _expiry?.cancel();
-    return super.close();
+    await reads.close();
+    await super.close();
   }
 }

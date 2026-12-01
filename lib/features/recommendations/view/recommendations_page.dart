@@ -53,6 +53,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
   AccountSessionSnapshot? _account;
   Map<FeedTab, FeedCubit> _timelines = {};
   FeedActionsCubit? _actions;
+  FeedInboxReadCubit? _inboxReads;
   StreamSubscription<FeedActionsState>? _actionChanges;
   StreamSubscription<FeedPostDelivery>? _publicationChanges;
   FeedAccountScope? _localFeedScope;
@@ -104,6 +105,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
             'RecommendationsRoute' &&
         (ModalRoute.isCurrentOf(context) ?? true);
     if (!_activeRoute) {
+      _inboxReads?.setBadgeVisible(false);
       _timelines[_selected]?.deactivate();
     }
     if (_accounts == null) {
@@ -124,6 +126,8 @@ class _RecommendationsPageState extends State<RecommendationsPage>
   }
 
   void _replaceTimelines() {
+    _inboxReads?.setBadgeVisible(false);
+    _inboxReads = null;
     unawaited(_actionChanges?.cancel());
     unawaited(_publicationChanges?.cancel());
     _actions = null;
@@ -177,11 +181,13 @@ class _RecommendationsPageState extends State<RecommendationsPage>
           repository,
           blocks: context.read<IBlocklistRepository?>(),
           networkAvailable: () => connection?.networkAvailability.value,
+          networkChanges: connection?.networkAvailability,
           friends: friends is IFriendAccessRepository
               ? friends as IFriendAccessRepository
               : null,
         ));
     _actions = scope.actionsFor(account);
+    _inboxReads = scope.inboxFor(account)?.reads;
     final store = scope.timelines;
     final cached = store?.takeRecommendations(account);
     _timelines = {
@@ -258,6 +264,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
       }
     });
     if (!_foreground) {
+      _inboxReads?.setBadgeVisible(false);
       _cancelNearbyExpiry();
       for (final timeline in _timelines.values) {
         timeline.deactivate();
@@ -285,6 +292,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
 
   void _activateSelected() {
     final active = _activeRoute && _foreground;
+    _inboxReads?.setBadgeVisible(active);
     for (final MapEntry(:key, :value) in _timelines.entries) {
       if (!active || key != _selected) value.deactivate();
     }
@@ -649,7 +657,12 @@ class _RecommendationsPageState extends State<RecommendationsPage>
         !_activeRoute) {
       return;
     }
-    unawaited(router.push<void>(const FeedInboxRoute()));
+    _inboxReads?.setBadgeVisible(false);
+    unawaited(
+      router.push<void>(const FeedInboxRoute()).whenComplete(() {
+        if (mounted) _scheduleVisibilityCheck();
+      }),
+    );
   }
 
   @override
@@ -701,6 +714,32 @@ class _RecommendationsPageState extends State<RecommendationsPage>
           ? Icons.inbox_outlined
           : null,
       actionTooltip: l10n.feedInbox,
+      actionBadge: hasAccount && _inboxReads != null
+          ? BlocBuilder<FeedInboxReadCubit, int>(
+              bloc: _inboxReads,
+              builder: (context, count) {
+                final colors = context.colorScheme;
+                return Semantics(
+                  label: switch (count) {
+                    0 => null,
+                    > 99 => l10n.feedInboxUnreadOverflow,
+                    _ => l10n.feedInboxUnreadCount(count),
+                  },
+                  excludeSemantics: true,
+                  child: MediaQuery.withNoTextScaling(
+                    child: AnimatedUnreadBadge(
+                      key: const ValueKey('feed_inbox_unread'),
+                      count: count,
+                      color: colors.primary,
+                      textColor: colors.onPrimary,
+                      size: 21,
+                      maintainSize: false,
+                    ),
+                  ),
+                );
+              },
+            )
+          : null,
       onActionPressed: _openInbox,
     );
     final header = DecoratedBox(
@@ -826,6 +865,7 @@ class _RecommendationsPageState extends State<RecommendationsPage>
     unawaited(_publicationChanges?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     _accounts?.generationChanges.removeListener(_accountChanged);
+    _inboxReads?.setBadgeVisible(false);
     _localFeedScope?.dispose();
     _cancelNearbyExpiry();
     _headerHiddenFraction.dispose();
