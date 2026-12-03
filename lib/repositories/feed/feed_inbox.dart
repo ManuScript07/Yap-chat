@@ -194,3 +194,40 @@ class FeedInboxPage {
 
 /// The count covers only this scan page. A remaining cursor can accompany zero.
 typedef FeedInboxUnreadPage = ({int unreadCount, String? nextCursor});
+
+enum FeedModerationMaterial { post, comment, repost, quote }
+
+enum FeedModerationReason { rulesViolation, spam, harassment, privacy }
+
+enum FeedModerationState { hidden, removed, restored }
+
+class FeedInboxModerationDetails {
+  FeedInboxModerationDetails.fromJson(Map<String, dynamic> json)
+    : materialId = json['material_id'] as String,
+      material = FeedModerationMaterial.values.byName(
+        json['material_kind'] as String,
+      ),
+      reason = switch (json['reason_code']) {
+        'spam' => FeedModerationReason.spam,
+        'harassment' => FeedModerationReason.harassment,
+        'privacy' => FeedModerationReason.privacy,
+        _ => FeedModerationReason.rulesViolation,
+      },
+      state = FeedModerationState.values.byName(json['state'] as String),
+      decidedAt = DateTime.parse(json['decided_at'] as String),
+      publishedAt = switch (json['published_at']) {
+        final String value => DateTime.parse(value),
+        _ => null,
+      },
+      photoCount = json['photo_count'] as int?,
+      excerpt = json['excerpt'] as String?;
+
+  final String materialId;
+  final FeedModerationMaterial material;
+  final FeedModerationReason reason;
+  final FeedModerationState state;
+  final DateTime decidedAt;
+  final DateTime? publishedAt;
+  final int? photoCount;
+  final String? excerpt;
+}

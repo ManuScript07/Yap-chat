@@ -20,7 +20,7 @@ class FeedInboxRow extends StatefulWidget {
     required this.insets,
     required this.inbox,
     required this.actions,
-    required this.onOpenPost,
+    required this.onOpen,
   });
 
   static const _avatarSize = 38.0;
@@ -31,7 +31,7 @@ class FeedInboxRow extends StatefulWidget {
   final EdgeInsets insets;
   final FeedInboxCubit inbox;
   final FeedActionsCubit? actions;
-  final ValueChanged<FeedInboxItem> onOpenPost;
+  final ValueChanged<FeedInboxItem> onOpen;
 
   @override
   State<FeedInboxRow> createState() => _FeedInboxRowState();
@@ -165,7 +165,10 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
     final item = widget.item;
     final actors = item.actors;
     final colors = context.colorScheme;
-    final postId = item.postId;
+    final canOpen =
+        item.postId != null ||
+        (item.decisionId != null &&
+            widget.inbox.repository is IFeedInboxModerationRepository);
     final message = _message(context, item);
     final thumbnail = item.commentPreview == null ? item.thumbnail : null;
     final body = thumbnail == null
@@ -204,7 +207,7 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
       _ => body,
     };
     return InkWell(
-      onTap: postId == null ? null : () => widget.onOpenPost(item),
+      onTap: canOpen ? () => widget.onOpen(item) : null,
       highlightColor: colors.primary.withValues(alpha: .14),
       child: ConstrainedBox(
         constraints: const BoxConstraints(

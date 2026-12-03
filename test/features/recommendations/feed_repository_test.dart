@@ -41,7 +41,7 @@ void main() {
       httpClient: MockClient((request) async {
         final rpc = request.url.pathSegments.last;
         requests.add((rpc, jsonDecode(request.body) as Map<String, dynamic>));
-        final Object result = switch (rpc) {
+        final Object? result = switch (rpc) {
           'get_feed_inbox' => {
             'items': [
               {
@@ -85,6 +85,17 @@ void main() {
             'unread_count': 0,
             'next_cursor': 'more-untested-groups',
           },
+          'get_feed_inbox_moderation' =>
+            switch (requests.last.$2['requested_decision']) {
+              'decision' => {
+                'material_id': 'comment',
+                'material_kind': 'comment',
+                'reason_code': 'privacy',
+                'state': 'removed',
+                'decided_at': '2026-11-28T03:04:05Z',
+              },
+              _ => null,
+            },
           'mark_feed_inbox_read' => false,
           _ => throw StateError('Unexpected inbox RPC'),
         };
@@ -99,10 +110,7 @@ void main() {
     addTearDown(client.dispose);
     await _signIn(client, viewer);
     final accounts = AccountSessionController(initialUserId: viewer);
-    final IFeedInboxRepository repository = FeedRepository(
-      client: client,
-      accounts: accounts,
-    );
+    final repository = FeedRepository(client: client, accounts: accounts);
     final account = accounts.capture();
 
     final page = await repository.getInbox(account, cursor: 'page', limit: 8);
@@ -124,6 +132,16 @@ void main() {
     expect(moderation.postId, isNull);
     expect(moderation.commentPreview, isNull);
 
+    final details = await repository.getInboxModeration(
+      moderation.decisionId!,
+      account,
+    );
+    expect(details?.materialId, 'comment');
+    expect(details?.reason, FeedModerationReason.privacy);
+    expect(details?.state, FeedModerationState.removed);
+    expect(details?.excerpt, isNull);
+    expect(await repository.getInboxModeration('unavailable', account), isNull);
+
     expect(await repository.getInboxUnread(account, cursor: 'unread'), (
       unreadCount: 0,
       nextCursor: 'more-untested-groups',
@@ -133,6 +151,14 @@ void main() {
       [
         'get_feed_inbox',
         {'requested_cursor': 'page', 'requested_limit': 8},
+      ],
+      [
+        'get_feed_inbox_moderation',
+        {'requested_decision': 'decision'},
+      ],
+      [
+        'get_feed_inbox_moderation',
+        {'requested_decision': 'unavailable'},
       ],
       [
         'get_feed_inbox_unread',

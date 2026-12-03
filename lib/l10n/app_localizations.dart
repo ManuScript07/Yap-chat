@@ -254,6 +254,132 @@ abstract class AppLocalizations {
   /// **'ваш комментарий скрыт за нарушение правил'**
   String get feedInboxCommentModerated;
 
+  /// No description provided for @feedModerationTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'решение модерации'**
+  String get feedModerationTitle;
+
+  /// No description provided for @feedModerationUnavailable.
+  ///
+  /// In ru, this message translates to:
+  /// **'сведения о решении недоступны'**
+  String get feedModerationUnavailable;
+
+  /// No description provided for @feedModerationFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'не удалось загрузить сведения о решении'**
+  String get feedModerationFailed;
+
+  /// No description provided for @feedModerationPost.
+  ///
+  /// In ru, this message translates to:
+  /// **'пост'**
+  String get feedModerationPost;
+
+  /// No description provided for @feedModerationComment.
+  ///
+  /// In ru, this message translates to:
+  /// **'комментарий'**
+  String get feedModerationComment;
+
+  /// No description provided for @feedModerationRepost.
+  ///
+  /// In ru, this message translates to:
+  /// **'репост'**
+  String get feedModerationRepost;
+
+  /// No description provided for @feedModerationQuote.
+  ///
+  /// In ru, this message translates to:
+  /// **'цитата'**
+  String get feedModerationQuote;
+
+  /// No description provided for @feedModerationHidden.
+  ///
+  /// In ru, this message translates to:
+  /// **'скрыт'**
+  String get feedModerationHidden;
+
+  /// No description provided for @feedModerationRemoved.
+  ///
+  /// In ru, this message translates to:
+  /// **'удалён'**
+  String get feedModerationRemoved;
+
+  /// No description provided for @feedModerationRestored.
+  ///
+  /// In ru, this message translates to:
+  /// **'восстановлен'**
+  String get feedModerationRestored;
+
+  /// No description provided for @feedModerationRulesViolation.
+  ///
+  /// In ru, this message translates to:
+  /// **'нарушение правил'**
+  String get feedModerationRulesViolation;
+
+  /// No description provided for @feedModerationSpam.
+  ///
+  /// In ru, this message translates to:
+  /// **'спам'**
+  String get feedModerationSpam;
+
+  /// No description provided for @feedModerationHarassment.
+  ///
+  /// In ru, this message translates to:
+  /// **'травля'**
+  String get feedModerationHarassment;
+
+  /// No description provided for @feedModerationPrivacy.
+  ///
+  /// In ru, this message translates to:
+  /// **'нарушение конфиденциальности'**
+  String get feedModerationPrivacy;
+
+  /// No description provided for @feedModerationMaterialLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'материал'**
+  String get feedModerationMaterialLabel;
+
+  /// No description provided for @feedModerationStateLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'статус'**
+  String get feedModerationStateLabel;
+
+  /// No description provided for @feedModerationReasonLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'причина'**
+  String get feedModerationReasonLabel;
+
+  /// No description provided for @feedModerationPublishedAt.
+  ///
+  /// In ru, this message translates to:
+  /// **'опубликовано'**
+  String get feedModerationPublishedAt;
+
+  /// No description provided for @feedModerationDecidedAt.
+  ///
+  /// In ru, this message translates to:
+  /// **'дата решения'**
+  String get feedModerationDecidedAt;
+
+  /// No description provided for @feedModerationPhotoCount.
+  ///
+  /// In ru, this message translates to:
+  /// **'фото'**
+  String get feedModerationPhotoCount;
+
+  /// No description provided for @feedModerationMaterialId.
+  ///
+  /// In ru, this message translates to:
+  /// **'идентификатор материала'**
+  String get feedModerationMaterialId;
+
   /// No description provided for @feedInboxOtherActors.
   ///
   /// In ru, this message translates to:

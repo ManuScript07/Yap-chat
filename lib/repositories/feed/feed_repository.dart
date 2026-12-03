@@ -160,6 +160,13 @@ abstract interface class IFeedCommentContextRepository {
   );
 }
 
+abstract interface class IFeedInboxModerationRepository {
+  Future<FeedInboxModerationDetails?> getInboxModeration(
+    String decisionId,
+    AccountSessionSnapshot account,
+  );
+}
+
 abstract interface class IFeedSubmissionRepository {
   Future<FeedPost> submitPost(
     FeedSubmission submission,
@@ -183,6 +190,7 @@ class FeedRepository
         IFeedAttentionRepository,
         IFeedPublicationRepository,
         IFeedInboxRepository,
+        IFeedInboxModerationRepository,
         IFeedCommentContextRepository,
         IFeedSubmissionRepository {
   FeedRepository({
@@ -1076,6 +1084,20 @@ class FeedRepository
       unreadCount: result['unread_count'] as int,
       nextCursor: result['next_cursor'] as String?,
     );
+  }
+
+  @override
+  Future<FeedInboxModerationDetails?> getInboxModeration(
+    String decisionId,
+    AccountSessionSnapshot account,
+  ) async {
+    final result = await _postRpc<Map<String, dynamic>?>(
+      'get_feed_inbox_moderation',
+      {'requested_decision': decisionId},
+      account,
+      bindSession: true,
+    );
+    return result == null ? null : FeedInboxModerationDetails.fromJson(result);
   }
 
   @override

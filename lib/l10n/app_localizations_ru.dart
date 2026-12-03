@@ -133,6 +133,69 @@ class AppLocalizationsRu extends AppLocalizations {
       'ваш комментарий скрыт за нарушение правил';
 
   @override
+  String get feedModerationTitle => 'решение модерации';
+
+  @override
+  String get feedModerationUnavailable => 'сведения о решении недоступны';
+
+  @override
+  String get feedModerationFailed => 'не удалось загрузить сведения о решении';
+
+  @override
+  String get feedModerationPost => 'пост';
+
+  @override
+  String get feedModerationComment => 'комментарий';
+
+  @override
+  String get feedModerationRepost => 'репост';
+
+  @override
+  String get feedModerationQuote => 'цитата';
+
+  @override
+  String get feedModerationHidden => 'скрыт';
+
+  @override
+  String get feedModerationRemoved => 'удалён';
+
+  @override
+  String get feedModerationRestored => 'восстановлен';
+
+  @override
+  String get feedModerationRulesViolation => 'нарушение правил';
+
+  @override
+  String get feedModerationSpam => 'спам';
+
+  @override
+  String get feedModerationHarassment => 'травля';
+
+  @override
+  String get feedModerationPrivacy => 'нарушение конфиденциальности';
+
+  @override
+  String get feedModerationMaterialLabel => 'материал';
+
+  @override
+  String get feedModerationStateLabel => 'статус';
+
+  @override
+  String get feedModerationReasonLabel => 'причина';
+
+  @override
+  String get feedModerationPublishedAt => 'опубликовано';
+
+  @override
+  String get feedModerationDecidedAt => 'дата решения';
+
+  @override
+  String get feedModerationPhotoCount => 'фото';
+
+  @override
+  String get feedModerationMaterialId => 'идентификатор материала';
+
+  @override
   String feedInboxOtherActors(int count) {
     return 'и ещё $count';
   }

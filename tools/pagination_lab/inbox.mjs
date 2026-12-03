@@ -34,6 +34,7 @@ function requireInboxSchema(lab) {
   const installed = lab.data(`select to_jsonb(
     to_regprocedure('public.get_feed_inbox(uuid,integer)') is not null
     and to_regprocedure('public.get_feed_inbox_unread(uuid)') is not null
+    and to_regprocedure('public.get_feed_inbox_moderation(uuid)') is not null
     and to_regprocedure('public.get_feed_comment_context(uuid,uuid)') is not null
   );`);
   if (!installed) {
@@ -147,11 +148,24 @@ export function seedInbox(lab) {
     select public.create_feed_repost(${literal(f.quote)},${literal(f.posts[2])},'лаб · цитата публикации','public','ru');
     reset role;
     do $$
+    declare decision record;
     begin
-      if not private.moderate_feed_content(${literal(f.postDecision)},'post',${literal(f.moderatedPost)})
-        or not private.moderate_feed_content(${literal(f.commentDecision)},'comment',${literal(f.moderatedComment)}) then
-        raise exception 'Inbox fixture moderation notices were not created';
-      end if;
+      for decision in select * from (values
+        (${literal(f.postDecision)}::uuid, 'post', ${literal(f.moderatedPost)}::uuid, 'spam', true),
+        (${literal(f.commentDecision)}::uuid, 'comment', ${literal(f.moderatedComment)}::uuid, 'privacy', false)
+      ) as fixture(id, material_kind, target, reason, allow_excerpt)
+      loop
+        if exists (
+          select from feed.inbox_groups g join feed.inbox_events e on e.group_id = g.id
+          where g.subject_id = decision.id and g.recipient_id = ${literal(owner.id)}
+            and g.kind = decision.material_kind || '_moderated' and e.source_id = decision.target
+        ) then continue; end if;
+        if not private.moderate_feed_content(
+          decision.id, decision.material_kind, decision.target, decision.reason, decision.allow_excerpt
+        ) then
+          raise exception 'Inbox fixture moderation notice was not created';
+        end if;
+      end loop;
     end $$;
     select jsonb_build_object('replyRemoved',deleted_at is not null)
     from feed.comments where id=${literal(f.removableReply)};
@@ -241,6 +255,11 @@ export async function verifyInbox(lab) {
   }
   for (const [kind, decisionId] of decisions) {
     assert.ok(fixtureRows.some(item => item.kind === kind && item.decision_id === decisionId && item.actors.length === 0));
+    const details = await read('get_feed_inbox_moderation', {requested_decision: decisionId});
+    const isPost = kind === 'post_moderated';
+    assert.equal(details?.material_id, isPost ? f.moderatedPost : f.moderatedComment);
+    assert.equal(details.material_kind, isPost ? 'post' : 'comment');
+    if (!isPost) assert.ok(!details.excerpt, 'Protected comment has an excerpt');
   }
   assert.ok(fixtureRows.some(item => item.kind === 'comment_reply' && item.comment_id === f.focusReply));
   assert.equal(fixtureRows.some(item => item.comment_id === f.removableReply), !removed);
@@ -254,7 +273,7 @@ export async function verifyInbox(lab) {
   assert.equal(focus?.reply.id, f.focusReply);
   assert.equal(await context(f.previewPost, f.focusReply), null);
   return {groups: fixtureRows.length, pages: sizes, groupedActors: grouped.actor_count, unreadCount,
-    replayed, deepRootAndReply: true, replyRemoved: removed};
+    replayed, deepRootAndReply: true, moderationDetails: true, replyRemoved: removed};
 }
 
 export async function removeInboxReply(lab) {

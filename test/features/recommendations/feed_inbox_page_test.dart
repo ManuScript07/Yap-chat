@@ -428,9 +428,86 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     scope.dispose();
   });
+
+  testWidgets(
+    'moderation details load on demand, retry and clear on account change',
+    (tester) async {
+      final accounts = AccountSessionController(initialUserId: 'viewer');
+      final repository = _Feed();
+      final scope = FeedAccountScope(accounts, repository);
+      addTearDown(scope.dispose);
+      final lateResponse = Completer<FeedInboxModerationDetails?>();
+      repository.moderation = () async => switch (repository.decisions.length) {
+        1 => throw TimeoutException('test timeout'),
+        2 => _moderationDetails('the identified post'),
+        _ => lateResponse.future,
+      };
+
+      await tester.pumpWidget(
+        MultiRepositoryProvider(
+          providers: [
+            RepositoryProvider<AccountSessionController>.value(value: accounts),
+            RepositoryProvider<FeedAccountScope>.value(value: scope),
+          ],
+          child: const MaterialApp(
+            locale: Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: FeedInboxScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(repository.decisions, isEmpty);
+      final row = find.byKey(const ValueKey('moderation'));
+      await tester.tap(row);
+      await tester.tap(row, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(repository.decisions, ['decision']);
+      expect(find.text('couldn’t load the decision details'), findsOneWidget);
+
+      await tester.tap(find.text('try again'));
+      await tester.pumpAndSettle();
+      expect(repository.decisions, ['decision', 'decision']);
+      expect(find.text('the identified post'), findsOneWidget);
+      expect(find.text('removed'), findsOneWidget);
+      expect(find.text('material-id'), findsOneWidget);
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pump();
+      expect(repository.decisions, ['decision', 'decision', 'decision']);
+      expect(find.text('the identified post'), findsNothing);
+      accounts.setAuthenticatedUser('other');
+      lateResponse.complete(_moderationDetails('late protected text'));
+      await tester.pumpAndSettle();
+      expect(find.text('late protected text'), findsNothing);
+      expect(find.text('decision details are unavailable'), findsOneWidget);
+      expect(repository.decisions, hasLength(3));
+      await tester.pumpWidget(const SizedBox.shrink());
+      scope.dispose();
+    },
+  );
 }
 
-class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
+FeedInboxModerationDetails _moderationDetails(String excerpt) =>
+    FeedInboxModerationDetails.fromJson({
+      'material_id': 'material-id',
+      'material_kind': 'post',
+      'reason_code': 'spam',
+      'state': 'removed',
+      'decided_at': '2026-12-03T19:00:00Z',
+      'published_at': '2026-12-03T18:00:00Z',
+      'photo_count': 2,
+      'excerpt': excerpt,
+    });
+
+class _Feed extends Fake
+    implements
+        IFeedRepository,
+        IFeedInboxRepository,
+        IFeedInboxModerationRepository {
   _Feed({this.paginated = false, this.visibleActors = 3});
 
   final bool paginated;
@@ -439,6 +516,8 @@ class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
   Future<FeedInboxPage> Function(String?)? respond;
   int listCalls = 0;
   int summaryCalls = 0;
+  final decisions = <String>[];
+  Future<FeedInboxModerationDetails?> Function()? moderation;
   final receipts = <String>[];
   final cursors = <String?>[];
 
@@ -524,6 +603,15 @@ class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
         'next_cursor': next,
         'page_unread_count': 0,
       });
+
+  @override
+  Future<FeedInboxModerationDetails?> getInboxModeration(
+    String decisionId,
+    AccountSessionSnapshot account,
+  ) {
+    decisions.add(decisionId);
+    return moderation?.call() ?? Future.value();
+  }
 
   @override
   Future<FeedInboxUnreadPage> getInboxUnread(

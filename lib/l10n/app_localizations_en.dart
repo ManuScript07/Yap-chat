@@ -128,6 +128,69 @@ class AppLocalizationsEn extends AppLocalizations {
       'your comment was hidden for breaking the rules';
 
   @override
+  String get feedModerationTitle => 'moderation decision';
+
+  @override
+  String get feedModerationUnavailable => 'decision details are unavailable';
+
+  @override
+  String get feedModerationFailed => 'couldn’t load the decision details';
+
+  @override
+  String get feedModerationPost => 'post';
+
+  @override
+  String get feedModerationComment => 'comment';
+
+  @override
+  String get feedModerationRepost => 'repost';
+
+  @override
+  String get feedModerationQuote => 'quote';
+
+  @override
+  String get feedModerationHidden => 'hidden';
+
+  @override
+  String get feedModerationRemoved => 'removed';
+
+  @override
+  String get feedModerationRestored => 'restored';
+
+  @override
+  String get feedModerationRulesViolation => 'violation of the rules';
+
+  @override
+  String get feedModerationSpam => 'spam';
+
+  @override
+  String get feedModerationHarassment => 'harassment';
+
+  @override
+  String get feedModerationPrivacy => 'privacy violation';
+
+  @override
+  String get feedModerationMaterialLabel => 'content';
+
+  @override
+  String get feedModerationStateLabel => 'status';
+
+  @override
+  String get feedModerationReasonLabel => 'reason';
+
+  @override
+  String get feedModerationPublishedAt => 'published';
+
+  @override
+  String get feedModerationDecidedAt => 'decision date';
+
+  @override
+  String get feedModerationPhotoCount => 'photos';
+
+  @override
+  String get feedModerationMaterialId => 'content id';
+
+  @override
   String feedInboxOtherActors(int count) {
     return 'and $count more';
   }

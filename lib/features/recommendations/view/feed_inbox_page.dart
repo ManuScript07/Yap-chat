@@ -13,6 +13,7 @@ import 'package:yap_chat/ui/ui.dart';
 
 import 'feed_anchored_sliver_list.dart';
 import 'feed_inbox_row.dart';
+import 'feed_inbox_moderation_sheet.dart';
 import 'feed_pagination_retry.dart';
 import 'feed_screen_header.dart';
 
@@ -46,6 +47,7 @@ class FeedInboxScreen extends StatelessWidget {
                 if (inbox == null) return const SizedBox.shrink();
                 return _InboxContent(
                   key: ValueKey(generation),
+                  accounts: accounts,
                   inbox: inbox,
                   actions: scope?.actionsFor(account),
                 );
@@ -67,8 +69,14 @@ class FeedInboxScreen extends StatelessWidget {
 }
 
 class _InboxContent extends StatefulWidget {
-  const _InboxContent({super.key, required this.inbox, required this.actions});
+  const _InboxContent({
+    super.key,
+    required this.accounts,
+    required this.inbox,
+    required this.actions,
+  });
 
+  final AccountSessionController accounts;
   final FeedInboxCubit inbox;
   final FeedActionsCubit? actions;
 
@@ -84,6 +92,7 @@ class _InboxContentState extends State<_InboxContent>
   late bool _foreground;
   bool _paintCheckScheduled = false;
   bool _opened = false;
+  bool _moderationOpen = false;
   int _renderedRecoveryRevision = 0;
   int? _olderIndex;
   EdgeInsets? _rowInsets;
@@ -293,7 +302,7 @@ class _InboxContentState extends State<_InboxContent>
             insets: insets,
             inbox: _inbox,
             actions: widget.actions,
-            onOpenPost: _openPost,
+            onOpen: _openItem,
           );
         },
         childCount: indices.length,
@@ -303,15 +312,32 @@ class _InboxContentState extends State<_InboxContent>
     );
   }
 
-  Future<void> _openPost(FeedInboxItem item) async {
-    final id = item.postId;
-    if (id == null ||
-        !_inbox.active ||
+  Future<void> _openItem(FeedInboxItem item) async {
+    if (!_inbox.active ||
         ModalRoute.isCurrentOf(context) == false ||
-        !_inbox.state.entries.any((entry) => identical(entry.item, item)) ||
-        widget.actions?.beginDetail() == false) {
+        !_inbox.state.entries.any((entry) => identical(entry.item, item))) {
       return;
     }
+    final repository = _inbox.repository;
+    if (item.decisionId case final decisionId?
+        when repository is IFeedInboxModerationRepository && !_moderationOpen) {
+      _moderationOpen = true;
+      try {
+        await showFeedInboxModeration(
+          context,
+          repository: repository as IFeedInboxModerationRepository,
+          notice: item,
+          decisionId: decisionId,
+          accounts: widget.accounts,
+          inbox: _inbox,
+        );
+      } finally {
+        _moderationOpen = false;
+      }
+      return;
+    }
+    final id = item.postId;
+    if (id == null || widget.actions?.beginDetail() == false) return;
     try {
       await openFeedPostRoute(context.router, id, commentId: item.commentId);
     } finally {
