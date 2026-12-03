@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -20,7 +21,7 @@ class FeedInboxReadCubit extends Cubit<int> {
     this._networkAvailable,
     this._networkChanges,
   }) : super(0) {
-    _networkChanges?.addListener(pump);
+    _networkChanges?.addListener(_networkChanged);
   }
 
   static const _receiptLifetime = Duration(minutes: 10);
@@ -37,6 +38,8 @@ class FeedInboxReadCubit extends Cubit<int> {
   final DateTime Function() _clock;
   final bool? Function()? _networkAvailable;
   final Listenable? _networkChanges;
+  // Stagger foreground checks while leaving room in the shared read quota.
+  final _summaryInterval = Duration(seconds: 90 + Random().nextInt(16));
   final _receipts = <_PageReceipt>[];
   final _summaryRequests = Queue<DateTime>();
   Timer? _wake;
@@ -44,6 +47,7 @@ class FeedInboxReadCubit extends Cubit<int> {
   String? _summaryCursor;
   int _partialCount = 0, _summaryRevision = 0;
   bool _badgeVisible = false, _listVisible = false;
+  bool _summaryDenied = false;
   bool _acknowledging = false, _scanning = false, _disposed = false;
 
   bool get _online =>
@@ -54,6 +58,7 @@ class FeedInboxReadCubit extends Cubit<int> {
   void setBadgeVisible(bool value) {
     if (_badgeVisible == value) return;
     _badgeVisible = value;
+    if (!value) _discardSummaryScan();
     pump();
   }
 
@@ -106,13 +111,27 @@ class FeedInboxReadCubit extends Cubit<int> {
   }
 
   void _invalidateSummary() {
-    _summaryRevision++;
+    _discardSummaryScan();
     _summaryAt = null;
+    _summaryDenied = false;
+  }
+
+  void _discardSummaryScan() {
+    _summaryRevision++;
+    _clearSummaryProgress();
+  }
+
+  void _clearSummaryProgress() {
     _summaryCursor = null;
     _partialCount = 0;
   }
 
-  /// Called after a live list request settles or connectivity changes.
+  void _networkChanged() {
+    if (_networkAvailable?.call() == false) _discardSummaryScan();
+    pump();
+  }
+
+  /// Called when visibility, connectivity or pending list work changes.
   void pump() {
     _wake?.cancel();
     _wake = null;
@@ -209,6 +228,9 @@ class FeedInboxReadCubit extends Cubit<int> {
     final confirmedAt = _summaryAt;
     if (confirmedAt != null &&
         now.difference(confirmedAt) < _summaryFreshness) {
+      if (!_summaryDenied) {
+        _schedule(confirmedAt.add(_summaryInterval).difference(now));
+      }
       return;
     }
     final wait = _summaryDelay(now);
@@ -217,6 +239,7 @@ class FeedInboxReadCubit extends Cubit<int> {
       return;
     }
     _scanning = true;
+    _summaryDenied = false;
     unawaited(_scanSummary(_summaryRevision));
   }
 
@@ -252,6 +275,7 @@ class FeedInboxReadCubit extends Cubit<int> {
         if (!_canScan || revision != _summaryRevision) break;
         if (result.unreadCount < 0 ||
             (result.nextCursor != null && result.nextCursor == cursor)) {
+          _clearSummaryProgress();
           continueScan = false;
           break;
         }
@@ -260,8 +284,7 @@ class FeedInboxReadCubit extends Cubit<int> {
         if (_summaryCursor == null || _partialCount == 100) {
           emit(_partialCount);
           _summaryAt = _clock();
-          _summaryCursor = null;
-          _partialCount = 0;
+          _clearSummaryProgress();
           continueScan = false;
           break;
         }
@@ -275,23 +298,32 @@ class FeedInboxReadCubit extends Cubit<int> {
       } else if (_summaryCursor != null && error.code == 'PT410') {
         _invalidateSummary();
         _summaryPausedUntil = _clock().add(_summaryFreshness);
-        continueScan = true;
       } else if (const {'42501', 'PT401', 'PT403'}.contains(error.code)) {
         _invalidateSummary();
         _summaryAt = _clock();
+        _summaryDenied = true;
         emit(0);
+      } else {
+        _clearSummaryProgress();
       }
     } catch (_) {
-      // Keep the last complete count. The next visibility/connectivity change
-      // can resume the scan without starting a polling loop after errors.
+      // Keep the last complete count and start the next check from the head.
       continueScan = false;
+      if (revision == _summaryRevision) _clearSummaryProgress();
     } finally {
       _scanning = false;
-      if (_canScan && continueScan) {
-        final wait = _summaryDelay(_clock());
-        _schedule(wait > Duration.zero ? wait : const Duration(seconds: 1));
-      } else if (_listVisible || revision != _summaryRevision && _canScan) {
+      if (_listVisible) {
         pump();
+      } else if (_canScan && !_summaryDenied) {
+        if (revision != _summaryRevision) {
+          pump();
+        } else {
+          final wait = _summaryDelay(_clock());
+          final interval = continueScan
+              ? const Duration(seconds: 1)
+              : _summaryInterval;
+          _schedule(wait > interval ? wait : interval);
+        }
       }
     }
   }
@@ -308,7 +340,7 @@ class FeedInboxReadCubit extends Cubit<int> {
   Future<void> close() {
     _disposed = true;
     _wake?.cancel();
-    _networkChanges?.removeListener(pump);
+    _networkChanges?.removeListener(_networkChanged);
     _receipts.clear();
     return super.close();
   }

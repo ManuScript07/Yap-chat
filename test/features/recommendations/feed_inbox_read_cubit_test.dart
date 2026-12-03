@@ -97,6 +97,147 @@ void main() {
     },
   );
 
+  test(
+    'the visible badge refreshes quietly and stops when hidden or offline',
+    () {
+      fakeAsync((time) {
+        final fixture = _Fixture(time);
+        final read = fixture.read;
+        var unread = 2;
+        fixture.repository.summary = (_) async =>
+            (unreadCount: unread, nextCursor: null);
+        read.setBadgeVisible(true);
+        time.flushMicrotasks();
+        expect(read.state, 2);
+
+        unread = 3;
+        read.setBadgeVisible(false);
+        time.elapse(const Duration(seconds: 10));
+        read.setBadgeVisible(true);
+        time.elapse(const Duration(seconds: 79));
+        expect(fixture.repository.cursors, [null]);
+        expect(read.state, 2);
+        time.elapse(const Duration(seconds: 17));
+        expect(fixture.repository.cursors, [null, null]);
+        expect(read.state, 3);
+
+        read.setBadgeVisible(false);
+        time.elapse(const Duration(minutes: 5));
+        expect(fixture.repository.cursors, hasLength(2));
+        fixture.network.value = false;
+        read.setBadgeVisible(true);
+        time.elapse(const Duration(minutes: 5));
+        expect(fixture.repository.cursors, hasLength(2));
+        expect(read.state, 3);
+
+        unread = 5;
+        fixture.network.value = true;
+        time.flushMicrotasks();
+        expect(fixture.repository.cursors, [null, null, null]);
+        expect(read.state, 5);
+        time.elapse(const Duration(hours: 1));
+        final calls = fixture.repository.cursors.length;
+        expect(calls - 3, inInclusiveRange(34, 40));
+
+        fixture.close();
+        time.elapse(const Duration(minutes: 5));
+        expect(fixture.repository.cursors, hasLength(calls));
+        expect(time.pendingTimers, isEmpty);
+      });
+    },
+  );
+
+  test(
+    'a scheduled summary yields to list requests and runs once when idle',
+    () {
+      fakeAsync((time) {
+        final fixture = _Fixture(time);
+        final read = fixture.read;
+        read.setBadgeVisible(true);
+        time.flushMicrotasks();
+        fixture.listBusy = true;
+        time.elapse(const Duration(minutes: 2));
+        expect(fixture.repository.cursors, [null]);
+
+        final reply = Completer<FeedInboxUnreadPage>();
+        fixture.repository.summary = (_) => reply.future;
+        fixture.listBusy = false;
+        read.pump();
+        read.pump();
+        time.elapse(const Duration(minutes: 2));
+        expect(fixture.repository.cursors, [null, null]);
+        reply.complete((unreadCount: 6, nextCursor: null));
+        time.flushMicrotasks();
+        expect(read.state, 6);
+        fixture.accounts.setAuthenticatedUser('other');
+        time.elapse(const Duration(minutes: 2));
+        expect(fixture.repository.cursors, [null, null]);
+        fixture.close();
+      });
+    },
+  );
+
+  test(
+    'a dropped connection discards a partial summary and its late reply',
+    () {
+      fakeAsync((time) {
+        final fixture = _Fixture(time);
+        final pending = Completer<FeedInboxUnreadPage>();
+        fixture.repository.summary = (_) async =>
+            switch (fixture.repository.cursors.length) {
+              1 => (unreadCount: 20, nextCursor: 'interrupted'),
+              2 => pending.future,
+              _ => (unreadCount: 5, nextCursor: null),
+            };
+        fixture.read.setBadgeVisible(true);
+        time.flushMicrotasks();
+        fixture.network.value = false;
+        fixture.network.value = true;
+        expect(fixture.repository.cursors, [null, 'interrupted']);
+        pending.complete((unreadCount: 9, nextCursor: null));
+        time.flushMicrotasks();
+        expect(fixture.repository.cursors, [null, 'interrupted', null]);
+        expect(fixture.read.state, 5);
+        fixture.close();
+      });
+    },
+  );
+
+  test(
+    'a scheduled summary preserves the last count and respects rate limits',
+    () {
+      fakeAsync((time) {
+        final fixture = _Fixture(time);
+        fixture.repository.summary = (_) async {
+          switch (fixture.repository.cursors.length) {
+            case 1:
+              return (unreadCount: 2, nextCursor: null);
+            case 2:
+              throw const PostgrestException(
+                message: 'rate limited',
+                code: '42901',
+              );
+            default:
+              return (unreadCount: 4, nextCursor: null);
+          }
+        };
+        final read = fixture.read;
+        read.setBadgeVisible(true);
+        time.elapse(const Duration(seconds: 106));
+        expect(fixture.repository.cursors, [null, null]);
+        expect(read.state, 2);
+        fixture.network.value = false;
+        fixture.network.value = true;
+        time.elapse(const Duration(seconds: 43));
+        expect(fixture.repository.cursors, [null, null]);
+        time.elapse(const Duration(seconds: 70));
+        expect(fixture.repository.cursors, [null, null, null]);
+        expect(read.state, 4);
+        fixture.close();
+      });
+    },
+  );
+
   test('a competing write retries the original receipt only when visible and online', () {
     fakeAsync((time) {
       final fixture = _Fixture(time);
