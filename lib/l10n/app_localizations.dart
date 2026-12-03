@@ -194,41 +194,53 @@ abstract class AppLocalizations {
   /// **'не удалось загрузить уведомления'**
   String get feedInboxFailed;
 
+  /// No description provided for @feedInboxOlder.
+  ///
+  /// In ru, this message translates to:
+  /// **'старые'**
+  String get feedInboxOlder;
+
+  /// No description provided for @feedInboxAnd.
+  ///
+  /// In ru, this message translates to:
+  /// **'и'**
+  String get feedInboxAnd;
+
   /// No description provided for @feedInboxPostLike.
   ///
   /// In ru, this message translates to:
-  /// **'отметка «нравится» на вашем посте'**
+  /// **'понравился ваш пост'**
   String get feedInboxPostLike;
 
   /// No description provided for @feedInboxPostComment.
   ///
   /// In ru, this message translates to:
-  /// **'комментарий к вашему посту'**
-  String get feedInboxPostComment;
+  /// **'{count, plural, =1{комментирует} other{комментируют}}'**
+  String feedInboxPostComment(int count);
 
   /// No description provided for @feedInboxPostRepost.
   ///
   /// In ru, this message translates to:
-  /// **'репост вашего поста'**
-  String get feedInboxPostRepost;
+  /// **'{count, plural, =1{репостнул(а) ваш пост} other{репостнули ваш пост}}'**
+  String feedInboxPostRepost(int count);
 
   /// No description provided for @feedInboxPostQuote.
   ///
   /// In ru, this message translates to:
-  /// **'цитата вашего поста'**
-  String get feedInboxPostQuote;
+  /// **'{count, plural, =1{процитировал(а) ваш пост} other{процитировали ваш пост}}'**
+  String feedInboxPostQuote(int count);
 
   /// No description provided for @feedInboxCommentLike.
   ///
   /// In ru, this message translates to:
-  /// **'отметка «нравится» на вашем комментарии'**
+  /// **'понравился ваш комментарий'**
   String get feedInboxCommentLike;
 
   /// No description provided for @feedInboxCommentReply.
   ///
   /// In ru, this message translates to:
-  /// **'ответ на ваш комментарий'**
-  String get feedInboxCommentReply;
+  /// **'{count, plural, =1{ответил(а) на ваш комментарий} other{ответили на ваш комментарий}}'**
+  String feedInboxCommentReply(int count);
 
   /// No description provided for @feedInboxPostModerated.
   ///
@@ -847,6 +859,12 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'не удалось загрузить комментарии'**
   String get feedCommentsLoadFailed;
+
+  /// No description provided for @feedCommentOpenFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'не удалось открыть комментарий'**
+  String get feedCommentOpenFailed;
 
   /// No description provided for @feedCommentsSort.
   ///

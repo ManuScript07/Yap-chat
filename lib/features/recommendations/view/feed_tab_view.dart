@@ -11,6 +11,7 @@ import 'package:yap_chat/ui/ui.dart';
 import 'feed_post_card.dart';
 import 'feed_post_details.dart';
 import 'feed_attention_region.dart';
+import 'feed_pagination_retry.dart';
 
 class FeedTabView extends StatefulWidget {
   const FeedTabView({
@@ -292,38 +293,14 @@ class _FeedTabViewState extends State<FeedTabView>
           EmptyChatState(message: l10n.feedLoadFailed, showImage: false),
           if (empty || state.canContinue || retryingAppend) ...[
             const SizedBox(height: 8),
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                IgnorePointer(
-                  ignoring: retryingAppend,
-                  child: ExcludeFocus(
-                    excluding: retryingAppend,
-                    child: AnimatedOpacity(
-                      opacity: retryingAppend ? 0 : 1,
-                      duration: duration,
-                      child: RetryPillButton(
-                        onPressed: timeline.retry,
-                        label: l10n.feedRetry,
-                      ),
-                    ),
-                  ),
-                ),
-                if (!empty)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: PullRefreshIndicator(
-                        key: const ValueKey('feed_footer_retry_indicator'),
-                        opacity: retryingAppend ? 1 : 0,
-                        progress: 1,
-                        spinning: retryingAppend,
-                        size: 24,
-                        strokeWidth: 3,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+            if (empty)
+              RetryPillButton(onPressed: timeline.retry, label: l10n.feedRetry)
+            else
+              FeedPaginationRetry(
+                label: l10n.feedRetry,
+                retrying: retryingAppend,
+                onPressed: timeline.retry,
+              ),
           ],
         ],
       );

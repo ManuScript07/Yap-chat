@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/profile/view/viewed_profile_navigation.dart';
@@ -16,12 +17,14 @@ class FeedInboxRow extends StatefulWidget {
   const FeedInboxRow({
     super.key,
     required this.item,
+    required this.insets,
     required this.inbox,
     required this.actions,
     required this.onOpenPost,
   });
 
   final FeedInboxItem item;
+  final EdgeInsets insets;
   final FeedInboxCubit inbox;
   final FeedActionsCubit? actions;
   final ValueChanged<FeedInboxItem> onOpenPost;
@@ -33,7 +36,27 @@ class FeedInboxRow extends StatefulWidget {
 class _FeedInboxRowState extends State<FeedInboxRow> {
   static const _avatarSize = 38.0;
   static const _avatarStride = 27.0;
+  static final _whitespace = RegExp(r'\s+');
+  final _actorTaps = <String, TapGestureRecognizer>{};
   String? _openingActor;
+
+  @override
+  void didUpdateWidget(covariant FeedInboxRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    for (final actor in oldWidget.item.actors) {
+      if (!widget.item.actors.any((current) => current.id == actor.id)) {
+        _actorTaps.remove(actor.id)?.dispose();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final tap in _actorTaps.values) {
+      tap.dispose();
+    }
+    super.dispose();
+  }
 
   String _name(BuildContext context, FeedInboxActor actor) {
     final name = actor.displayName?.trim();
@@ -108,136 +131,145 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
     final item = widget.item;
     final actors = item.actors;
     final colors = context.colorScheme;
-    final nameStyle = AppTextStyles.chatName.copyWith(color: colors.onSurface);
-    final actionStyle = context.textTheme.bodyMedium?.copyWith(
-      color: colors.onSurface,
-    );
-    final count = item.actorCount - actors.length;
     final postId = item.postId;
-    final moderation = item.kind.isModeration;
-    final canShowPhoto = item.commentPreview == null && item.thumbnail != null;
+    final message = _message(context, item);
+    final thumbnail = item.commentPreview == null ? item.thumbnail : null;
+    final body = thumbnail == null
+        ? message
+        : LayoutBuilder(
+            builder: (context, constraints) {
+              // Keep room for the text at large font scales.
+              if (constraints.maxWidth <= 185 ||
+                  MediaQuery.textScalerOf(context).scale(16) >= 23) {
+                return message;
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: message),
+                  const SizedBox(width: 8),
+                  _InboxThumbnail(
+                    key: ValueKey(thumbnail.photo.thumbnailPath),
+                    item: item,
+                    inbox: widget.inbox,
+                  ),
+                ],
+              );
+            },
+          );
+    final content = switch (actors) {
+      [final actor] => _withLeading(_avatar(context, actor), body),
+      [_, _, ...] => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: _avatarSize + _avatarStride * (actors.length - 1),
+            height: _avatarSize,
+            child: Stack(
+              children: [
+                for (var index = actors.length - 1; index >= 0; index--)
+                  PositionedDirectional(
+                    key: ValueKey(actors[index].id),
+                    start: index * _avatarStride,
+                    child: _avatar(context, actors[index]),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          body,
+        ],
+      ),
+      _ when item.kind.isModeration => _withLeading(
+        SizedBox.square(
+          dimension: _avatarSize,
+          child: Icon(Icons.shield_outlined, color: colors.onSurfaceVariant),
+        ),
+        body,
+      ),
+      _ => body,
+    };
     return InkWell(
       onTap: postId == null ? null : () => widget.onOpenPost(item),
+      highlightColor: colors.primary.withValues(alpha: .14),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (moderation)
-              SizedBox.square(
-                dimension: _avatarSize,
-                child: Icon(
-                  Icons.shield_outlined,
-                  color: colors.onSurfaceVariant,
-                ),
-              )
-            else if (actors.isNotEmpty)
-              SizedBox(
-                width: _avatarSize + _avatarStride * (actors.length - 1),
-                height: _avatarSize,
-                child: Stack(
-                  children: [
-                    for (var i = actors.length - 1; i >= 0; i--)
-                      PositionedDirectional(
-                        start: i * _avatarStride,
-                        child: _avatar(context, actors[i]),
-                      ),
-                  ],
-                ),
-              ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  // On narrow screens and with large type the preview gives
-                  // priority to the actor names and notification text.
-                  final thumbnail =
-                      canShowPhoto &&
-                      constraints.maxWidth > 185 &&
-                      MediaQuery.textScalerOf(context).scale(16) < 23;
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (actors.isNotEmpty)
-                              Wrap(
-                                spacing: 6,
-                                children: [
-                                  for (final actor in actors)
-                                    InkWell(
-                                      onTap: () => _openActor(actor),
-                                      child: Text(
-                                        _name(context, actor),
-                                        style: nameStyle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  if (count > 0)
-                                    Text(
-                                      context.l10n.feedInboxOtherActors(count),
-                                      style: actionStyle,
-                                    ),
-                                ],
-                              ),
-                            Text(
-                              _description(context, item.kind),
-                              style: actionStyle,
-                            ),
-                            if (item.commentPreview case final preview?)
-                              Text(
-                                preview,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: actionStyle?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                            FeedTimestamp(
-                              timestamp: feedRelativeTime(
-                                context,
-                                item.occurredAt,
-                              ),
-                              maxWidth:
-                                  constraints.maxWidth - (thumbnail ? 52 : 0),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (thumbnail) ...[
-                        const SizedBox(width: 8),
-                        _InboxThumbnail(
-                          key: ValueKey(item.thumbnail!.photo.thumbnailPath),
-                          item: item,
-                          inbox: widget.inbox,
-                        ),
-                      ],
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
+        padding: widget.insets.add(const EdgeInsets.symmetric(vertical: 12)),
+        child: content,
       ),
     );
   }
 
-  static String _description(BuildContext context, FeedInboxKind kind) {
+  Widget _withLeading(Widget leading, Widget body) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      leading,
+      const SizedBox(width: 8),
+      Expanded(child: body),
+    ],
+  );
+
+  Widget _message(BuildContext context, FeedInboxItem item) {
     final l10n = context.l10n;
-    return switch (kind) {
+    final colors = context.colorScheme;
+    final actors = item.actors;
+    final more = item.actorCount - actors.length;
+    final nameStyle = AppTextStyles.chatName.copyWith(
+      fontSize: 15,
+      fontWeight: FontWeight.w700,
+      height: 1.2,
+    );
+    final actionStyle = AppTextStyles.feedPostBody.copyWith(
+      fontSize: 15,
+      height: 1.2,
+      color: colors.onSurface,
+    );
+    final description = switch (item.kind) {
       FeedInboxKind.postLike => l10n.feedInboxPostLike,
-      FeedInboxKind.postComment => l10n.feedInboxPostComment,
-      FeedInboxKind.postRepost => l10n.feedInboxPostRepost,
-      FeedInboxKind.postQuote => l10n.feedInboxPostQuote,
+      FeedInboxKind.postComment => l10n.feedInboxPostComment(item.actorCount),
+      FeedInboxKind.postRepost => l10n.feedInboxPostRepost(item.actorCount),
+      FeedInboxKind.postQuote => l10n.feedInboxPostQuote(item.actorCount),
       FeedInboxKind.commentLike => l10n.feedInboxCommentLike,
-      FeedInboxKind.commentReply => l10n.feedInboxCommentReply,
+      FeedInboxKind.commentReply => l10n.feedInboxCommentReply(item.actorCount),
       FeedInboxKind.postModerated => l10n.feedInboxPostModerated,
       FeedInboxKind.commentModerated => l10n.feedInboxCommentModerated,
     };
+    final preview = item.commentPreview?.replaceAll(_whitespace, ' ').trim();
+    final time = feedRelativeTime(context, item.occurredAt);
+    return Text.rich(
+      TextSpan(
+        children: [
+          for (final (index, actor) in actors.indexed) ...[
+            if (index > 0)
+              TextSpan(
+                text: index == actors.length - 1 && more <= 0
+                    ? ' ${l10n.feedInboxAnd} '
+                    : ', ',
+              ),
+            TextSpan(
+              text: _name(context, actor),
+              style: nameStyle,
+              recognizer: _actorTaps.putIfAbsent(
+                actor.id,
+                TapGestureRecognizer.new,
+              )..onTap = () => _openActor(actor),
+            ),
+          ],
+          if (actors.isNotEmpty && more > 0)
+            TextSpan(text: ' ${l10n.feedInboxOtherActors(more)}'),
+          TextSpan(text: actors.isEmpty ? description : ' $description'),
+          if (preview != null && preview.isNotEmpty)
+            TextSpan(
+              text: ': $preview',
+              style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+          TextSpan(
+            text: ' ${time.replaceAll(' ', '\u00a0')}',
+            style: feedTimestampStyle(context),
+          ),
+        ],
+      ),
+      style: actionStyle,
+    );
   }
 }
 

@@ -70,22 +70,60 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedInboxFailed => 'не удалось загрузить уведомления';
 
   @override
-  String get feedInboxPostLike => 'отметка «нравится» на вашем посте';
+  String get feedInboxOlder => 'старые';
 
   @override
-  String get feedInboxPostComment => 'комментарий к вашему посту';
+  String get feedInboxAnd => 'и';
 
   @override
-  String get feedInboxPostRepost => 'репост вашего поста';
+  String get feedInboxPostLike => 'понравился ваш пост';
 
   @override
-  String get feedInboxPostQuote => 'цитата вашего поста';
+  String feedInboxPostComment(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'комментируют',
+      one: 'комментирует',
+    );
+    return '$_temp0';
+  }
 
   @override
-  String get feedInboxCommentLike => 'отметка «нравится» на вашем комментарии';
+  String feedInboxPostRepost(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'репостнули ваш пост',
+      one: 'репостнул(а) ваш пост',
+    );
+    return '$_temp0';
+  }
 
   @override
-  String get feedInboxCommentReply => 'ответ на ваш комментарий';
+  String feedInboxPostQuote(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'процитировали ваш пост',
+      one: 'процитировал(а) ваш пост',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get feedInboxCommentLike => 'понравился ваш комментарий';
+
+  @override
+  String feedInboxCommentReply(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ответили на ваш комментарий',
+      one: 'ответил(а) на ваш комментарий',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get feedInboxPostModerated => 'ваш пост скрыт за нарушение правил';
@@ -417,6 +455,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get feedCommentsLoadFailed => 'не удалось загрузить комментарии';
+
+  @override
+  String get feedCommentOpenFailed => 'не удалось открыть комментарий';
 
   @override
   String get feedCommentsSort => 'сортировка комментариев';

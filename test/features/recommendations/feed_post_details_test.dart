@@ -71,6 +71,7 @@ void main() {
     FeedPostDetailsPreview? preview,
     String? commentId,
     bool settle = true,
+    EdgeInsets? safePadding,
   }) async {
     await tester.pumpWidget(
       providers(
@@ -86,6 +87,13 @@ void main() {
           ),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+          builder: safePadding == null
+              ? null
+              : (context, child) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(padding: safePadding, viewPadding: safePadding),
+                  child: child!,
+                ),
           home: FeedPostDetailsPage(
             id: id,
             preview: preview,
@@ -130,12 +138,22 @@ void main() {
           next: (sessionId: 'head-cursor', position: 11),
         );
 
-        await show(tester, commentId: _targetId);
+        await show(
+          tester,
+          commentId: _targetId,
+          safePadding: size.width > size.height
+              ? const EdgeInsets.symmetric(horizontal: 32)
+              : EdgeInsets.zero,
+        );
         final target = find.text('addressed reply');
         final highlight = find.byKey(
           const ValueKey(('comment-highlight', _targetId)),
         );
         expect(target, findsOneWidget);
+        final highlightBounds = tester.getRect(highlight);
+        expect(highlightBounds.left, 0);
+        expect(highlightBounds.right, size.width);
+        expect(tester.getTopLeft(target).dx, greaterThan(highlightBounds.left));
         expect(
           tester.getTopLeft(target).dy,
           inExclusiveRange(64.0, size.height - 60),
@@ -233,7 +251,7 @@ void main() {
       );
     };
     await show(tester, commentId: _targetId);
-    expect(find.text('couldn’t load comments'), findsOneWidget);
+    expect(find.text('couldn’t open comment'), findsOneWidget);
     await tester.tap(find.text('try again'));
     await tester.pumpAndSettle();
     expect(find.text('retried target'), findsOneWidget);
@@ -241,8 +259,20 @@ void main() {
       (_postId, _targetId),
       (_postId, _targetId),
     ]);
+    expect(repository.commentQueries, [(FeedCommentSort.popular, null)]);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('a failed comments head and target share the visible retry', (
+    tester,
+  ) async {
+    repository.commentPage = (_, _) async => throw TimeoutException('offline');
+    repository.focusLookup = (_, _) async => throw TimeoutException('offline');
+    await show(tester, commentId: _targetId);
+    expect(find.text('couldn’t load comments'), findsOneWidget);
+    expect(find.text('couldn’t open comment'), findsNothing);
+    expect(find.text('try again'), findsOneWidget);
   });
 
   for (final valid in [true, false]) {

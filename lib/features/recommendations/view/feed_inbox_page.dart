@@ -12,6 +12,7 @@ import 'package:yap_chat/router/feed_post_route_navigation.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 import 'feed_inbox_row.dart';
+import 'feed_pagination_retry.dart';
 import 'feed_screen_header.dart';
 
 @RoutePage()
@@ -73,6 +74,10 @@ class _InboxContentState extends State<_InboxContent>
   ModalRoute<dynamic>? _route;
   late bool _foreground;
   bool _paintCheckScheduled = false;
+  bool _opened = false;
+  int? _olderIndex;
+  EdgeInsets? _rowInsets;
+  SliverList? _rows;
 
   FeedInboxCubit get _inbox => widget.inbox;
   bool get _canSeeList =>
@@ -88,7 +93,6 @@ class _InboxContentState extends State<_InboxContent>
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     binding.addObserver(this);
     _inbox.pruneExpired();
-    unawaited(_inbox.open());
   }
 
   @override
@@ -137,7 +141,14 @@ class _InboxContentState extends State<_InboxContent>
       if (!mounted) return;
       final visible = _canSeeList && _inbox.active;
       _inbox.reads.setListVisible(visible);
-      if (visible && _inbox.reads.needsPaintSample) _reportVisibleRows();
+      if (!visible) return;
+      if (!_opened) {
+        _opened = true;
+        // Start cache and network work after the route has painted its last
+        // transition frame. A warm list is already available in the cubit.
+        unawaited(_inbox.open());
+      }
+      if (_inbox.reads.needsPaintSample) _reportVisibleRows();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -153,7 +164,11 @@ class _InboxContentState extends State<_InboxContent>
         MediaQuery.paddingOf(context).bottom;
     final visible = <FeedInboxItem>{};
     for (var row = list.firstChild; row != null; row = list.childAfter(row)) {
-      final index = list.indexOf(row);
+      var index = list.indexOf(row);
+      if (_olderIndex case final boundary?) {
+        if (index == boundary) continue;
+        if (index > boundary) index--;
+      }
       if (index >= entries.length ||
           !row.hasSize ||
           row.size.height <= 0 ||
@@ -174,12 +189,71 @@ class _InboxContentState extends State<_InboxContent>
 
   void _onScroll(ScrollNotification notification) {
     if (_inbox.reads.needsPaintSample) _schedulePaintCheck();
-    if (notification is ScrollUpdateNotification &&
+    if (_canSeeList &&
+        notification is ScrollUpdateNotification &&
         notification.metrics.extentAfter < 220 &&
         (notification.scrollDelta ?? 0) > 0 &&
         _inbox.state.status == FeedInboxStatus.ready) {
       unawaited(_inbox.loadMore());
     }
+  }
+
+  SliverList _listFor(List<FeedInboxEntry> entries, EdgeInsets insets) {
+    if (_rows case final rows?
+        when identical(_renderedEntries, entries) && _rowInsets == insets) {
+      return rows;
+    }
+    _renderedEntries = entries;
+    _rowInsets = insets;
+    final lastUnread = entries.lastIndexWhere((entry) => entry.item.unread);
+    final olderIndex = _olderIndex =
+        lastUnread >= 0 && lastUnread < entries.length - 1
+        ? lastUnread + 1
+        : null;
+    const olderKey = ValueKey<int>(0);
+    final indices = {
+      for (final (index, entry) in entries.indexed)
+        ValueKey(entry.item.id): olderIndex != null && index >= olderIndex
+            ? index + 1
+            : index,
+      olderKey: ?olderIndex,
+    };
+    return _rows = SliverList.builder(
+      key: _list,
+      itemCount: indices.length,
+      addAutomaticKeepAlives: false,
+      findChildIndexCallback: (key) => indices[key],
+      itemBuilder: (context, index) {
+        if (index == olderIndex) {
+          return Padding(
+            key: olderKey,
+            padding: insets.add(const EdgeInsets.symmetric(vertical: 8)),
+            child: Semantics(
+              header: true,
+              child: Text(
+                context.l10n.feedInboxOlder,
+                style: context.textTheme.labelLarge?.copyWith(
+                  color: context.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          );
+        }
+        final item =
+            entries[olderIndex != null && index > olderIndex
+                    ? index - 1
+                    : index]
+                .item;
+        return FeedInboxRow(
+          key: ValueKey(item.id),
+          item: item,
+          insets: insets,
+          inbox: _inbox,
+          actions: widget.actions,
+          onOpenPost: _openPost,
+        );
+      },
+    );
   }
 
   Future<void> _openPost(FeedInboxItem item) async {
@@ -208,12 +282,7 @@ class _InboxContentState extends State<_InboxContent>
       builder: (context, state) {
         final refreshing = state.status == FeedInboxStatus.refreshing;
         final entries = state.entries;
-        _renderedEntries = entries;
-        _schedulePaintCheck();
-        final indices = {
-          for (var index = 0; index < entries.length; index++)
-            entries[index].item.id: index,
-        };
+        if (!_opened || _inbox.reads.needsPaintSample) _schedulePaintCheck();
         return PullRefresh(
           indicatorTop: header,
           refreshing: refreshing,
@@ -229,36 +298,11 @@ class _InboxContentState extends State<_InboxContent>
             slivers: [
               SliverToBoxAdapter(child: SizedBox(height: header)),
               const SliverPullRefreshGap(preserveOffscreenPosition: true),
-              SliverList(
-                key: _list,
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final item = entries[index].item;
-                    return Column(
-                      key: ValueKey(item.id),
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            safe.left + gutter,
-                            0,
-                            safe.right + gutter,
-                            0,
-                          ),
-                          child: FeedInboxRow(
-                            item: item,
-                            inbox: _inbox,
-                            actions: widget.actions,
-                            onOpenPost: _openPost,
-                          ),
-                        ),
-                        if (index < entries.length - 1)
-                          const Divider(height: 1, thickness: 1),
-                      ],
-                    );
-                  },
-                  childCount: entries.length,
-                  findChildIndexCallback: (key) =>
-                      indices[(key as ValueKey<String>).value],
+              _listFor(
+                entries,
+                EdgeInsets.only(
+                  left: safe.left + gutter,
+                  right: safe.right + gutter,
                 ),
               ),
               if (entries.isEmpty && state.cursor == null)
@@ -286,69 +330,77 @@ class _InboxContentState extends State<_InboxContent>
   Widget _footer(BuildContext context, FeedInboxState state) {
     final l10n = context.l10n;
     final empty = state.entries.isEmpty;
-    final showRetry =
-        state.status == FeedInboxStatus.refreshFailed ||
-        state.status == FeedInboxStatus.pageFailed;
-    final paging = state.status == FeedInboxStatus.paging;
-    final next = state.status == FeedInboxStatus.ready && state.cursor != null;
-    final showEmpty = empty && !next && state.status == FeedInboxStatus.ready;
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 180),
-      alignment: Alignment.topCenter,
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 160),
-        child: showRetry
-            ? Padding(
-                key: const ValueKey('retry'),
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    EmptyChatState(
-                      message: l10n.feedInboxFailed,
-                      showImage: false,
-                    ),
-                    const SizedBox(height: 8),
-                    RetryPillButton(
-                      label: l10n.feedRetry,
-                      onPressed: state.status == FeedInboxStatus.pageFailed
-                          ? () => _inbox.loadMore(
-                              offlineFeedback:
-                                  PullRefresh.minimumFeedbackDuration,
-                            )
-                          : () => _inbox.refresh(
-                              offlineFeedback:
-                                  PullRefresh.minimumFeedbackDuration,
-                            ),
-                    ),
-                  ],
+    final status = state.status;
+    final refreshing = status == FeedInboxStatus.refreshing;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    final content = switch (status) {
+      FeedInboxStatus.pageFailed ||
+      FeedInboxStatus.retryingPage ||
+      FeedInboxStatus.refreshFailed => Padding(
+        key: const ValueKey('inbox_retry'),
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            EmptyChatState(message: l10n.feedInboxFailed, showImage: false),
+            const SizedBox(height: 8),
+            if (status == FeedInboxStatus.refreshFailed)
+              RetryPillButton(
+                label: l10n.feedRetry,
+                onPressed: () => _inbox.refresh(
+                  offlineFeedback: PullRefresh.minimumFeedbackDuration,
                 ),
               )
-            : paging || next
-            ? SizedBox(
-                key: ValueKey(paging),
-                height: 56,
-                child: Center(
-                  child: paging
-                      ? const PullRefreshIndicator(
-                          opacity: 1,
-                          progress: 1,
-                          spinning: true,
-                          size: 24,
-                        )
-                      : TextButton(
-                          onPressed: _inbox.loadMore,
-                          child: Text(l10n.feedLoadMore),
-                        ),
+            else
+              FeedPaginationRetry(
+                label: l10n.feedRetry,
+                retrying: status == FeedInboxStatus.retryingPage,
+                onPressed: () => _inbox.loadMore(
+                  offlineFeedback: PullRefresh.minimumFeedbackDuration,
                 ),
-              )
-            : showEmpty
-            ? EmptyChatState(
-                key: const ValueKey('empty'),
-                message: l10n.feedInboxEmpty,
-                showImage: false,
-              )
-            : const SizedBox.shrink(),
+              ),
+          ],
+        ),
+      ),
+      FeedInboxStatus.paging => const SizedBox(
+        key: ValueKey('inbox_paging'),
+        height: 56,
+        child: Center(
+          child: PullRefreshIndicator(
+            opacity: 1,
+            progress: 1,
+            spinning: true,
+            size: 24,
+            strokeWidth: 3,
+          ),
+        ),
+      ),
+      FeedInboxStatus.ready ||
+      FeedInboxStatus.refreshingCached when state.cursor != null => SizedBox(
+        key: const ValueKey('inbox_load_more'),
+        height: 56,
+        child: Center(
+          child: TextButton(
+            onPressed: status == FeedInboxStatus.ready ? _inbox.loadMore : null,
+            child: Text(l10n.feedLoadMore),
+          ),
+        ),
+      ),
+      FeedInboxStatus.ready when empty => EmptyChatState(
+        key: const ValueKey('inbox_empty'),
+        message: l10n.feedInboxEmpty,
+        showImage: false,
+      ),
+      _ => const SizedBox.shrink(key: ValueKey('inbox_idle')),
+    };
+    return IgnorePointer(
+      ignoring: refreshing || status == FeedInboxStatus.paging,
+      child: AnimatedStatusSwitcher(
+        duration: duration,
+        scaleTransition: false,
+        child: content,
       ),
     );
   }

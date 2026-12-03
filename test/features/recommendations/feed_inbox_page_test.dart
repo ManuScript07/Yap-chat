@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/features/recommendations/view/feed_inbox_page.dart';
+import 'package:yap_chat/features/recommendations/view/feed_inbox_row.dart';
 import 'package:yap_chat/features/recommendations/view/recommendations_page.dart';
 import 'package:yap_chat/l10n/app_localizations.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
@@ -113,21 +117,63 @@ void main() {
       expect(buttonRect.size, const Size(42, 42));
       expect(find.text('2'), findsOneWidget);
       await tester.tap(inboxButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(repository.listCalls, 0);
       await tester.pumpAndSettle();
-      expect(find.text('liked your comment'), findsOneWidget);
-      expect(find.text('and 2 more'), findsOneWidget);
+      final notice = find.textContaining(
+        'anna, dmitry with a very long name, eva and 2 more liked your comment',
+        findRichText: true,
+      );
+      expect(notice, findsOneWidget);
       expect(
-        find.text('your comment was hidden for breaking the rules'),
+        find.textContaining(
+          'your comment was hidden for breaking the rules',
+          findRichText: true,
+        ),
         findsOneWidget,
       );
+      final row = find.ancestor(
+        of: notice,
+        matching: find.byType(FeedInboxRow),
+      );
+      expect(tester.getRect(row).left, 0);
+      expect(tester.getRect(row).right, size.width);
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.text('anna'));
+      final paragraph = tester.renderObject<RenderParagraph>(notice);
+      expect(paragraph.text.toPlainText(), isNot(contains('·')));
+      final avatars = find.descendant(
+        of: row,
+        matching: find.byType(UserAvatar),
+      );
+      expect(avatars, findsNWidgets(3));
+      final avatarRects = [
+        for (final avatar in avatars.evaluate())
+          tester.getRect(find.byWidget(avatar.widget)),
+      ]..sort((a, b) => a.left.compareTo(b.left));
+      final messageRect = tester.getRect(notice);
+      expect(messageRect.left, avatarRects.first.left);
+      expect(messageRect.width, size.width - 2 * messageRect.left);
+      expect(messageRect.top, greaterThan(avatarRects.first.bottom));
+      expect(avatarRects.last.right - avatarRects.first.left, 92);
+
+      Offset textPoint(int start, int end) => paragraph.localToGlobal(
+        paragraph
+            .getBoxesForSelection(
+              TextSelection(baseOffset: start, extentOffset: end),
+            )
+            .first
+            .toRect()
+            .center,
+      );
+      await tester.tapAt(textPoint(0, 4));
       await tester.pumpAndSettle();
       expect(find.text('profile author-1'), findsOneWidget);
       router.innerRouterOf<StackRouter>(AuthGateRoute.name)!.pop();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('liked your comment'));
+      final rowBounds = tester.getRect(row);
+      await tester.tapAt(Offset(rowBounds.left + 2, rowBounds.center.dy));
       await tester.pumpAndSettle();
       expect(find.text('publication'), findsOneWidget);
       expect(find.text(_commentId), findsOneWidget);
@@ -140,11 +186,21 @@ void main() {
       stack.pop();
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('tail user'),
+        find.text('older'),
         140,
         scrollable: find.byType(Scrollable).last,
       );
       await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.text('older')).dy,
+        greaterThan(
+          tester
+              .getBottomLeft(
+                find.textContaining('tail user', findRichText: true),
+              )
+              .dy,
+        ),
+      );
       expect(repository.receipts, ['page-receipt']);
       stack.pop();
       await tester.pumpAndSettle();
@@ -155,12 +211,90 @@ void main() {
       scope.dispose();
     });
   }
+
+  testWidgets(
+    'page retry stays in the same slot and does not reload the head',
+    (tester) async {
+      final accounts = AccountSessionController(initialUserId: 'viewer');
+      final repository = _Feed(paginated: true);
+      var online = true;
+      final scope = FeedAccountScope(
+        accounts,
+        repository,
+        networkAvailable: () => online,
+      );
+      addTearDown(scope.dispose);
+      await tester.pumpWidget(
+        MultiRepositoryProvider(
+          providers: [
+            RepositoryProvider<AccountSessionController>.value(value: accounts),
+            RepositoryProvider<FeedAccountScope>.value(value: scope),
+          ],
+          child: const MaterialApp(
+            locale: Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: FeedInboxScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final inbox = scope.inboxFor(accounts.capture())!;
+      expect(inbox.state.cursor, 'older-cursor');
+      final pendingPage = Completer<FeedInboxPage>();
+      repository.pendingPage = pendingPage.future;
+      final append = inbox.loadMore();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      final normalProgress = find.descendant(
+        of: find.byKey(const ValueKey('inbox_paging')),
+        matching: find.byType(PullRefreshIndicator),
+      );
+      expect(
+        tester.widget<PullRefreshIndicator>(normalProgress).spinning,
+        true,
+      );
+      pendingPage.completeError(TimeoutException('test pagination timeout'));
+      await append;
+      repository.pendingPage = null;
+      online = false;
+      expect(inbox.state.status, FeedInboxStatus.pageFailed);
+      await tester.pumpAndSettle();
+      final retry = find.text('try again');
+      expect(retry, findsOneWidget);
+      final buttonCenter = tester.getCenter(retry, warnIfMissed: true);
+      final indicator = find.byKey(
+        const ValueKey('feed_footer_retry_indicator'),
+      );
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(tester.widget<PullRefreshIndicator>(indicator).opacity, 1);
+      expect(tester.getCenter(indicator), buttonCenter);
+      expect(repository.cursors, [null, 'older-cursor']);
+      await tester.pumpAndSettle();
+      online = true;
+      await tester.tap(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(repository.cursors, [null, 'older-cursor', 'older-cursor']);
+      expect(inbox.state.entries.first.item.id, 'group');
+      expect(inbox.state.entries.last.item.id, 'continued');
+      await tester.pumpWidget(const SizedBox.shrink());
+      scope.dispose();
+    },
+  );
 }
 
 class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
+  _Feed({this.paginated = false});
+
+  final bool paginated;
+  Future<FeedInboxPage>? pendingPage;
   int listCalls = 0;
   int summaryCalls = 0;
   final receipts = <String>[];
+  final cursors = <String?>[];
 
   @override
   Future<FeedPageResult> fetch(
@@ -176,48 +310,65 @@ class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
     int limit = 20,
   }) async {
     listCalls++;
+    cursors.add(cursor);
+    if (pendingPage case final pending? when cursor != null) return pending;
     return FeedInboxPage.fromJson({
       'items': [
-        {
-          'kind': 'comment_like',
-          'id': 'group',
-          'post_id': 'publication',
-          'comment_id': _commentId,
-          'occurred_at': DateTime.now().toIso8601String(),
-          'unread': true,
-          'actor_count': 4,
-          'actors': [
-            {'id': 'author-1', 'display_name': 'anna'},
-            {'id': 'author-2', 'display_name': 'dmitry with a very long name'},
-          ],
-        },
-        {
-          'kind': 'comment_moderated',
-          'id': 'moderation',
-          'decision_id': 'decision',
-          'occurred_at': DateTime.now().toIso8601String(),
-          'unread': false,
-        },
-        for (var index = 0; index < 9; index++)
+        if (cursor != null)
+          _like('continued', 'continued user')
+        else ...[
           {
-            'kind': 'post_like',
-            'id': 'more-$index',
-            'post_id': 'publication-$index',
+            'kind': 'comment_like',
+            'id': 'group',
+            'post_id': 'publication',
+            'comment_id': _commentId,
             'occurred_at': DateTime.now().toIso8601String(),
-            'unread': index == 8,
-            'actor_count': 1,
+            'unread': true,
+            'actor_count': 5,
             'actors': [
+              {'id': 'author-1', 'display_name': 'anna'},
               {
-                'id': 'author-$index',
-                'display_name': index == 8 ? 'tail user' : 'another user',
+                'id': 'author-2',
+                'display_name': 'dmitry with a very long name',
               },
+              {'id': 'author-3', 'display_name': 'eva'},
             ],
           },
+          {
+            'kind': 'comment_moderated',
+            'id': 'moderation',
+            'decision_id': 'decision',
+            'occurred_at': DateTime.now().toIso8601String(),
+            'unread': false,
+          },
+          for (var index = 0; index < (paginated ? 1 : 10); index++)
+            _like(
+              'more-$index',
+              index == 8 ? 'tail user' : 'another user',
+              unread: index == 8,
+            ),
+        ],
       ],
-      'read_receipt': 'page-receipt',
-      'page_unread_count': 2,
+      'page_unread_count': cursor == null ? 2 : 0,
+      if (cursor == null) ...{
+        'read_receipt': 'page-receipt',
+        if (paginated) 'next_cursor': 'older-cursor',
+      },
     });
   }
+
+  Map<String, Object> _like(String id, String author, {bool unread = false}) =>
+      {
+        'kind': 'post_like',
+        'id': id,
+        'post_id': 'publication-$id',
+        'occurred_at': DateTime.now().toIso8601String(),
+        'unread': unread,
+        'actor_count': 1,
+        'actors': [
+          {'id': 'author-$id', 'display_name': author},
+        ],
+      };
 
   @override
   Future<FeedInboxUnreadPage> getInboxUnread(

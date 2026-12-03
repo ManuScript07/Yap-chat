@@ -485,7 +485,7 @@ class FeedTimestamp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = _metadataStyle(context).copyWith(fontWeight: FontWeight.w600);
+    final style = feedTimestampStyle(context);
     final scaler = MediaQuery.textScalerOf(context);
     final effectiveStyle = DefaultTextStyle.of(context).style.merge(style);
     final painter = TextPainter(
@@ -874,6 +874,9 @@ Uri _postLink(FeedPost post) => FeedPostLink.create(post.id);
 
 TextStyle _metadataStyle(BuildContext context) => AppTextStyles.metadata
     .copyWith(color: context.colorScheme.onSurfaceVariant, fontSize: 12);
+
+TextStyle feedTimestampStyle(BuildContext context) =>
+    _metadataStyle(context).copyWith(fontWeight: FontWeight.w600);
 
 String feedRelativeTime(BuildContext context, DateTime createdAt) {
   final elapsed = DateTime.now().difference(createdAt);

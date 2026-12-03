@@ -68,22 +68,56 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedInboxFailed => 'couldn’t load notifications';
 
   @override
+  String get feedInboxOlder => 'older';
+
+  @override
+  String get feedInboxAnd => 'and';
+
+  @override
   String get feedInboxPostLike => 'liked your post';
 
   @override
-  String get feedInboxPostComment => 'commented on your post';
+  String feedInboxPostComment(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'commented',
+    );
+    return '$_temp0';
+  }
 
   @override
-  String get feedInboxPostRepost => 'reposted your post';
+  String feedInboxPostRepost(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'reposted your post',
+    );
+    return '$_temp0';
+  }
 
   @override
-  String get feedInboxPostQuote => 'quoted your post';
+  String feedInboxPostQuote(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'quoted your post',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get feedInboxCommentLike => 'liked your comment';
 
   @override
-  String get feedInboxCommentReply => 'replied to your comment';
+  String feedInboxCommentReply(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'replied to your comment',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get feedInboxPostModerated =>
@@ -412,6 +446,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get feedCommentsLoadFailed => 'couldn’t load comments';
+
+  @override
+  String get feedCommentOpenFailed => 'couldn’t open comment';
 
   @override
   String get feedCommentsSort => 'comment order';

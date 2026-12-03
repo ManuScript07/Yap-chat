@@ -300,6 +300,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
                   child: row,
                   builder: (context, highlighted, child) => AnimatedContainer(
                     key: ValueKey(('comment-highlight', comment.id)),
+                    width: double.infinity,
                     duration: MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
                         : const Duration(milliseconds: 280),
@@ -504,9 +505,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
                   state: state,
                   refreshing: widget.refreshing,
                   postFailed: widget.postFailed,
-                  onRequest:
-                      state.failed &&
-                          (!comments.canReadPages || comments.needsHeadRetry)
+                  onRequest: state.failed && comments.retryNeedsPublication
                       ? widget.onRetryPublication
                       : comments.next,
                 ),

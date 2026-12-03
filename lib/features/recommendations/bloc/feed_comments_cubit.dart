@@ -124,6 +124,8 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   bool get canSubmit => _active && (_ready || _cachedPostWritable);
   bool get needsHeadRetry =>
       _root.failed && (!_root.started || _root.failedRefresh);
+  bool get retryNeedsPublication => !canReadPages || needsHeadRetry;
+  bool get headRequestInProgress => _root.loading;
   bool get needsAutomaticRefresh =>
       !_root.started || _root.expiresAt?.isAfter(DateTime.now()) == false;
   bool get _active => canDisplay && !isClosed && actions.canShow(_post);

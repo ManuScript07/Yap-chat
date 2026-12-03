@@ -137,6 +137,26 @@ void main() {
     expect(repository.cursors, isEmpty);
   });
 
+  test(
+    'reopening refreshes a warm list without showing a refresh gap',
+    () async {
+      repository.respond = (_) async => _page(['cached'], next: 'older');
+      final inbox = cubit();
+      await inbox.open();
+      final cached = inbox.state.entries;
+      final pending = Completer<FeedInboxPage>();
+      repository.respond = (_) => pending.future;
+      final reopening = inbox.open();
+      expect(inbox.state.status, FeedInboxStatus.refreshingCached);
+      expect(identical(inbox.state.entries, cached), isTrue);
+      expect(identical(inbox.refresh(), reopening), isTrue);
+      pending.complete(_page(['fresh']));
+      await reopening;
+      expect(repository.cursors, [null, null]);
+      expect(ids(inbox), ['fresh']);
+    },
+  );
+
   test('offline snapshot keeps valid pages, strips signed URLs and skips blocked actors', () async {
     repository.respond = (cursor) async => cursor == null
         ? _page(['old'], next: 'next')

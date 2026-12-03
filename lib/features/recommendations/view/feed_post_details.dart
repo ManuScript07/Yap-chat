@@ -407,6 +407,7 @@ class _PublicationState extends State<_Publication> {
       _scheduleCommentFocus();
     }
     if (oldWidget.actions != widget.actions) _listenForDeletedReplies();
+    if (oldWidget.refreshing && !widget.refreshing) _scheduleCommentFocus();
   }
 
   void _listenForDeletedReplies() {
@@ -479,20 +480,31 @@ class _PublicationState extends State<_Publication> {
     if (status == FeedCommentFocusStatus.unavailable ||
         status == FeedCommentFocusStatus.failed) {
       if (_reportedFocusFailure == status) return;
-      _reportedFocusFailure = status;
       final retry = status == FeedCommentFocusStatus.failed;
+      if (retry && (comments.headRequestInProgress || widget.refreshing)) {
+        return;
+      }
+      _reportedFocusFailure = status;
+      if (retry &&
+          (widget.failed || state.failed && comments.retryNeedsPublication)) {
+        return;
+      }
       final l10n = context.l10n;
       showAppSnackBar(
         context,
         message: retry
-            ? l10n.feedCommentsLoadFailed
+            ? l10n.feedCommentOpenFailed
             : l10n.feedCommentUnavailable,
         type: SnackBarType.error,
         actionLabel: retry ? l10n.feedRetry : null,
         onActionPressed: retry
             ? () {
                 _reportedFocusFailure = null;
-                widget.onRetry();
+                if (comments.canMutate) {
+                  unawaited(comments.resolveFocus());
+                } else {
+                  widget.onRetry();
+                }
               }
             : null,
       );
@@ -857,7 +869,9 @@ class _PublicationState extends State<_Publication> {
             bloc: comments,
             listenWhen: (previous, current) =>
                 previous.focusStatus != current.focusStatus ||
-                previous.focusedId != current.focusedId,
+                previous.focusedId != current.focusedId ||
+                current.focusStatus == FeedCommentFocusStatus.failed &&
+                    _reportedFocusFailure != FeedCommentFocusStatus.failed,
             listener: (_, state) {
               if (state.focusedId == null) {
                 _highlightTimer?.cancel();

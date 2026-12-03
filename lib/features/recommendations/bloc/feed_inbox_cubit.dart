@@ -11,9 +11,11 @@ import 'feed_inbox_read_cubit.dart';
 enum FeedInboxStatus {
   initial,
   refreshing,
+  refreshingCached,
   ready,
   refreshFailed,
   paging,
+  retryingPage,
   pageFailed,
 }
 
@@ -97,16 +99,22 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
         // Local cache problems leave the online path available.
       }
     }
-    if (active) await _refresh();
+    if (active) await _refresh(inBackground: true);
   }
 
   Future<void> refresh({Duration offlineFeedback = Duration.zero}) =>
       _opening ?? _refresh(offlineFeedback: offlineFeedback);
 
-  Future<void> _refresh({Duration offlineFeedback = Duration.zero}) {
+  Future<void> _refresh({
+    Duration offlineFeedback = Duration.zero,
+    bool inBackground = false,
+  }) {
     if (!active) return Future.value();
-    return _refreshing ??= _fetch(offlineFeedback: offlineFeedback)
-        .whenComplete(() {
+    return _refreshing ??=
+        _fetch(
+          feedbackDuration: offlineFeedback,
+          inBackground: inBackground,
+        ).whenComplete(() {
           _refreshing = null;
           reads.pump();
         });
@@ -115,7 +123,7 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
   Future<void> loadMore({Duration offlineFeedback = Duration.zero}) {
     final cursor = state.cursor;
     if (!active || _refreshing != null || cursor == null) return Future.value();
-    return _paging ??= _fetch(cursor: cursor, offlineFeedback: offlineFeedback)
+    return _paging ??= _fetch(cursor: cursor, feedbackDuration: offlineFeedback)
         .whenComplete(() {
           _paging = null;
           reads.pump();
@@ -124,16 +132,26 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
 
   Future<void> _fetch({
     String? cursor,
-    required Duration offlineFeedback,
+    required Duration feedbackDuration,
+    bool inBackground = false,
   }) async {
     final head = cursor == null;
     final revision = head ? ++_revision : _revision;
     final started = _clock();
-    final loading = head ? FeedInboxStatus.refreshing : FeedInboxStatus.paging;
+    final loading = head
+        ? (inBackground && state.entries.isNotEmpty
+              ? FeedInboxStatus.refreshingCached
+              : FeedInboxStatus.refreshing)
+        : (state.status == FeedInboxStatus.pageFailed
+              ? FeedInboxStatus.retryingPage
+              : FeedInboxStatus.paging);
+    final feedback = feedbackDuration > Duration.zero
+        ? Future<void>.delayed(feedbackDuration)
+        : null;
     if (networkAvailable?.call() == false) {
-      if (offlineFeedback > Duration.zero) {
+      if (feedback != null) {
         _show(state.entries, loading, state.cursor);
-        await Future<void>.delayed(offlineFeedback);
+        await feedback;
         if (!_accept(revision)) return;
       }
       _show(
@@ -150,6 +168,7 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     _show(state.entries, loading, state.cursor);
     try {
       final page = await repository.getInbox(account, cursor: cursor);
+      if (feedback != null) await feedback;
       if (!_accept(revision)) return;
       final entries = <String, FeedInboxEntry>{
         if (!head)
@@ -169,15 +188,20 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
       await _persist(revision);
     } on PostgrestException catch (error) {
       if (!_accept(revision)) return;
-      if (!head && error.code == 'PT410') {
-        await refresh();
-      } else if (const {'42501', 'PT401', 'PT403'}.contains(error.code)) {
+      if (const {'42501', 'PT401', 'PT403'}.contains(error.code)) {
         invalidate((item) => true);
         _fail(true);
+        return;
+      }
+      if (feedback != null) await feedback;
+      if (!_accept(revision)) return;
+      if (!head && error.code == 'PT410') {
+        await refresh();
       } else {
         _fail(head);
       }
     } catch (_) {
+      if (feedback != null) await feedback;
       if (_accept(revision)) _fail(head);
     }
   }
@@ -221,8 +245,13 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     FeedInboxStatus status,
     String? cursor,
   ) {
-    _expiry?.cancel();
     final now = _clock();
+    if (identical(entries, state.entries) &&
+        state.entries.every((entry) => entry.expiresAt.isAfter(now))) {
+      emit((entries: state.entries, status: status, cursor: cursor));
+      return;
+    }
+    _expiry?.cancel();
     DateTime? earliest;
     final valid = <FeedInboxEntry>[];
     for (final entry in entries) {
