@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/features/recommendations/view/feed_inbox_page.dart';
 import 'package:yap_chat/features/recommendations/view/feed_inbox_row.dart';
+import 'package:yap_chat/features/recommendations/view/feed_screen_header.dart';
 import 'package:yap_chat/features/recommendations/view/recommendations_page.dart';
 import 'package:yap_chat/l10n/app_localizations.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
@@ -313,6 +315,119 @@ void main() {
       scope.dispose();
     },
   );
+
+  testWidgets('cursor recovery keeps the nearest surviving row in place', (
+    tester,
+  ) async {
+    const size = Size(380, 420);
+    await tester.binding.setSurfaceSize(size);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final accounts = AccountSessionController(initialUserId: 'viewer');
+    final repository = _Feed();
+    final scope = FeedAccountScope(accounts, repository);
+    addTearDown(scope.dispose);
+    final original = List.generate(40, (index) => 'row-$index');
+    final expired = Completer<FeedInboxPage>();
+    final freshHead = Completer<FeedInboxPage>();
+    List<String>? freshIds;
+    FeedInboxPage freshPage(int index) {
+      final ids = freshIds!;
+      return repository.pageOf(
+        ids.skip(index * 20).take(20),
+        next: (index + 1) * 20 < ids.length ? 'fresh-${index + 1}' : null,
+      );
+    }
+
+    repository.respond = (cursor) async => switch (cursor) {
+      null when freshIds == null => repository.pageOf(
+        original.take(20),
+        next: 'second',
+      ),
+      null => freshHead.future,
+      'second' => repository.pageOf(original.skip(20), next: 'expired'),
+      'expired' => expired.future,
+      _ => freshPage(int.parse(cursor.substring('fresh-'.length))),
+    };
+    await tester.pumpWidget(
+      MultiRepositoryProvider(
+        providers: [
+          RepositoryProvider<AccountSessionController>.value(value: accounts),
+          RepositoryProvider<FeedAccountScope>.value(value: scope),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: FeedInboxScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final inbox = scope.inboxFor(accounts.capture())!;
+    await inbox.loadMore();
+    await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable))
+        .position;
+    position.jumpTo(position.maxScrollExtent - 100);
+    await tester.pump();
+    expect(repository.cursors, [null, 'second', 'expired']);
+    final top = FeedScreenHeader.extentOf(
+      tester.element(find.byType(FeedInboxScreen)),
+    );
+    Finder row(String id) => find.byKey(ValueKey(id));
+    final viewport = Rect.fromLTRB(0, top, size.width, size.height);
+    final visible = original
+        .where(
+          (id) =>
+              row(id).evaluate().isNotEmpty &&
+              tester.getRect(row(id)).overlaps(viewport),
+        )
+        .take(2)
+        .toList();
+    expect(visible, hasLength(2));
+    final [removed, retained] = visible;
+    final originalPosition = tester.getTopLeft(row(retained));
+    freshIds = [
+      ...List.generate(6, (index) => 'new-$index'),
+      ...original.where((id) => id != removed),
+      ...List.generate(8, (index) => 'older-$index'),
+    ];
+    expired.completeError(
+      const PostgrestException(message: 'expired', code: 'PT410'),
+    );
+    await tester.pump();
+    expect(repository.cursors, [null, 'second', 'expired', null]);
+    expect(tester.getTopLeft(row(retained)), originalPosition);
+
+    freshHead.complete(freshPage(0));
+    await tester.pump();
+    expect(row(removed), findsNothing);
+    expect(
+      tester.getTopLeft(row(retained)).dy,
+      closeTo(originalPosition.dy, 0.5),
+    );
+    await tester.pumpAndSettle();
+    expect(row(removed), findsNothing);
+    expect(
+      tester.getTopLeft(row(retained)).dy,
+      closeTo(originalPosition.dy, 0.5),
+    );
+    final visibleRows =
+        ((size.height - originalPosition.dy) / FeedInboxRow.minimumHeight)
+            .ceil();
+    final lastRequiredIndex = freshIds.indexOf(retained) + visibleRows - 1;
+    expect(repository.cursors, [
+      null,
+      'second',
+      'expired',
+      null,
+      for (var index = 1; index <= lastRequiredIndex ~/ 20; index++)
+        'fresh-$index',
+    ]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    scope.dispose();
+  });
 }
 
 class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
@@ -321,6 +436,7 @@ class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
   final bool paginated;
   final int visibleActors;
   Future<FeedInboxPage>? pendingPage;
+  Future<FeedInboxPage> Function(String?)? respond;
   int listCalls = 0;
   int summaryCalls = 0;
   final receipts = <String>[];
@@ -341,6 +457,7 @@ class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
   }) async {
     listCalls++;
     cursors.add(cursor);
+    if (respond case final fetch?) return fetch(cursor);
     if (pendingPage case final pending? when cursor != null) return pending;
     return FeedInboxPage.fromJson({
       'items': [
@@ -400,6 +517,13 @@ class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
           {'id': 'author-$id', 'display_name': author},
         ],
       };
+
+  FeedInboxPage pageOf(Iterable<String> ids, {String? next}) =>
+      FeedInboxPage.fromJson({
+        'items': [for (final id in ids) _like(id, id)],
+        'next_cursor': next,
+        'page_unread_count': 0,
+      });
 
   @override
   Future<FeedInboxUnreadPage> getInboxUnread(

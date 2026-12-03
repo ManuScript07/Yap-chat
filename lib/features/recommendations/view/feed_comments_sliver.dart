@@ -15,6 +15,7 @@ import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 import 'package:yap_chat/ui/ui.dart';
 
+import 'feed_anchored_sliver_list.dart';
 import 'feed_post_controls.dart';
 import 'feed_comment_motion.dart';
 import 'feed_comment_delivery_status.dart';
@@ -188,7 +189,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
     ];
   }
 
-  FeedCommentScrollAnchor? _updateRows(
+  FeedScrollAnchor? _updateRows(
     List<_CommentListItem> rows,
     Map<Key, int> positions,
     FeedCommentsState state,
@@ -197,7 +198,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
     final changed =
         rows.length != _rows.length ||
         rows.indexed.any((item) => item.$2.key != _rows[item.$1].key);
-    FeedCommentScrollAnchor? anchor;
+    FeedScrollAnchor? anchor;
     if (sameSort && changed) {
       final viewport = widget.viewport();
       if (viewport != null) {
@@ -473,7 +474,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
                 ),
               ),
             ),
-            FeedCommentList(
+            FeedAnchoredSliverList(
               key: _list,
               anchor: anchor,
               delegate: SliverChildBuilderDelegate(

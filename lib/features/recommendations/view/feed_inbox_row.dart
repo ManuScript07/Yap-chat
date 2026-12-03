@@ -23,6 +23,10 @@ class FeedInboxRow extends StatefulWidget {
     required this.onOpenPost,
   });
 
+  static const _avatarSize = 38.0;
+  static const _verticalPadding = 12.0;
+  static const minimumHeight = _avatarSize + _verticalPadding * 2;
+
   final FeedInboxItem item;
   final EdgeInsets insets;
   final FeedInboxCubit inbox;
@@ -34,7 +38,6 @@ class FeedInboxRow extends StatefulWidget {
 }
 
 class _FeedInboxRowState extends State<FeedInboxRow> {
-  static const _avatarSize = 38.0;
   static final _whitespace = RegExp(r'\s+');
   final _actorTaps = <String, TapGestureRecognizer>{};
   String? _openingActor;
@@ -98,7 +101,7 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
   Widget _avatar(
     BuildContext context,
     FeedInboxActor actor, {
-    double size = _avatarSize,
+    double size = FeedInboxRow._avatarSize,
   }) {
     final source = widget.inbox.repository;
     final path = actor.avatarPath;
@@ -132,13 +135,13 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
   Widget _avatarGroup(BuildContext context, List<FeedInboxActor> actors) {
     final count = actors.length.clamp(2, 3);
     final size = count == 2 ? 29.0 : 24.0;
-    final step = (_avatarSize - size) / (count - 1);
+    final step = (FeedInboxRow._avatarSize - size) / (count - 1);
     final border = BoxDecoration(
       borderRadius: BorderRadius.circular(size * AvatarGeometry.cornerFraction),
       border: Border.all(color: context.scaffoldBackgroundColor),
     );
     return SizedBox.square(
-      dimension: _avatarSize,
+      dimension: FeedInboxRow._avatarSize,
       child: Stack(
         children: [
           for (var index = count - 1; index >= 0; index--)
@@ -193,7 +196,7 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
       [_, _, ...] => _withLeading(_avatarGroup(context, actors), body),
       _ when item.kind.isModeration => _withLeading(
         SizedBox.square(
-          dimension: _avatarSize,
+          dimension: FeedInboxRow._avatarSize,
           child: Icon(Icons.shield_outlined, color: colors.onSurfaceVariant),
         ),
         body,
@@ -203,9 +206,16 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
     return InkWell(
       onTap: postId == null ? null : () => widget.onOpenPost(item),
       highlightColor: colors.primary.withValues(alpha: .14),
-      child: Padding(
-        padding: widget.insets.add(const EdgeInsets.symmetric(vertical: 12)),
-        child: content,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minHeight: FeedInboxRow.minimumHeight,
+        ),
+        child: Padding(
+          padding: widget.insets.add(
+            const EdgeInsets.symmetric(vertical: FeedInboxRow._verticalPadding),
+          ),
+          child: content,
+        ),
       ),
     );
   }

@@ -11,9 +11,18 @@ import 'package:yap_chat/repositories/feed/feed.dart';
 import 'package:yap_chat/router/feed_post_route_navigation.dart';
 import 'package:yap_chat/ui/ui.dart';
 
+import 'feed_anchored_sliver_list.dart';
 import 'feed_inbox_row.dart';
 import 'feed_pagination_retry.dart';
 import 'feed_screen_header.dart';
+
+typedef _VisibleInboxRow = ({
+  FeedInboxItem item,
+  double offset,
+  double height,
+  double visibleHeight,
+  double remainingExtent,
+});
 
 @RoutePage()
 class FeedInboxScreen extends StatelessWidget {
@@ -75,6 +84,7 @@ class _InboxContentState extends State<_InboxContent>
   late bool _foreground;
   bool _paintCheckScheduled = false;
   bool _opened = false;
+  int _renderedRecoveryRevision = 0;
   int? _olderIndex;
   EdgeInsets? _rowInsets;
   SliverList? _rows;
@@ -154,38 +164,61 @@ class _InboxContentState extends State<_InboxContent>
   }
 
   void _reportVisibleRows() {
-    final entries = _renderedEntries;
-    if (!identical(entries, _inbox.state.entries)) return;
+    if (!identical(_renderedEntries, _inbox.state.entries)) return;
+    final visible = <FeedInboxItem>{
+      for (final row in _visibleRows())
+        if (row.item.unread && row.visibleHeight >= row.height.clamp(0.0, 48.0))
+          row.item,
+    };
+    if (visible.isNotEmpty) _inbox.reads.reportPainted(visible);
+  }
+
+  Iterable<_VisibleInboxRow> _visibleRows() sync* {
     final list = _list.currentContext?.findRenderObject();
     if (list is! RenderSliverMultiBoxAdaptor || !list.attached) return;
     final top = FeedScreenHeader.extentOf(context);
     final bottom =
         MediaQuery.sizeOf(context).height -
         MediaQuery.paddingOf(context).bottom;
-    final visible = <FeedInboxItem>{};
+    if (bottom <= top) return;
     for (var row = list.firstChild; row != null; row = list.childAfter(row)) {
       var index = list.indexOf(row);
       if (_olderIndex case final boundary?) {
         if (index == boundary) continue;
         if (index > boundary) index--;
       }
-      if (index >= entries.length ||
-          !row.hasSize ||
-          row.size.height <= 0 ||
-          !entries[index].item.unread) {
+      final offset = list.childScrollOffset(row);
+      if (index >= _renderedEntries.length || !row.hasSize || offset == null) {
         continue;
       }
       final start = row.localToGlobal(Offset.zero).dy;
       final height = row.size.height;
-      final required = height.clamp(0.0, 48.0);
-      if (start + height >= top + required &&
-          start <= bottom - required &&
-          bottom - top >= required) {
-        visible.add(entries[index].item);
+      if (start < bottom && start + height > top && height > 0) {
+        final visibleHeight =
+            height -
+            (top - start).clamp(0, height) -
+            (start + height - bottom).clamp(0, height);
+        yield (
+          item: _renderedEntries[index].item,
+          offset: offset - list.constraints.scrollOffset,
+          height: height,
+          visibleHeight: visibleHeight,
+          remainingExtent: bottom - start,
+        );
       }
     }
-    if (visible.isNotEmpty) _inbox.reads.reportPainted(visible);
   }
+
+  Future<void> _loadMore({Duration offlineFeedback = Duration.zero}) =>
+      _inbox.loadMore(
+        offlineFeedback: offlineFeedback,
+        viewportRows: () => {
+          if (mounted && _canSeeList)
+            for (final row in _visibleRows())
+              row.item.id: (row.remainingExtent / FeedInboxRow.minimumHeight)
+                  .ceil(),
+        },
+      );
 
   void _onScroll(ScrollNotification notification) {
     if (_inbox.reads.needsPaintSample) _schedulePaintCheck();
@@ -194,20 +227,18 @@ class _InboxContentState extends State<_InboxContent>
         notification.metrics.extentAfter < 220 &&
         (notification.scrollDelta ?? 0) > 0 &&
         _inbox.state.status == FeedInboxStatus.ready) {
-      unawaited(_inbox.loadMore());
+      unawaited(_loadMore());
     }
   }
 
-  SliverList _listFor(List<FeedInboxEntry> entries, EdgeInsets insets) {
+  SliverList _listFor(FeedInboxState state, EdgeInsets insets) {
+    final entries = state.entries;
     if (_rows case final rows?
         when identical(_renderedEntries, entries) && _rowInsets == insets) {
       return rows;
     }
-    _renderedEntries = entries;
-    _rowInsets = insets;
     final lastUnread = entries.lastIndexWhere((entry) => entry.item.unread);
-    final olderIndex = _olderIndex =
-        lastUnread >= 0 && lastUnread < entries.length - 1
+    final olderIndex = lastUnread >= 0 && lastUnread < entries.length - 1
         ? lastUnread + 1
         : null;
     const olderKey = ValueKey<int>(0);
@@ -218,41 +249,57 @@ class _InboxContentState extends State<_InboxContent>
             : index,
       olderKey: ?olderIndex,
     };
-    return _rows = SliverList.builder(
+    FeedScrollAnchor? anchor;
+    if (_renderedRecoveryRevision != state.recoveryRevision) {
+      for (final row in _visibleRows()) {
+        if (indices[ValueKey(row.item.id)] case final index?) {
+          anchor = (index: index, offset: row.offset);
+          break;
+        }
+      }
+    }
+    _renderedRecoveryRevision = state.recoveryRevision;
+    _renderedEntries = entries;
+    _rowInsets = insets;
+    _olderIndex = olderIndex;
+    return _rows = FeedAnchoredSliverList(
       key: _list,
-      itemCount: indices.length,
-      addAutomaticKeepAlives: false,
-      findChildIndexCallback: (key) => indices[key],
-      itemBuilder: (context, index) {
-        if (index == olderIndex) {
-          return Padding(
-            key: olderKey,
-            padding: insets.add(const EdgeInsets.symmetric(vertical: 8)),
-            child: Semantics(
-              header: true,
-              child: Text(
-                context.l10n.feedInboxOlder,
-                style: context.textTheme.labelLarge?.copyWith(
-                  color: context.colorScheme.onSurfaceVariant,
+      anchor: anchor,
+      delegate: SliverChildBuilderDelegate(
+        (context, index) {
+          if (index == olderIndex) {
+            return Padding(
+              key: olderKey,
+              padding: insets.add(const EdgeInsets.symmetric(vertical: 8)),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  context.l10n.feedInboxOlder,
+                  style: context.textTheme.labelLarge?.copyWith(
+                    color: context.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
-            ),
+            );
+          }
+          final item =
+              entries[olderIndex != null && index > olderIndex
+                      ? index - 1
+                      : index]
+                  .item;
+          return FeedInboxRow(
+            key: ValueKey(item.id),
+            item: item,
+            insets: insets,
+            inbox: _inbox,
+            actions: widget.actions,
+            onOpenPost: _openPost,
           );
-        }
-        final item =
-            entries[olderIndex != null && index > olderIndex
-                    ? index - 1
-                    : index]
-                .item;
-        return FeedInboxRow(
-          key: ValueKey(item.id),
-          item: item,
-          insets: insets,
-          inbox: _inbox,
-          actions: widget.actions,
-          onOpenPost: _openPost,
-        );
-      },
+        },
+        childCount: indices.length,
+        addAutomaticKeepAlives: false,
+        findChildIndexCallback: (key) => indices[key],
+      ),
     );
   }
 
@@ -299,7 +346,7 @@ class _InboxContentState extends State<_InboxContent>
               SliverToBoxAdapter(child: SizedBox(height: header)),
               const SliverPullRefreshGap(preserveOffscreenPosition: true),
               _listFor(
-                entries,
+                state,
                 EdgeInsets.only(
                   left: safe.left + gutter,
                   right: safe.right + gutter,
@@ -357,7 +404,7 @@ class _InboxContentState extends State<_InboxContent>
               FeedPaginationRetry(
                 label: l10n.feedRetry,
                 retrying: status == FeedInboxStatus.retryingPage,
-                onPressed: () => _inbox.loadMore(
+                onPressed: () => _loadMore(
                   offlineFeedback: PullRefresh.minimumFeedbackDuration,
                 ),
               ),
@@ -378,12 +425,15 @@ class _InboxContentState extends State<_InboxContent>
         ),
       ),
       FeedInboxStatus.ready ||
+      FeedInboxStatus.recoveryPaused ||
       FeedInboxStatus.refreshingCached when state.cursor != null => SizedBox(
         key: const ValueKey('inbox_load_more'),
         height: 56,
         child: Center(
           child: TextButton(
-            onPressed: status == FeedInboxStatus.ready ? _inbox.loadMore : null,
+            onPressed: status == FeedInboxStatus.refreshingCached
+                ? null
+                : _loadMore,
             child: Text(l10n.feedLoadMore),
           ),
         ),

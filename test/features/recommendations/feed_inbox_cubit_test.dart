@@ -124,6 +124,126 @@ void main() {
     expect(ids(inbox), ['head']);
   });
 
+  test(
+    'recovery pauses at five pages and resumes from the new cursor',
+    () async {
+      repository.respond = (_) async => _page(['visible'], next: 'expired');
+      final inbox = cubit();
+      await inbox.open();
+      final oldEntries = inbox.state.entries;
+      final head = Completer<FeedInboxPage>();
+      final requestedHead = Completer<void>();
+      repository.respond = (cursor) async {
+        switch (cursor) {
+          case 'expired':
+            throw const PostgrestException(message: 'expired', code: 'PT410');
+          case null:
+            requestedHead.complete();
+            return head.future;
+          case 'e':
+            return _page(['visible', 'older'], next: 'f');
+          case 'f':
+            return _page(['last']);
+          default:
+            return _page([
+              cursor,
+            ], next: String.fromCharCode(cursor.codeUnitAt(0) + 1));
+        }
+      };
+      Map<String, int> viewportRows() => {'visible': 1};
+      final recovery = inbox.loadMore(viewportRows: viewportRows);
+      await requestedHead.future;
+      expect(identical(inbox.loadMore(), recovery), isTrue);
+      expect(identical(inbox.refresh(), recovery), isTrue);
+      expect(identical(inbox.state.entries, oldEntries), isTrue);
+      head.complete(_page(['new'], next: 'a'));
+      await recovery;
+      expect(repository.cursors, [null, 'expired', null, 'a', 'b', 'c', 'd']);
+      expect(inbox.state.status, FeedInboxStatus.recoveryPaused);
+      expect(identical(inbox.state.entries, oldEntries), isTrue);
+
+      await inbox.loadMore(viewportRows: viewportRows);
+      expect(inbox.state.recoveryRevision, 1);
+      expect(inbox.state.cursor, 'f');
+      expect(ids(inbox), ['new', 'a', 'b', 'c', 'd', 'visible', 'older']);
+      await inbox.loadMore();
+      expect(repository.cursors, [
+        null,
+        'expired',
+        null,
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+        'f',
+      ]);
+      expect(ids(inbox).last, 'last');
+    },
+  );
+
+  test(
+    'network failure keeps the old list and retries the fresh cursor',
+    () async {
+      repository.respond = (_) async => _page(['visible'], next: 'expired');
+      final inbox = cubit();
+      await inbox.open();
+      var fail = true;
+      repository.respond = (cursor) async {
+        if (cursor == 'expired') {
+          throw const PostgrestException(message: 'expired', code: 'PT410');
+        }
+        if (cursor == null) return _page(['new'], next: 'replacement');
+        if (fail) throw const SocketException('network lost');
+        return _page(['visible']);
+      };
+      Map<String, int> viewportRows() => {'visible': 1};
+      await inbox.loadMore(viewportRows: viewportRows);
+      expect(inbox.state.status, FeedInboxStatus.pageFailed);
+      expect(ids(inbox), ['visible']);
+      fail = false;
+      await inbox.loadMore(viewportRows: viewportRows);
+      expect(ids(inbox), ['new', 'visible']);
+      expect(repository.cursors, [
+        null,
+        'expired',
+        null,
+        'replacement',
+        'replacement',
+      ]);
+    },
+  );
+
+  test(
+    'changing accounts during recovery discards staged pages and stops reads',
+    () async {
+      repository.respond = (_) async => _page(['visible'], next: 'expired');
+      final inbox = cubit();
+      await inbox.open();
+      final pending = Completer<FeedInboxPage>();
+      final requested = Completer<void>();
+      repository.respond = (cursor) async {
+        if (cursor == 'expired') {
+          throw const PostgrestException(message: 'expired', code: 'PT410');
+        }
+        if (cursor == null) {
+          return _page(['unpublished replacement'], next: 'replacement');
+        }
+        requested.complete();
+        return pending.future;
+      };
+      final recovery = inbox.loadMore(viewportRows: () => {'visible': 1});
+      await requested.future;
+      accounts.setAuthenticatedUser('other');
+      pending.complete(_page(['private'], next: 'must-not-fetch'));
+      await recovery;
+      expect(repository.cursors, [null, 'expired', null, 'replacement']);
+      expect(ids(inbox), ['visible']);
+      expect(inbox.state.recoveryRevision, 0);
+      expect(await store.read(accounts.capture(), now), isNull);
+    },
+  );
+
   test('offline retry shows refresh feedback without a request', () async {
     final inbox = cubit(online: false);
     await inbox.open();

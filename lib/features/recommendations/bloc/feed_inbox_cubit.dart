@@ -17,12 +17,14 @@ enum FeedInboxStatus {
   paging,
   retryingPage,
   pageFailed,
+  recoveryPaused,
 }
 
 typedef FeedInboxState = ({
   List<FeedInboxEntry> entries,
   FeedInboxStatus status,
   String? cursor,
+  int recoveryRevision,
 });
 
 class FeedInboxCubit extends Cubit<FeedInboxState> {
@@ -53,7 +55,10 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     entries: [],
     status: FeedInboxStatus.initial,
     cursor: null,
+    recoveryRevision: 0,
   );
+  static const _recoveryLifetime = Duration(minutes: 5);
+  static const _recoveryPagesPerAttempt = 5;
 
   final IFeedInboxRepository repository;
   final AccountSessionSnapshot account;
@@ -65,7 +70,9 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
   late final FeedInboxReadCubit reads;
   Future<void>? _opening, _refreshing, _paging;
   Timer? _expiry;
+  _InboxRecovery? _recovery;
   var _revision = 0;
+  var _recoveryRevision = 0;
   var _closed = false;
   var _restored = false;
 
@@ -110,6 +117,7 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     bool inBackground = false,
   }) {
     if (!active) return Future.value();
+    if (_paging case final paging? when _recovery != null) return paging;
     return _refreshing ??=
         _fetch(
           feedbackDuration: offlineFeedback,
@@ -120,11 +128,20 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
         });
   }
 
-  Future<void> loadMore({Duration offlineFeedback = Duration.zero}) {
+  /// [viewportRows] lists visible IDs from top to bottom and the minimum
+  /// number of rows needed from each ID to fill the rest of the viewport.
+  Future<void> loadMore({
+    Duration offlineFeedback = Duration.zero,
+    Map<String, int> Function()? viewportRows,
+  }) {
     final cursor = state.cursor;
     if (!active || _refreshing != null || cursor == null) return Future.value();
-    return _paging ??= _fetch(cursor: cursor, feedbackDuration: offlineFeedback)
-        .whenComplete(() {
+    return _paging ??=
+        _fetch(
+          cursor: cursor,
+          feedbackDuration: offlineFeedback,
+          viewportRows: viewportRows,
+        ).whenComplete(() {
           _paging = null;
           reads.pump();
         });
@@ -134,6 +151,7 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     String? cursor,
     required Duration feedbackDuration,
     bool inBackground = false,
+    Map<String, int> Function()? viewportRows,
   }) async {
     final head = cursor == null;
     final revision = head ? ++_revision : _revision;
@@ -167,23 +185,41 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     }
     _show(state.entries, loading, state.cursor);
     try {
-      final page = await repository.getInbox(account, cursor: cursor);
+      final page = await _readPage(cursor, revision);
+      if (!_accept(revision)) return;
+      final recovered = page == null
+          ? await _recover(revision, viewportRows)
+          : null;
       if (feedback != null) await feedback;
       if (!_accept(revision)) return;
+      if (page == null && recovered == null) {
+        _show(state.entries, FeedInboxStatus.recoveryPaused, cursor);
+        return;
+      }
+      final replacing = head || recovered != null;
       final entries = <String, FeedInboxEntry>{
-        if (!head)
+        if (!replacing)
           for (final entry in state.entries) entry.item.id: entry,
       };
-      final expiresAt = started.add(FeedInboxStore.offlineLifetime);
-      for (final item in page.items) {
-        entries.putIfAbsent(item.id, () => (item: item, expiresAt: expiresAt));
+      final requestedAt = recovered?.startedAt ?? started;
+      final expiresAt = requestedAt.add(FeedInboxStore.offlineLifetime);
+      if (replacing) reads.clearPages();
+      for (final result in recovered?.pages ?? [page!]) {
+        for (final item in result.items) {
+          entries.putIfAbsent(
+            item.id,
+            () => (item: item, expiresAt: expiresAt),
+          );
+        }
+        reads.registerPage(result, entries, requestedAt);
       }
-      if (head) reads.clearPages();
-      reads.registerPage(page, entries, started);
+      if (replacing) _recovery = null;
+      if (recovered != null) _recoveryRevision++;
+      final next = recovered != null ? recovered.next : page!.nextCursor;
       _show(
         entries.values,
         FeedInboxStatus.ready,
-        page.nextCursor == cursor ? null : page.nextCursor,
+        next == cursor ? null : next,
       );
       await _persist(revision);
     } on PostgrestException catch (error) {
@@ -195,15 +231,61 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
       }
       if (feedback != null) await feedback;
       if (!_accept(revision)) return;
-      if (!head && error.code == 'PT410') {
-        await refresh();
-      } else {
-        _fail(head);
-      }
+      if (!head && error.code == 'PT410') _recovery = _InboxRecovery(_clock());
+      _fail(head);
     } catch (_) {
       if (feedback != null) await feedback;
       if (_accept(revision)) _fail(head);
     }
+  }
+
+  Future<FeedInboxPage?> _readPage(String? cursor, int revision) async {
+    if (cursor != null && _recovery != null) return null;
+    try {
+      return await repository.getInbox(account, cursor: cursor);
+    } on PostgrestException catch (error) {
+      if (cursor == null || error.code != 'PT410' || !_accept(revision)) {
+        rethrow;
+      }
+      _recovery = _InboxRecovery(_clock());
+      return null;
+    }
+  }
+
+  Future<_InboxRecovery?> _recover(
+    int revision,
+    Map<String, int> Function()? viewportRows,
+  ) async {
+    final pending = _recovery!;
+    final now = _clock();
+    final recovery = now.difference(pending.startedAt) < _recoveryLifetime
+        ? pending
+        : _InboxRecovery(now);
+    _recovery = recovery;
+    bool needsPage() {
+      if (recovery.pages.isEmpty) return true;
+      if (recovery.next == null) return false;
+      final visible = viewportRows?.call() ?? const <String, int>{};
+      // Groups keep their creation order. Find the first surviving row and
+      // make sure enough rows follow it to lay out the rest of the viewport.
+      for (final entry in visible.entries) {
+        if (recovery.positions[entry.key] case final index?) {
+          return recovery.positions.length - index < entry.value;
+        }
+      }
+      return visible.isNotEmpty;
+    }
+
+    for (var count = 0; needsPage(); count++) {
+      if (count == _recoveryPagesPerAttempt ||
+          networkAvailable?.call() == false) {
+        return null;
+      }
+      final page = await repository.getInbox(account, cursor: recovery.next);
+      if (!_accept(revision)) return null;
+      recovery.add(page);
+    }
+    return recovery;
   }
 
   void _fail(bool head) => _show(
@@ -215,6 +297,7 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
   void invalidate(bool Function(FeedInboxItem) remove) {
     if (!active) return;
     _revision++;
+    _recovery = null;
     reads.invalidateAccess();
     _show(
       state.entries.where((entry) => !remove(entry.item)),
@@ -248,7 +331,12 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     final now = _clock();
     if (identical(entries, state.entries) &&
         state.entries.every((entry) => entry.expiresAt.isAfter(now))) {
-      emit((entries: state.entries, status: status, cursor: cursor));
+      emit((
+        entries: state.entries,
+        status: status,
+        cursor: cursor,
+        recoveryRevision: _recoveryRevision,
+      ));
       return;
     }
     _expiry?.cancel();
@@ -264,7 +352,12 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     if (earliest != null) {
       _expiry = Timer(earliest.difference(now), pruneExpired);
     }
-    emit((entries: List.unmodifiable(valid), status: status, cursor: cursor));
+    emit((
+      entries: List.unmodifiable(valid),
+      status: status,
+      cursor: cursor,
+      recoveryRevision: _recoveryRevision,
+    ));
   }
 
   void pruneExpired() {
@@ -279,8 +372,28 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
   @override
   Future<void> close() async {
     _closed = true;
+    _recovery = null;
     _expiry?.cancel();
     await reads.close();
     await super.close();
+  }
+}
+
+class _InboxRecovery {
+  _InboxRecovery(this.startedAt);
+
+  final DateTime startedAt;
+  final pages = <FeedInboxPage>[];
+  final positions = <String, int>{};
+  final _cursors = <String>{};
+  String? next;
+
+  void add(FeedInboxPage page) {
+    pages.add(page);
+    for (final item in page.items) {
+      positions.putIfAbsent(item.id, () => positions.length);
+    }
+    final cursor = page.nextCursor;
+    next = cursor != null && _cursors.add(cursor) ? cursor : null;
   }
 }
