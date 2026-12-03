@@ -36,180 +36,209 @@ void main() {
     );
   });
 
-  for (final size in [const Size(320, 600), const Size(600, 320)]) {
-    testWidgets('group opens profile and post in the same stack at $size', (
-      tester,
-    ) async {
-      await tester.binding.setSurfaceSize(size);
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      final accounts = AccountSessionController(initialUserId: 'viewer');
-      final repository = _Feed();
-      final scope = FeedAccountScope(accounts, repository);
-      addTearDown(scope.dispose);
-      final router = RootStackRouter.build(
-        routes: [
-          NamedRouteDef(
-            name: AuthGateRoute.name,
-            path: '/',
-            builder: (_, _) => const AutoRouter(),
-            children: [
-              NamedRouteDef(
-                name: RecommendationsRoute.name,
-                path: '',
-                builder: (_, _) => const RecommendationsPage(),
-              ),
-              NamedRouteDef(
-                name: FeedInboxRoute.name,
-                path: 'inbox',
-                builder: (_, _) => const FeedInboxScreen(),
-              ),
-              NamedRouteDef(
-                name: FeedPostDetailsRoute.name,
-                path: 'post/:id',
-                builder: (_, data) {
-                  final args = data.argsAs<FeedPostDetailsRouteArgs>();
-                  return Scaffold(
-                    body: Column(
-                      children: [
-                        Text(args.id),
-                        if (args.commentId case final id?) Text(id),
-                      ],
-                    ),
-                  );
-                },
-              ),
-              NamedRouteDef(
-                name: ViewedProfileRoute.name,
-                path: 'profile',
-                builder: (_, data) {
-                  final id = data.argsAs<ViewedProfileRouteArgs>().userId;
-                  return Scaffold(body: Text('profile $id'));
-                },
-              ),
-            ],
-          ),
-        ],
-      );
-      addTearDown(router.dispose);
-      await tester.pumpWidget(
-        MultiRepositoryProvider(
-          providers: [
-            RepositoryProvider<AccountSessionController>.value(value: accounts),
-            RepositoryProvider<FeedAccountScope>.value(value: scope),
-            RepositoryProvider<IFeedRepository>.value(value: repository),
+  for (final (size, actorCount) in [
+    (const Size(320, 600), 3),
+    (const Size(600, 320), 3),
+    (const Size(320, 600), 2),
+  ]) {
+    testWidgets(
+      'group with $actorCount avatars fits and preserves navigation at $size',
+      (tester) async {
+        await tester.binding.setSurfaceSize(size);
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final accounts = AccountSessionController(initialUserId: 'viewer');
+        final repository = _Feed(visibleActors: actorCount);
+        final scope = FeedAccountScope(accounts, repository);
+        addTearDown(scope.dispose);
+        final router = RootStackRouter.build(
+          routes: [
+            NamedRouteDef(
+              name: AuthGateRoute.name,
+              path: '/',
+              builder: (_, _) => const AutoRouter(),
+              children: [
+                NamedRouteDef(
+                  name: RecommendationsRoute.name,
+                  path: '',
+                  builder: (_, _) => const RecommendationsPage(),
+                ),
+                NamedRouteDef(
+                  name: FeedInboxRoute.name,
+                  path: 'inbox',
+                  builder: (_, _) => const FeedInboxScreen(),
+                ),
+                NamedRouteDef(
+                  name: FeedPostDetailsRoute.name,
+                  path: 'post/:id',
+                  builder: (_, data) {
+                    final args = data.argsAs<FeedPostDetailsRouteArgs>();
+                    return Scaffold(
+                      body: Column(
+                        children: [
+                          Text(args.id),
+                          if (args.commentId case final id?) Text(id),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                NamedRouteDef(
+                  name: ViewedProfileRoute.name,
+                  path: 'profile',
+                  builder: (_, data) {
+                    final id = data.argsAs<ViewedProfileRouteArgs>().userId;
+                    return Scaffold(body: Text('profile $id'));
+                  },
+                ),
+              ],
+            ),
           ],
-          child: MaterialApp.router(
-            routerConfig: router.config(),
-            locale: const Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(textScaler: const TextScaler.linear(1.7)),
-              child: child!,
+        );
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          MultiRepositoryProvider(
+            providers: [
+              RepositoryProvider<AccountSessionController>.value(
+                value: accounts,
+              ),
+              RepositoryProvider<FeedAccountScope>.value(value: scope),
+              RepositoryProvider<IFeedRepository>.value(value: repository),
+            ],
+            child: MaterialApp.router(
+              routerConfig: router.config(),
+              locale: const Locale('en'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(1.7)),
+                child: child!,
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final inboxButton = find.byTooltip('inbox');
-      final buttonRect = tester.getRect(inboxButton);
-      expect(buttonRect.size, const Size(42, 42));
-      expect(find.text('2'), findsOneWidget);
-      await tester.tap(inboxButton);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(repository.listCalls, 0);
-      await tester.pumpAndSettle();
-      final notice = find.textContaining(
-        'anna, dmitry with a very long name, eva and 2 more liked your comment',
-        findRichText: true,
-      );
-      expect(notice, findsOneWidget);
-      expect(
-        find.textContaining(
-          'your comment was hidden for breaking the rules',
+        );
+        await tester.pumpAndSettle();
+        final inboxButton = find.byTooltip('inbox');
+        final buttonRect = tester.getRect(inboxButton);
+        expect(buttonRect.size, const Size(42, 42));
+        expect(find.text('2'), findsOneWidget);
+        await tester.tap(inboxButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(repository.listCalls, 0);
+        await tester.pumpAndSettle();
+        final notice = find.textContaining(
+          actorCount == 3
+              ? 'anna, dmitry with a very long name, eva and 2 more commented: nice post'
+              : 'anna, dmitry with a very long name and 3 more commented: nice post',
           findRichText: true,
-        ),
-        findsOneWidget,
-      );
-      final row = find.ancestor(
-        of: notice,
-        matching: find.byType(FeedInboxRow),
-      );
-      expect(tester.getRect(row).left, 0);
-      expect(tester.getRect(row).right, size.width);
-      expect(tester.takeException(), isNull);
+        );
+        expect(notice, findsOneWidget);
+        expect(
+          find.textContaining(
+            'your comment was hidden for breaking the rules',
+            findRichText: true,
+          ),
+          findsOneWidget,
+        );
+        final row = find.ancestor(
+          of: notice,
+          matching: find.byType(FeedInboxRow),
+        );
+        expect(tester.getRect(row).left, 0);
+        expect(tester.getRect(row).right, size.width);
+        expect(tester.takeException(), isNull);
 
-      final paragraph = tester.renderObject<RenderParagraph>(notice);
-      expect(paragraph.text.toPlainText(), isNot(contains('·')));
-      final avatars = find.descendant(
-        of: row,
-        matching: find.byType(UserAvatar),
-      );
-      expect(avatars, findsNWidgets(3));
-      final avatarRects = [
-        for (final avatar in avatars.evaluate())
-          tester.getRect(find.byWidget(avatar.widget)),
-      ]..sort((a, b) => a.left.compareTo(b.left));
-      final messageRect = tester.getRect(notice);
-      expect(messageRect.left, avatarRects.first.left);
-      expect(messageRect.width, size.width - 2 * messageRect.left);
-      expect(messageRect.top, greaterThan(avatarRects.first.bottom));
-      expect(avatarRects.last.right - avatarRects.first.left, 92);
+        final paragraph = tester.renderObject<RenderParagraph>(notice);
+        expect(paragraph.text.toPlainText(), isNot(contains('·')));
+        final spans = <TextSpan>[];
+        paragraph.text.visitChildren((span) {
+          if (span is TextSpan) spans.add(span);
+          return true;
+        });
+        expect(
+          spans.singleWhere((span) => span.text == ' commented:').style,
+          isNull,
+        );
+        expect(
+          spans.singleWhere((span) => span.text == ' nice post').style?.color,
+          Theme.of(tester.element(notice)).colorScheme.onSurfaceVariant,
+        );
+        final avatars = find.descendant(
+          of: row,
+          matching: find.byType(UserAvatar),
+        );
+        expect(avatars, findsNWidgets(actorCount));
+        final avatarRects = [
+          for (final avatar in avatars.evaluate())
+            tester.getRect(find.byWidget(avatar.widget)),
+        ]..sort((a, b) => a.left.compareTo(b.left));
+        final messageRect = tester.getRect(notice);
+        expect(avatarRects.last.right - avatarRects.first.left, 38);
+        expect(avatarRects.first.bottom - avatarRects.last.top, 38);
+        expect(avatarRects.first.top, greaterThan(avatarRects.last.top));
+        expect(messageRect.left, avatarRects.last.right + 8);
+        expect(messageRect.top, lessThan(avatarRects.first.bottom));
 
-      Offset textPoint(int start, int end) => paragraph.localToGlobal(
-        paragraph
-            .getBoxesForSelection(
-              TextSelection(baseOffset: start, extentOffset: end),
-            )
-            .first
-            .toRect()
-            .center,
-      );
-      await tester.tapAt(textPoint(0, 4));
-      await tester.pumpAndSettle();
-      expect(find.text('profile author-1'), findsOneWidget);
-      router.innerRouterOf<StackRouter>(AuthGateRoute.name)!.pop();
-      await tester.pumpAndSettle();
-      final rowBounds = tester.getRect(row);
-      await tester.tapAt(Offset(rowBounds.left + 2, rowBounds.center.dy));
-      await tester.pumpAndSettle();
-      expect(find.text('publication'), findsOneWidget);
-      expect(find.text(_commentId), findsOneWidget);
-      expect(repository.listCalls, 1);
-      expect(repository.receipts, isEmpty);
-      expect(repository.summaryCalls, 1);
-      expect(tester.takeException(), isNull);
+        await tester.tapAt(avatarRects.last.topRight + const Offset(-4, 4));
+        await tester.pumpAndSettle();
+        expect(find.text('profile author-$actorCount'), findsOneWidget);
+        router.innerRouterOf<StackRouter>(AuthGateRoute.name)!.pop();
+        await tester.pumpAndSettle();
 
-      final stack = router.innerRouterOf<StackRouter>(AuthGateRoute.name)!;
-      stack.pop();
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('older'),
-        140,
-        scrollable: find.byType(Scrollable).last,
-      );
-      await tester.pumpAndSettle();
-      expect(
-        tester.getTopLeft(find.text('older')).dy,
-        greaterThan(
-          tester
-              .getBottomLeft(
-                find.textContaining('tail user', findRichText: true),
+        Offset textPoint(int start, int end) => paragraph.localToGlobal(
+          paragraph
+              .getBoxesForSelection(
+                TextSelection(baseOffset: start, extentOffset: end),
               )
-              .dy,
-        ),
-      );
-      expect(repository.receipts, ['page-receipt']);
-      stack.pop();
-      await tester.pumpAndSettle();
-      expect(find.text('2'), findsNothing);
-      expect(tester.getRect(inboxButton), buttonRect);
-      expect(repository.summaryCalls, 2);
-      await tester.pumpWidget(const SizedBox.shrink());
-      scope.dispose();
-    });
+              .first
+              .toRect()
+              .center,
+        );
+        await tester.tapAt(textPoint(0, 4));
+        await tester.pumpAndSettle();
+        expect(find.text('profile author-1'), findsOneWidget);
+        router.innerRouterOf<StackRouter>(AuthGateRoute.name)!.pop();
+        await tester.pumpAndSettle();
+        final rowBounds = tester.getRect(row);
+        await tester.tapAt(Offset(rowBounds.left + 2, rowBounds.center.dy));
+        await tester.pumpAndSettle();
+        expect(find.text('publication'), findsOneWidget);
+        expect(find.text(_commentId), findsOneWidget);
+        expect(repository.listCalls, 1);
+        expect(repository.receipts, isEmpty);
+        expect(repository.summaryCalls, 1);
+        expect(tester.takeException(), isNull);
+
+        final stack = router.innerRouterOf<StackRouter>(AuthGateRoute.name)!;
+        stack.pop();
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('older'),
+          140,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.getTopLeft(find.text('older')).dy,
+          greaterThan(
+            tester
+                .getBottomLeft(
+                  find.textContaining('tail user', findRichText: true),
+                )
+                .dy,
+          ),
+        );
+        expect(repository.receipts, ['page-receipt']);
+        stack.pop();
+        await tester.pumpAndSettle();
+        expect(find.text('2'), findsNothing);
+        expect(tester.getRect(inboxButton), buttonRect);
+        expect(repository.summaryCalls, 2);
+        await tester.pumpWidget(const SizedBox.shrink());
+        scope.dispose();
+      },
+    );
   }
 
   testWidgets(
@@ -287,9 +316,10 @@ void main() {
 }
 
 class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
-  _Feed({this.paginated = false});
+  _Feed({this.paginated = false, this.visibleActors = 3});
 
   final bool paginated;
+  final int visibleActors;
   Future<FeedInboxPage>? pendingPage;
   int listCalls = 0;
   int summaryCalls = 0;
@@ -318,10 +348,11 @@ class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
           _like('continued', 'continued user')
         else ...[
           {
-            'kind': 'comment_like',
+            'kind': 'post_comment',
             'id': 'group',
             'post_id': 'publication',
             'comment_id': _commentId,
+            'comment_preview': 'nice post',
             'occurred_at': DateTime.now().toIso8601String(),
             'unread': true,
             'actor_count': 5,
@@ -331,7 +362,7 @@ class _Feed extends Fake implements IFeedRepository, IFeedInboxRepository {
                 'id': 'author-2',
                 'display_name': 'dmitry with a very long name',
               },
-              {'id': 'author-3', 'display_name': 'eva'},
+              if (visibleActors == 3) {'id': 'author-3', 'display_name': 'eva'},
             ],
           },
           {

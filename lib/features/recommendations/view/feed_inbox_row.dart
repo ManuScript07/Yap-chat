@@ -35,7 +35,6 @@ class FeedInboxRow extends StatefulWidget {
 
 class _FeedInboxRowState extends State<FeedInboxRow> {
   static const _avatarSize = 38.0;
-  static const _avatarStride = 27.0;
   static final _whitespace = RegExp(r'\s+');
   final _actorTaps = <String, TapGestureRecognizer>{};
   String? _openingActor;
@@ -96,7 +95,11 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
     }
   }
 
-  Widget _avatar(BuildContext context, FeedInboxActor actor) {
+  Widget _avatar(
+    BuildContext context,
+    FeedInboxActor actor, {
+    double size = _avatarSize,
+  }) {
     final source = widget.inbox.repository;
     final path = actor.avatarPath;
     return Semantics(
@@ -112,7 +115,7 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
             avatarUrl: actor.avatarUrl,
             avatarStoragePath: path,
             child: UserAvatar(
-              size: _avatarSize,
+              size: size,
               avatarUrl: path == null ? actor.avatarUrl : null,
               avatarRevision: path ?? actor.avatarUrl ?? actor.avatarRevision,
               preferAvatarLoader: path != null,
@@ -122,6 +125,34 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _avatarGroup(BuildContext context, List<FeedInboxActor> actors) {
+    final count = actors.length.clamp(2, 3);
+    final size = count == 2 ? 29.0 : 24.0;
+    final step = (_avatarSize - size) / (count - 1);
+    final border = BoxDecoration(
+      borderRadius: BorderRadius.circular(size * AvatarGeometry.cornerFraction),
+      border: Border.all(color: context.scaffoldBackgroundColor),
+    );
+    return SizedBox.square(
+      dimension: _avatarSize,
+      child: Stack(
+        children: [
+          for (var index = count - 1; index >= 0; index--)
+            PositionedDirectional(
+              key: ValueKey(actors[index].id),
+              start: index * step,
+              top: (count - 1 - index) * step,
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: border,
+                child: _avatar(context, actors[index], size: size),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -159,27 +190,7 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
           );
     final content = switch (actors) {
       [final actor] => _withLeading(_avatar(context, actor), body),
-      [_, _, ...] => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: _avatarSize + _avatarStride * (actors.length - 1),
-            height: _avatarSize,
-            child: Stack(
-              children: [
-                for (var index = actors.length - 1; index >= 0; index--)
-                  PositionedDirectional(
-                    key: ValueKey(actors[index].id),
-                    start: index * _avatarStride,
-                    child: _avatar(context, actors[index]),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          body,
-        ],
-      ),
+      [_, _, ...] => _withLeading(_avatarGroup(context, actors), body),
       _ when item.kind.isModeration => _withLeading(
         SizedBox.square(
           dimension: _avatarSize,
@@ -233,7 +244,8 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
       FeedInboxKind.postModerated => l10n.feedInboxPostModerated,
       FeedInboxKind.commentModerated => l10n.feedInboxCommentModerated,
     };
-    final preview = item.commentPreview?.replaceAll(_whitespace, ' ').trim();
+    final preview =
+        item.commentPreview?.replaceAll(_whitespace, ' ').trim() ?? '';
     final time = feedRelativeTime(context, item.occurredAt);
     return Text.rich(
       TextSpan(
@@ -256,10 +268,13 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
           ],
           if (actors.isNotEmpty && more > 0)
             TextSpan(text: ' ${l10n.feedInboxOtherActors(more)}'),
-          TextSpan(text: actors.isEmpty ? description : ' $description'),
-          if (preview != null && preview.isNotEmpty)
+          TextSpan(
+            text:
+                '${actors.isEmpty ? '' : ' '}$description${preview.isEmpty ? '' : ':'}',
+          ),
+          if (preview.isNotEmpty)
             TextSpan(
-              text: ': $preview',
+              text: ' $preview',
               style: TextStyle(color: colors.onSurfaceVariant),
             ),
           TextSpan(
