@@ -6,6 +6,8 @@ import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 import 'package:yap_chat/ui/ui.dart';
 
+import 'feed_pagination_retry.dart';
+
 Future<void> showFeedInboxModeration(
   BuildContext context, {
   required IFeedInboxModerationRepository repository,
@@ -45,10 +47,10 @@ class _ModerationSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.fromLTRB(
-      20,
+      PrimaryHeaderGeometry.horizontalPadding,
       0,
-      20,
-      20 + MediaQuery.paddingOf(context).bottom,
+      PrimaryHeaderGeometry.horizontalPadding,
+      16 + MediaQuery.paddingOf(context).bottom,
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -58,60 +60,80 @@ class _ModerationSheet extends StatelessWidget {
           header: true,
           child: Text(
             context.l10n.feedModerationTitle,
-            style: context.textTheme.titleLarge,
+            style: context.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         if (notice case final notice?)
           BlocBuilder<FeedInboxModerationCubit, FeedModerationDetailsState>(
-            builder: (context, state) => switch (state.status) {
-              FeedModerationDetailsStatus.loading => const Padding(
-                padding: EdgeInsets.symmetric(vertical: 20),
-                child: Center(
-                  child: PullRefreshIndicator(
-                    opacity: 1,
-                    progress: 1,
-                    spinning: true,
-                    size: 24,
-                    strokeWidth: 3,
-                  ),
+            builder: (context, state) => AnimatedSize(
+              alignment: AlignmentDirectional.topCenter,
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              child: switch (state.status) {
+                FeedModerationDetailsStatus.loading => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  child: Center(child: feedPaginationIndicator()),
                 ),
-              ),
-              FeedModerationDetailsStatus.ready => _Details(
-                details: state.details!,
-              ),
-              FeedModerationDetailsStatus.unavailable => Text(
-                context.l10n.feedModerationUnavailable,
-              ),
-              FeedModerationDetailsStatus.failed => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    notice.kind == FeedInboxKind.postModerated
-                        ? context.l10n.feedInboxPostModerated
-                        : context.l10n.feedInboxCommentModerated,
-                  ),
-                  Text(
-                    _date(context, notice.occurredAt),
-                    style: context.textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(context.l10n.feedModerationFailed),
-                  const SizedBox(height: 8),
-                  Align(
-                    child: RetryPillButton(
-                      label: context.l10n.feedRetry,
-                      onPressed: context.read<FeedInboxModerationCubit>().load,
-                    ),
-                  ),
-                ],
-              ),
-            },
+                FeedModerationDetailsStatus.ready => _Details(
+                  details: state.details!,
+                ),
+                FeedModerationDetailsStatus.unavailable => _unavailable(
+                  context,
+                ),
+                FeedModerationDetailsStatus.failed ||
+                FeedModerationDetailsStatus.retrying => _RetryDetails(
+                  notice: notice,
+                  retrying:
+                      state.status == FeedModerationDetailsStatus.retrying,
+                ),
+              },
+            ),
           )
         else
-          Text(context.l10n.feedModerationUnavailable),
+          _unavailable(context),
       ],
     ),
+  );
+
+  Widget _unavailable(BuildContext context) =>
+      Text(context.l10n.feedModerationUnavailable, style: _bodyStyle(context));
+}
+
+class _RetryDetails extends StatelessWidget {
+  const _RetryDetails({required this.notice, required this.retrying});
+
+  final FeedInboxItem notice;
+  final bool retrying;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        notice.kind == FeedInboxKind.postModerated
+            ? context.l10n.feedInboxPostModerated
+            : context.l10n.feedInboxCommentModerated,
+        style: _bodyStyle(context),
+      ),
+      Text(_date(context, notice.occurredAt), style: _metadataStyle(context)),
+      const SizedBox(height: 8),
+      Text(context.l10n.feedModerationFailed, style: _bodyStyle(context)),
+      const SizedBox(height: 8),
+      Align(
+        child: FeedPaginationRetry(
+          label: context.l10n.feedRetry,
+          retrying: retrying,
+          onPressed: () => context.read<FeedInboxModerationCubit>().load(
+            minimumFeedback: PullRefresh.minimumFeedbackDuration,
+          ),
+        ),
+      ),
+    ],
   );
 }
 
@@ -155,22 +177,17 @@ class _Details extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (details.excerpt case final excerpt?) ...[
-          Text(excerpt, style: AppTextStyles.feedPostBody),
-          const SizedBox(height: 16),
+          Text(excerpt, style: _bodyStyle(context)),
+          const SizedBox(height: 12),
         ],
         for (final (label, value) in fields)
           Padding(
-            padding: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.only(bottom: 6),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  label,
-                  style: context.textTheme.labelMedium?.copyWith(
-                    color: context.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                Text(value, style: context.textTheme.bodyMedium),
+                Text(label, style: _metadataStyle(context)),
+                Text(value, style: _bodyStyle(context)),
               ],
             ),
           ),
@@ -178,6 +195,18 @@ class _Details extends StatelessWidget {
     );
   }
 }
+
+TextStyle _bodyStyle(BuildContext context) =>
+    (context.textTheme.bodyMedium ?? const TextStyle())
+        .merge(AppTextStyles.feedPostBody)
+        .copyWith(fontWeight: FontWeight.w600, height: 1.2);
+
+TextStyle _metadataStyle(BuildContext context) =>
+    AppTextStyles.metadata.copyWith(
+      color: context.colorScheme.onSurfaceVariant,
+      fontSize: context.textTheme.labelMedium?.fontSize,
+      fontWeight: FontWeight.w500,
+    );
 
 String _date(BuildContext context, DateTime value) {
   final format = MaterialLocalizations.of(context);

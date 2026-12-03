@@ -86,13 +86,16 @@ class _InboxContent extends StatefulWidget {
 
 class _InboxContentState extends State<_InboxContent>
     with WidgetsBindingObserver {
+  static const _paginationHeight = 56.0;
   final _list = GlobalKey();
+  final _thumbnailsReady = ValueNotifier(false);
   List<FeedInboxEntry> _renderedEntries = const [];
   ModalRoute<dynamic>? _route;
   late bool _foreground;
   bool _paintCheckScheduled = false;
   bool _opened = false;
   bool _moderationOpen = false;
+  bool _contentFits = false;
   int _renderedRecoveryRevision = 0;
   int? _olderIndex;
   EdgeInsets? _rowInsets;
@@ -149,6 +152,7 @@ class _InboxContentState extends State<_InboxContent>
     _route?.animation?.removeStatusListener(_routeChanged);
     _inbox.reads.setListVisible(false);
     _inbox.reads.clearPages();
+    _thumbnailsReady.dispose();
     super.dispose();
   }
 
@@ -163,6 +167,7 @@ class _InboxContentState extends State<_InboxContent>
       if (!visible) return;
       if (!_opened) {
         _opened = true;
+        _thumbnailsReady.value = true;
         // Start cache and network work after the route has painted its last
         // transition frame. A warm list is already available in the cubit.
         unawaited(_inbox.open());
@@ -240,6 +245,16 @@ class _InboxContentState extends State<_InboxContent>
     }
   }
 
+  bool _onScrollMetrics(ScrollMetricsNotification notification) {
+    if (notification.depth != 0) return false;
+    final metrics = notification.metrics;
+    // The reserved footer can itself make a short list scrollable.
+    final fits =
+        metrics.maxScrollExtent - metrics.minScrollExtent <= _paginationHeight;
+    if (fits != _contentFits) setState(() => _contentFits = fits);
+    return false;
+  }
+
   SliverList _listFor(FeedInboxState state, EdgeInsets insets) {
     final entries = state.entries;
     if (_rows case final rows?
@@ -303,6 +318,7 @@ class _InboxContentState extends State<_InboxContent>
             inbox: _inbox,
             actions: widget.actions,
             onOpen: _openItem,
+            thumbnailsReady: _thumbnailsReady,
           );
         },
         childCount: indices.length,
@@ -365,35 +381,38 @@ class _InboxContentState extends State<_InboxContent>
           showExternalProgress: true,
           reserveExternalSpace: true,
           showIndicatorInGap: true,
-          child: CustomScrollView(
-            physics: PullRefresh.physics,
-            scrollCacheExtent: const ScrollCacheExtent.pixels(160),
-            slivers: [
-              SliverToBoxAdapter(child: SizedBox(height: header)),
-              const SliverPullRefreshGap(preserveOffscreenPosition: true),
-              _listFor(
-                state,
-                EdgeInsets.only(
-                  left: safe.left + gutter,
-                  right: safe.right + gutter,
-                ),
-              ),
-              if (entries.isEmpty && state.cursor == null)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Padding(
-                    padding: EdgeInsets.only(bottom: safe.bottom),
-                    child: Center(child: _footer(context, state)),
-                  ),
-                )
-              else
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.only(bottom: safe.bottom),
-                    child: _footer(context, state),
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: _onScrollMetrics,
+            child: CustomScrollView(
+              physics: PullRefresh.physics,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(160),
+              slivers: [
+                SliverToBoxAdapter(child: SizedBox(height: header)),
+                const SliverPullRefreshGap(preserveOffscreenPosition: true),
+                _listFor(
+                  state,
+                  EdgeInsets.only(
+                    left: safe.left + gutter,
+                    right: safe.right + gutter,
                   ),
                 ),
-            ],
+                if (entries.isEmpty && state.cursor == null)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: safe.bottom),
+                      child: Center(child: _footer(context, state)),
+                    ),
+                  )
+                else
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: safe.bottom),
+                      child: _footer(context, state),
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -437,31 +456,28 @@ class _InboxContentState extends State<_InboxContent>
           ],
         ),
       ),
-      FeedInboxStatus.paging => const SizedBox(
-        key: ValueKey('inbox_paging'),
-        height: 56,
-        child: Center(
-          child: PullRefreshIndicator(
-            opacity: 1,
-            progress: 1,
-            spinning: true,
-            size: 24,
-            strokeWidth: 3,
-          ),
-        ),
-      ),
+      FeedInboxStatus.paging ||
       FeedInboxStatus.ready ||
-      FeedInboxStatus.recoveryPaused ||
+      FeedInboxStatus.continuationPaused ||
       FeedInboxStatus.refreshingCached when state.cursor != null => SizedBox(
-        key: const ValueKey('inbox_load_more'),
-        height: 56,
+        key: const ValueKey('inbox_pagination'),
+        height: _paginationHeight,
         child: Center(
-          child: TextButton(
-            onPressed: status == FeedInboxStatus.refreshingCached
-                ? null
-                : _loadMore,
-            child: Text(l10n.feedLoadMore),
-          ),
+          key: status == FeedInboxStatus.paging
+              ? const ValueKey('inbox_paging')
+              : null,
+          child: switch (status) {
+            FeedInboxStatus.paging => feedPaginationIndicator(),
+            FeedInboxStatus.continuationPaused => FeedPaginationAction(
+              label: l10n.feedLoadMore,
+              onPressed: _loadMore,
+            ),
+            FeedInboxStatus.ready when _contentFits => FeedPaginationAction(
+              label: l10n.feedLoadMore,
+              onPressed: _loadMore,
+            ),
+            _ => null,
+          },
         ),
       ),
       FeedInboxStatus.ready when empty => EmptyChatState(

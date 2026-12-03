@@ -1,6 +1,48 @@
 import 'package:flutter/material.dart';
 import 'package:yap_chat/ui/ui.dart';
 
+import 'feed_action_button.dart';
+
+const feedPaginationIndicatorSize = 22.0;
+
+PullRefreshIndicator feedPaginationIndicator({
+  Key? key,
+  double opacity = 1,
+  bool spinning = true,
+}) => PullRefreshIndicator(
+  key: key,
+  opacity: opacity,
+  progress: 1,
+  spinning: spinning,
+  size: feedPaginationIndicatorSize,
+  strokeWidth: 2.5,
+);
+
+class FeedPaginationAction extends StatelessWidget {
+  const FeedPaginationAction({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.alignment = Alignment.center,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final AlignmentGeometry alignment;
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+    onPressed: onPressed,
+    style: FeedActionButton.style(alignment).copyWith(
+      textStyle: WidgetStatePropertyAll(
+        Theme.of(context).textTheme.labelLarge
+            ?.copyWith(fontWeight: FontWeight.w700),
+      ),
+    ),
+    child: Text(label),
+  );
+}
+
 class FeedPaginationRetry extends StatelessWidget {
   const FeedPaginationRetry({
     super.key,
@@ -37,13 +79,10 @@ class FeedPaginationRetry extends StatelessWidget {
         ),
         Positioned.fill(
           child: IgnorePointer(
-            child: PullRefreshIndicator(
+            child: feedPaginationIndicator(
               key: const ValueKey('feed_footer_retry_indicator'),
               opacity: retrying ? 1 : 0,
-              progress: 1,
               spinning: retrying,
-              size: 24,
-              strokeWidth: 3,
             ),
           ),
         ),

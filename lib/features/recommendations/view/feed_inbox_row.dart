@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:yap_chat/core/core.dart';
@@ -21,6 +22,7 @@ class FeedInboxRow extends StatefulWidget {
     required this.inbox,
     required this.actions,
     required this.onOpen,
+    required this.thumbnailsReady,
   });
 
   static const _avatarSize = 38.0;
@@ -32,6 +34,7 @@ class FeedInboxRow extends StatefulWidget {
   final FeedInboxCubit inbox;
   final FeedActionsCubit? actions;
   final ValueChanged<FeedInboxItem> onOpen;
+  final ValueListenable<bool> thumbnailsReady;
 
   @override
   State<FeedInboxRow> createState() => _FeedInboxRowState();
@@ -189,6 +192,7 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
                     key: ValueKey(thumbnail.photo.thumbnailPath),
                     item: item,
                     inbox: widget.inbox,
+                    ready: widget.thumbnailsReady,
                   ),
                 ],
               );
@@ -302,10 +306,16 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
 }
 
 class _InboxThumbnail extends StatefulWidget {
-  const _InboxThumbnail({super.key, required this.item, required this.inbox});
+  const _InboxThumbnail({
+    super.key,
+    required this.item,
+    required this.inbox,
+    required this.ready,
+  });
 
   final FeedInboxItem item;
   final FeedInboxCubit inbox;
+  final ValueListenable<bool> ready;
 
   @override
   State<_InboxThumbnail> createState() => _InboxThumbnailState();
@@ -318,19 +328,34 @@ class _InboxThumbnailState extends State<_InboxThumbnail> {
   bool _started = false;
 
   @override
+  void initState() {
+    super.initState();
+    widget.ready.addListener(_startIfReady);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_started) unawaited(_load());
+    _startIfReady();
+  }
+
+  void _startIfReady() {
+    if (widget.ready.value && !_started) unawaited(_load());
   }
 
   @override
   void didUpdateWidget(_InboxThumbnail oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.ready != widget.ready) {
+      oldWidget.ready.removeListener(_startIfReady);
+      widget.ready.addListener(_startIfReady);
+    }
     if (!identical(oldWidget.item, widget.item) &&
         _frame == null &&
         !_loading) {
-      unawaited(_load());
+      _started = false;
     }
+    _startIfReady();
   }
 
   Future<void> _load() async {
@@ -372,6 +397,7 @@ class _InboxThumbnailState extends State<_InboxThumbnail> {
 
   @override
   void dispose() {
+    widget.ready.removeListener(_startIfReady);
     _frame?.dispose();
     super.dispose();
   }

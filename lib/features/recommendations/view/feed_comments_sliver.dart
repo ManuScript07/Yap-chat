@@ -19,6 +19,7 @@ import 'feed_anchored_sliver_list.dart';
 import 'feed_post_controls.dart';
 import 'feed_comment_motion.dart';
 import 'feed_comment_delivery_status.dart';
+import 'feed_pagination_retry.dart';
 
 typedef _CommentListItem = ({
   Key key,
@@ -363,7 +364,8 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
                         !status.failed &&
                         !widget.refreshing &&
                         (canExpand || status.hasNext)
-                    ? _ThreadAction(
+                    ? FeedPaginationAction(
+                        alignment: AlignmentDirectional.centerStart,
                         label: status.hasNext
                             ? l10n.feedLoadMore
                             : l10n.feedShowReplies,
@@ -516,24 +518,6 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
         ),
       );
     },
-  );
-}
-
-class _ThreadAction extends StatelessWidget {
-  const _ThreadAction({required this.label, required this.onPressed});
-
-  final String label;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => TextButton(
-    onPressed: onPressed,
-    style: FeedActionButton.style(AlignmentDirectional.centerStart).copyWith(
-      textStyle: WidgetStatePropertyAll(
-        context.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
-      ),
-    ),
-    child: Text(label),
   );
 }
 
@@ -845,15 +829,9 @@ class _CommentProgress extends StatelessWidget {
             .dependOnInheritedWidgetOfExactType<_CommentRefreshScope>()
             ?.refreshing ==
         true) {
-      return const SizedBox.square(dimension: 22);
+      return const SizedBox.square(dimension: feedPaginationIndicatorSize);
     }
-    return const PullRefreshIndicator(
-      opacity: 1,
-      progress: 1,
-      spinning: true,
-      size: 22,
-      strokeWidth: 2.5,
-    );
+    return feedPaginationIndicator();
   }
 }
 

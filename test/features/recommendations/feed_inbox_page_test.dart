@@ -1,11 +1,13 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show PostgrestException, SupabaseClient;
 import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/features/recommendations/view/feed_inbox_page.dart';
@@ -272,11 +274,13 @@ void main() {
       await tester.pumpAndSettle();
       final inbox = scope.inboxFor(accounts.capture())!;
       expect(inbox.state.cursor, 'older-cursor');
+      expect(find.text('load more'), findsOneWidget);
       final pendingPage = Completer<FeedInboxPage>();
       repository.pendingPage = pendingPage.future;
       final append = inbox.loadMore();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 180));
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(find.text('load more'), findsNothing);
       final normalProgress = find.descendant(
         of: find.byKey(const ValueKey('inbox_paging')),
         matching: find.byType(PullRefreshIndicator),
@@ -284,6 +288,11 @@ void main() {
       expect(
         tester.widget<PullRefreshIndicator>(normalProgress).spinning,
         true,
+      );
+      expect(tester.widget<PullRefreshIndicator>(normalProgress).size, 22);
+      expect(
+        tester.widget<PullRefreshIndicator>(normalProgress).strokeWidth,
+        2.5,
       );
       pendingPage.completeError(TimeoutException('test pagination timeout'));
       await append;
@@ -372,6 +381,7 @@ void main() {
     position.jumpTo(position.maxScrollExtent - 100);
     await tester.pump();
     expect(repository.cursors, [null, 'second', 'expired']);
+    expect(find.text('load more'), findsNothing);
     final top = FeedScreenHeader.extentOf(
       tester.element(find.byType(FeedInboxScreen)),
     );
@@ -434,12 +444,18 @@ void main() {
     (tester) async {
       final accounts = AccountSessionController(initialUserId: 'viewer');
       final repository = _Feed();
-      final scope = FeedAccountScope(accounts, repository);
+      var online = true;
+      final scope = FeedAccountScope(
+        accounts,
+        repository,
+        networkAvailable: () => online,
+      );
       addTearDown(scope.dispose);
       final lateResponse = Completer<FeedInboxModerationDetails?>();
+      final retryResponse = Completer<FeedInboxModerationDetails?>();
       repository.moderation = () async => switch (repository.decisions.length) {
         1 => throw TimeoutException('test timeout'),
-        2 => _moderationDetails('the identified post'),
+        2 => retryResponse.future,
         _ => lateResponse.future,
       };
 
@@ -466,7 +482,32 @@ void main() {
       expect(repository.decisions, ['decision']);
       expect(find.text('couldn’t load the decision details'), findsOneWidget);
 
-      await tester.tap(find.text('try again'));
+      final sheet = find.byType(BottomSheet);
+      final bounds = tester.getRect(sheet);
+      final retry = find.text('try again');
+      final buttonCenter = tester.getCenter(retry);
+      final indicator = find.byKey(
+        const ValueKey('feed_footer_retry_indicator'),
+      );
+      online = false;
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(repository.decisions, ['decision']);
+      expect(tester.getRect(sheet), bounds);
+      expect(tester.getCenter(indicator), buttonCenter);
+      expect(tester.widget<PullRefreshIndicator>(indicator).opacity, 1);
+      expect(tester.widget<PullRefreshIndicator>(indicator).size, 22);
+      expect(tester.widget<PullRefreshIndicator>(indicator).strokeWidth, 2.5);
+      expect(retry.hitTestable(), findsNothing);
+      await tester.pumpAndSettle();
+
+      online = true;
+      await tester.tap(retry);
+      await tester.pump();
+      expect(repository.decisions, ['decision', 'decision']);
+      expect(tester.getRect(sheet), bounds);
+      retryResponse.complete(_moderationDetails('the identified post'));
       await tester.pumpAndSettle();
       expect(repository.decisions, ['decision', 'decision']);
       expect(find.text('the identified post'), findsOneWidget);
@@ -489,6 +530,58 @@ void main() {
       scope.dispose();
     },
   );
+
+  testWidgets('a warm inbox defers thumbnails until its route has opened', (
+    tester,
+  ) async {
+    final accounts = AccountSessionController(initialUserId: 'viewer');
+    final repository = _ThumbnailFeed(
+      client: _UnusedSupabaseClient(),
+      accounts: accounts,
+    );
+    final scope = FeedAccountScope(accounts, repository);
+    addTearDown(scope.dispose);
+    await scope.inboxFor(accounts.capture())!.open();
+    await tester.pumpWidget(
+      MultiRepositoryProvider(
+        providers: [
+          RepositoryProvider<AccountSessionController>.value(value: accounts),
+          RepositoryProvider<FeedAccountScope>.value(value: scope),
+        ],
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  PageRouteBuilder<void>(
+                    transitionDuration: const Duration(milliseconds: 220),
+                    pageBuilder: (_, _, _) => const FeedInboxScreen(),
+                    transitionsBuilder: (_, animation, _, child) =>
+                        FadeTransition(opacity: animation, child: child),
+                  ),
+                ),
+                child: const Text('open inbox'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open inbox'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const ValueKey('thumb-item')), findsOneWidget);
+    final route = ModalRoute.of(tester.element(find.byType(FeedInboxScreen)))!;
+    expect(route.animation?.status, AnimationStatus.forward);
+    expect(repository.thumbnailCalls, 0);
+    await tester.pumpAndSettle();
+    expect(repository.thumbnailCalls, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    scope.dispose();
+  });
 }
 
 FeedInboxModerationDetails _moderationDetails(String excerpt) =>
@@ -502,6 +595,56 @@ FeedInboxModerationDetails _moderationDetails(String excerpt) =>
       'photo_count': 2,
       'excerpt': excerpt,
     });
+
+class _UnusedSupabaseClient extends Fake implements SupabaseClient {}
+
+class _ThumbnailFeed extends FeedRepository {
+  _ThumbnailFeed({required super.client, required super.accounts});
+
+  int thumbnailCalls = 0;
+  final _page = FeedInboxPage.fromJson({
+    'items': [
+      {
+        'id': 'thumb-item',
+        'post_id': 'post',
+        'kind': 'post_like',
+        'occurred_at': '2026-12-03T19:00:00Z',
+        'unread': false,
+        'actor_count': 1,
+        'actors': [
+          {'id': 'actor', 'display_name': 'reader'},
+        ],
+        'thumbnail': {
+          'id': 'photo',
+          'post_id': 'post',
+          'author_id': 'viewer',
+          'audience': 'public',
+          'path': 'post/preview.jpg',
+        },
+      },
+    ],
+    'page_unread_count': 0,
+  });
+
+  @override
+  Future<FeedInboxPage> getInbox(
+    AccountSessionSnapshot account, {
+    String? cursor,
+    int limit = 20,
+  }) async => _page;
+
+  @override
+  Future<Uint8List> downloadInboxThumbnail(
+    FeedInboxThumbnail thumbnail, {
+    required AccountSessionSnapshot account,
+    required bool Function() stillNeeded,
+    bool? Function()? networkAvailable,
+  }) async {
+    expect(stillNeeded(), isTrue);
+    thumbnailCalls++;
+    throw StateError('The test measures when thumbnail work starts');
+  }
+}
 
 class _Feed extends Fake
     implements

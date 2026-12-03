@@ -103,6 +103,7 @@ void main() {
       await inbox.loadMore();
       expect(inbox.state.cursor, 'b');
       expect(ids(inbox), ['first']);
+      expect(inbox.state.status, FeedInboxStatus.continuationPaused);
       await inbox.loadMore();
       expect(inbox.state.cursor, isNull);
       expect(ids(inbox), ['first', 'last']);
@@ -159,7 +160,7 @@ void main() {
       head.complete(_page(['new'], next: 'a'));
       await recovery;
       expect(repository.cursors, [null, 'expired', null, 'a', 'b', 'c', 'd']);
-      expect(inbox.state.status, FeedInboxStatus.recoveryPaused);
+      expect(inbox.state.status, FeedInboxStatus.continuationPaused);
       expect(identical(inbox.state.entries, oldEntries), isTrue);
 
       await inbox.loadMore(viewportRows: viewportRows);

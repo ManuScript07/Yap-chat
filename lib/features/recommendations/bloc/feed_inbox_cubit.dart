@@ -17,7 +17,7 @@ enum FeedInboxStatus {
   paging,
   retryingPage,
   pageFailed,
-  recoveryPaused,
+  continuationPaused,
 }
 
 typedef FeedInboxState = ({
@@ -156,11 +156,12 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     final head = cursor == null;
     final revision = head ? ++_revision : _revision;
     final started = _clock();
+    final previousStatus = state.status;
     final loading = head
         ? (inBackground && state.entries.isNotEmpty
               ? FeedInboxStatus.refreshingCached
               : FeedInboxStatus.refreshing)
-        : (state.status == FeedInboxStatus.pageFailed
+        : (previousStatus == FeedInboxStatus.pageFailed
               ? FeedInboxStatus.retryingPage
               : FeedInboxStatus.paging);
     final feedback = feedbackDuration > Duration.zero
@@ -172,15 +173,14 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
         await feedback;
         if (!_accept(revision)) return;
       }
-      _show(
-        state.entries,
-        head
-            ? (state.entries.isEmpty
-                  ? FeedInboxStatus.refreshFailed
-                  : FeedInboxStatus.ready)
-            : FeedInboxStatus.pageFailed,
-        state.cursor,
-      );
+      final status = switch ((head, state.entries.isEmpty, previousStatus)) {
+        (false, _, _) => FeedInboxStatus.pageFailed,
+        (true, true, _) => FeedInboxStatus.refreshFailed,
+        (true, false, FeedInboxStatus.continuationPaused) =>
+          FeedInboxStatus.continuationPaused,
+        _ => FeedInboxStatus.ready,
+      };
+      _show(state.entries, status, state.cursor);
       return;
     }
     _show(state.entries, loading, state.cursor);
@@ -193,7 +193,7 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
       if (feedback != null) await feedback;
       if (!_accept(revision)) return;
       if (page == null && recovered == null) {
-        _show(state.entries, FeedInboxStatus.recoveryPaused, cursor);
+        _show(state.entries, FeedInboxStatus.continuationPaused, cursor);
         return;
       }
       final replacing = head || recovered != null;
@@ -216,10 +216,16 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
       if (replacing) _recovery = null;
       if (recovered != null) _recoveryRevision++;
       final next = recovered != null ? recovered.next : page!.nextCursor;
+      final continuation = next == cursor ? null : next;
+      // A filtered page can advance the cursor without moving the scroll extent.
+      final paused =
+          !replacing &&
+          continuation != null &&
+          entries.length == state.entries.length;
       _show(
         entries.values,
-        FeedInboxStatus.ready,
-        next == cursor ? null : next,
+        paused ? FeedInboxStatus.continuationPaused : FeedInboxStatus.ready,
+        continuation,
       );
       await _persist(revision);
     } on PostgrestException catch (error) {
