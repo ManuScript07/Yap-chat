@@ -1327,7 +1327,7 @@ void main() {
     final rootElement = tester.element(rootFinder);
     final top = tester.getTopLeft(rootFinder).dy;
     final actionPosition = tester.getTopLeft(find.text('show replies'));
-    expect(tester.widget<FeedCommentEntrance>(rootFinder).animate, isFalse);
+    expect(tester.widget<FeedRowEntrance>(rootFinder).animate, isFalse);
     await tester.tap(find.text('show replies'));
     await tester.pump();
     await tester.pump(feedCommentMotionDuration);

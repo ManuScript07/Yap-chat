@@ -5,6 +5,11 @@ import 'feed_action_button.dart';
 
 const feedPaginationIndicatorSize = 22.0;
 
+TextStyle feedPaginationLabelStyle(BuildContext context) =>
+    (Theme.of(context).textTheme.labelLarge ?? const TextStyle()).copyWith(
+      fontWeight: FontWeight.w700,
+    );
+
 PullRefreshIndicator feedPaginationIndicator({
   Key? key,
   double opacity = 1,
@@ -34,10 +39,7 @@ class FeedPaginationAction extends StatelessWidget {
   Widget build(BuildContext context) => TextButton(
     onPressed: onPressed,
     style: FeedActionButton.style(alignment).copyWith(
-      textStyle: WidgetStatePropertyAll(
-        Theme.of(context).textTheme.labelLarge
-            ?.copyWith(fontWeight: FontWeight.w700),
-      ),
+      textStyle: WidgetStatePropertyAll(feedPaginationLabelStyle(context)),
     ),
     child: Text(label),
   );

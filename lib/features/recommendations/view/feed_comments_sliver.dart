@@ -485,7 +485,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
                   final grow = _entering.remove(row.key);
                   return row.comment == null
                       ? KeyedSubtree(key: row.key, child: row.build())
-                      : FeedCommentEntrance(
+                      : FeedRowEntrance(
                           key: row.key,
                           animate: grow != null,
                           grow: grow ?? false,

@@ -734,6 +734,9 @@ class _RecommendationsPageState extends State<RecommendationsPage>
                       textColor: colors.onPrimary,
                       size: 21,
                       maintainSize: false,
+                      textStyle: AppTextStyles.navigationBadgeNumber.copyWith(
+                        fontSize: 11,
+                      ),
                     ),
                   ),
                 );

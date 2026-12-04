@@ -126,6 +126,16 @@ void main() {
         final buttonRect = tester.getRect(inboxButton);
         expect(buttonRect.size, const Size(42, 42));
         expect(find.text('2'), findsOneWidget);
+        final countStyle = tester.widget<Text>(find.text('2')).style!;
+        expect(
+          countStyle.fontWeight,
+          AppTextStyles.navigationBadgeNumber.fontWeight,
+        );
+        expect(
+          countStyle.fontVariations,
+          AppTextStyles.navigationBadgeNumber.fontVariations,
+        );
+        expect(countStyle.fontSize, 11);
         await tester.tap(inboxButton);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
@@ -401,10 +411,103 @@ void main() {
         expect(tester.getCenter(retry), center);
         expect(scroll.pixels, offset);
         await tester.pumpWidget(const SizedBox.shrink());
-      scope.dispose();
+        scope.dispose();
       },
     );
   }
+
+  testWidgets(
+    'older collapses and pull refresh inserts new rows without a jump',
+    (tester) async {
+      const size = Size(380, 520);
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final accounts = AccountSessionController(initialUserId: 'viewer');
+      final repository = _Feed();
+      final scope = FeedAccountScope(accounts, repository);
+      addTearDown(scope.dispose);
+      const ids = ['first', 'second', 'third', 'fourth'];
+      repository.respond = (_) async =>
+          repository.pageOf(ids, unread: {'first'});
+      await tester.pumpWidget(
+        MultiRepositoryProvider(
+          providers: [
+            RepositoryProvider<AccountSessionController>.value(value: accounts),
+            RepositoryProvider<FeedAccountScope>.value(value: scope),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.dark(),
+            locale: const Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const FeedInboxScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final label = find.text('older');
+      final second = find.byKey(const ValueKey('second'));
+      final before = tester.getTopLeft(second).dy;
+      expect(tester.getCenter(label).dx, closeTo(size.width / 2, 0.5));
+      final style = tester.widget<Text>(label).style!;
+      expect(
+        style.color,
+        Theme.of(tester.element(label)).colorScheme.onSurface,
+      );
+      expect(style.fontWeight, FontWeight.w700);
+      expect(style.fontSize, 16);
+
+      repository.respond = (_) async => repository.pageOf(ids);
+      await scope.inboxFor(accounts.capture())!.open();
+      await tester.pump();
+      expect(tester.getTopLeft(second).dy, closeTo(before, 0.5));
+      await tester.pump(const Duration(milliseconds: 90));
+      final during = tester.getTopLeft(second).dy;
+      expect(during, lessThan(before));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(second).dy, lessThan(during));
+      expect(label, findsNothing);
+
+      final response = Completer<FeedInboxPage>();
+      repository.respond = (_) => response.future;
+      await tester.timedDragFrom(
+        const Offset(180, 160),
+        const Offset(0, 250),
+        const Duration(milliseconds: 300),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(repository.cursors, [null, null, null]);
+      final first = find.byKey(const ValueKey('first'));
+      final added = find.byKey(
+        const ValueKey('new notice'),
+        skipOffstage: false,
+      );
+      final previous = tester.getTopLeft(first).dy;
+      final refresh = scope.inboxFor(accounts.capture())!.refresh();
+      response.complete(
+        repository.pageOf(['new notice', ...ids], unread: {'new notice'}),
+      );
+      await refresh;
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getTopLeft(first).dy, closeTo(previous, 0.5));
+      expect(added, findsOneWidget);
+      final initialHeight = tester.getSize(added).height;
+      await tester.pump(const Duration(milliseconds: 60));
+      final growingHeight = tester.getSize(added).height;
+      expect(growingHeight, greaterThan(initialHeight));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(added).height, greaterThan(growingHeight));
+      expect(
+        tester.getTopLeft(added).dy,
+        lessThan(tester.getTopLeft(first).dy),
+      );
+      expect(repository.cursors, [null, null, null]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      scope.dispose();
+    },
+  );
 
   testWidgets('cursor recovery keeps the nearest surviving row in place', (
     tester,
@@ -821,12 +924,15 @@ class _Feed extends Fake
         ],
       };
 
-  FeedInboxPage pageOf(Iterable<String> ids, {String? next}) =>
-      FeedInboxPage.fromJson({
-        'items': [for (final id in ids) _like(id, id)],
-        'next_cursor': next,
-        'page_unread_count': 0,
-      });
+  FeedInboxPage pageOf(
+    Iterable<String> ids, {
+    String? next,
+    Set<String> unread = const {},
+  }) => FeedInboxPage.fromJson({
+    'items': [for (final id in ids) _like(id, id, unread: unread.contains(id))],
+    'next_cursor': next,
+    'page_unread_count': 0,
+  });
 
   @override
   Future<FeedInboxModerationDetails?> getInboxModeration(

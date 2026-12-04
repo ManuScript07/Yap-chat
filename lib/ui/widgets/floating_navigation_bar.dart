@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:yap_chat/core/core.dart';
 
+import '../theme/theme.dart';
 import 'animated_unread_badge.dart';
 import 'floating_navigation_geometry.dart';
 
@@ -293,11 +294,7 @@ class _NavigationDestination extends StatelessWidget {
                                 color: context.colorScheme.primary,
                                 textColor: context.scaffoldBackgroundColor,
                                 size: 20,
-                                textStyle: const TextStyle(
-                                  fontFamily: 'RobotoFlex',
-                                  fontWeight: FontWeight.w800,
-                                  fontVariations: [FontVariation('wght', 800)],
-                                ),
+                                textStyle: AppTextStyles.navigationBadgeNumber,
                               ),
                             ),
                           ),

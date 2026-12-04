@@ -4,6 +4,12 @@ import 'package:google_fonts/google_fonts.dart';
 abstract class AppTextStyles {
   static const _robotoFlexFamily = 'RobotoFlex';
 
+  static const navigationBadgeNumber = TextStyle(
+    fontFamily: _robotoFlexFamily,
+    fontWeight: FontWeight.w800,
+    fontVariations: [FontVariation('wght', 800)],
+  );
+
   // Figma Yap: Auth page for GPT. Colors are supplied by each existing view.
   static const authWelcome = TextStyle(
     fontSize: 32,

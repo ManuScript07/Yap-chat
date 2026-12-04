@@ -17,8 +17,8 @@ class FeedCommentExit extends StatelessWidget {
   );
 }
 
-class FeedCommentEntrance extends StatefulWidget {
-  const FeedCommentEntrance({
+class FeedRowEntrance extends StatefulWidget {
+  const FeedRowEntrance({
     super.key,
     required this.animate,
     this.grow = false,
@@ -30,10 +30,10 @@ class FeedCommentEntrance extends StatefulWidget {
   final Widget child;
 
   @override
-  State<FeedCommentEntrance> createState() => _FeedCommentEntranceState();
+  State<FeedRowEntrance> createState() => _FeedRowEntranceState();
 }
 
-class _FeedCommentEntranceState extends State<FeedCommentEntrance> {
+class _FeedRowEntranceState extends State<FeedRowEntrance> {
   late final bool _animate = widget.animate;
   late final bool _grow = widget.grow;
 
