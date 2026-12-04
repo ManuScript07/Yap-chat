@@ -479,7 +479,9 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
         if (page.started || row.id != preview?.id)
           row.id: preview?.id == row.id ? preview! : row,
     };
-    return rows.values.where((row) => !row.deleted).toList(growable: false);
+    return rows.values
+        .where((row) => !row.deleted || row.keepPlaceholder)
+        .toList(growable: false);
   }
 
   bool isExpanded(String root) => _threads.containsKey(root);

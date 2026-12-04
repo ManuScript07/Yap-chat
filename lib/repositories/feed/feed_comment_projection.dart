@@ -17,6 +17,7 @@ Map<String, Object?> encodeFeedComment(
     },
   'text': comment.text,
   if (comment.deleted) 'state': 'deleted',
+  if (comment.keepPlaceholder) 'keep_placeholder': true,
   'created_at': comment.createdAt?.toIso8601String(),
   if (comment.replyTo case final target?)
     'reply_to': encodeFeedCommentReplyTarget(target),
@@ -51,6 +52,7 @@ FeedComment decodeFeedComment(
     avatarRevision: author?['avatar_updated_at'] as String?,
     text: row['text'] as String?,
     deleted: row['state'] == 'deleted',
+    keepPlaceholder: row['keep_placeholder'] == true,
     createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
     replyTo: decodeFeedCommentReplyTarget(row['reply_to']),
     replyPreview: preview == null || !includePreview

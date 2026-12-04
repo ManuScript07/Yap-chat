@@ -1300,6 +1300,51 @@ void main() {
     ]);
   });
 
+  testWidgets('a reply removed by moderation retains its placeholder', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(440, 870);
+    addTearDown(tester.view.reset);
+    const reply = FeedComment(
+      id: 'kept-reply',
+      rootId: 'root',
+      authorId: 'writer',
+      text: 'kept reply',
+    );
+    const root = FeedComment(
+      id: 'root',
+      authorId: 'author',
+      text: 'branch root',
+      replyCount: 2,
+      hasMoreReplies: true,
+      replyPreview: reply,
+    );
+    const removed = FeedComment(
+      id: 'removed-reply',
+      rootId: 'root',
+      deleted: true,
+      keepPlaceholder: true,
+    );
+    repository.commentPage = (_, rootId) async =>
+        (comments: rootId == null ? [root] : [removed, reply], next: null);
+
+    await show(tester);
+    await tester.tap(find.text('show replies'));
+    await tester.pumpAndSettle();
+
+    final placeholder = find.byKey(const ValueKey('removed-reply'));
+    expect(placeholder, findsOneWidget);
+    expect(find.text('kept reply'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: placeholder,
+        matching: find.byTooltip('comment options'),
+      ),
+      findsNothing,
+    );
+  });
+
   testWidgets('loading an expanded branch animates its new rows only once', (
     tester,
   ) async {

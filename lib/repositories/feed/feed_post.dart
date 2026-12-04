@@ -59,6 +59,7 @@ class FeedComment {
     this.replyCount = 0,
     this.hasMoreReplies,
     this.deleted = false,
+    this.keepPlaceholder = false,
     this.commentVersion = 0,
     this.postVersion = 0,
     this.reaction = (version: 0, liked: false, likes: 0),
@@ -79,6 +80,7 @@ class FeedComment {
   final int replyCount;
   final bool? hasMoreReplies;
   final bool deleted;
+  final bool keepPlaceholder;
   final int commentVersion;
   final int postVersion;
   final FeedReaction reaction;
@@ -110,6 +112,7 @@ class FeedComment {
     replyCount: replyCount ?? this.replyCount,
     hasMoreReplies: hasMoreReplies,
     deleted: deleted || markDeleted,
+    keepPlaceholder: keepPlaceholder,
     commentVersion: commentVersion,
     postVersion: postVersion,
     reaction: redactContent
