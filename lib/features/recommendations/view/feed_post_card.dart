@@ -159,7 +159,7 @@ class _FeedPostCardState extends State<FeedPostCard>
                         onOpenPost: widget.onOpenPost,
                         onOpenComments: widget.onOpenComments,
                       ),
-                    if (details) _DetailsTimestamp(post: post),
+                    if (details) FeedPostTimestamp(post: post),
                     FeedPostFooter(
                       post: post,
                       actions: timeline.actions,
@@ -386,32 +386,6 @@ mixin _FeedAuthorNavigation<T extends StatefulWidget> on State<T> {
       actions?.endProfile();
       if (animateAvatar && mounted) setState(() => _openingProfile = false);
     }
-  }
-}
-
-class _DetailsTimestamp extends StatelessWidget {
-  const _DetailsTimestamp({required this.post});
-  final FeedPost post;
-
-  @override
-  Widget build(BuildContext context) {
-    final date = post.createdAt.toLocal();
-    final format = MaterialLocalizations.of(context);
-    final time = format.formatTimeOfDay(
-      TimeOfDay.fromDateTime(date),
-      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-    );
-    return Padding(
-      padding: const EdgeInsets.only(top: 14, bottom: 2),
-      child: Text(
-        '$time · ${format.formatMediumDate(date)} · ${date.year}'
-        '${post.edited ? ' · ${context.l10n.feedEdited}' : ''}',
-        style: AppTextStyles.metadata.copyWith(
-          color: context.colorScheme.outline,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
   }
 }
 

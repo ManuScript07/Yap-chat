@@ -260,6 +260,30 @@ abstract class AppLocalizations {
   /// **'решение модерации'**
   String get feedModerationTitle;
 
+  /// No description provided for @feedModerationHiddenPostTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'скрытый пост'**
+  String get feedModerationHiddenPostTitle;
+
+  /// No description provided for @feedModerationRemovedPostTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'удалённый пост'**
+  String get feedModerationRemovedPostTitle;
+
+  /// No description provided for @feedModerationHiddenCommentTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'скрытый комментарий'**
+  String get feedModerationHiddenCommentTitle;
+
+  /// No description provided for @feedModerationRemovedCommentTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'удалённый комментарий'**
+  String get feedModerationRemovedCommentTitle;
+
   /// No description provided for @feedModerationUnavailable.
   ///
   /// In ru, this message translates to:

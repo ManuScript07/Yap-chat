@@ -626,6 +626,8 @@ void main() {
   testWidgets(
     'moderation details load on demand, retry and clear on account change',
     (tester) async {
+      await tester.binding.setSurfaceSize(const Size(380, 740));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       final accounts = AccountSessionController(initialUserId: 'viewer');
       final repository = _Feed();
       var online = true;
@@ -666,8 +668,9 @@ void main() {
       expect(repository.decisions, ['decision']);
       expect(find.text('couldn’t load the decision details'), findsOneWidget);
 
-      final sheet = find.byType(BottomSheet);
-      final bounds = tester.getRect(sheet);
+      final screen = find.byKey(const ValueKey('feed-moderation-screen'));
+      expect(find.byType(BottomSheet), findsNothing);
+      final bounds = tester.getRect(screen);
       final retry = find.text('try again');
       final buttonCenter = tester.getCenter(retry);
       final indicator = find.byKey(
@@ -678,7 +681,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 90));
       expect(repository.decisions, ['decision']);
-      expect(tester.getRect(sheet), bounds);
+      expect(tester.getRect(screen), bounds);
       expect(tester.getCenter(indicator), buttonCenter);
       expect(tester.widget<PullRefreshIndicator>(indicator).opacity, 1);
       expect(tester.widget<PullRefreshIndicator>(indicator).size, 22);
@@ -690,16 +693,29 @@ void main() {
       await tester.tap(retry);
       await tester.pump();
       expect(repository.decisions, ['decision', 'decision']);
-      expect(tester.getRect(sheet), bounds);
+      expect(tester.getRect(screen), bounds);
       retryResponse.complete(_moderationDetails('the identified post'));
       await tester.pumpAndSettle();
       expect(repository.decisions, ['decision', 'decision']);
+      expect(find.text('deleted post'), findsOneWidget);
+      expect(find.text('moderated author'), findsOneWidget);
       expect(find.text('the identified post'), findsOneWidget);
       expect(find.text('removed'), findsOneWidget);
       expect(find.text('material-id'), findsOneWidget);
+      final body = tester.widget<Text>(find.text('the identified post'));
+      final first = (body.textSpan! as TextSpan).children!.first as TextSpan;
+      expect(first.text, 'the');
+      expect(first.style?.fontWeight, FontWeight.bold);
+
+      await tester.binding.setSurfaceSize(const Size(740, 380));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(find.text('deleted post')).dx, closeTo(370, 1));
+      expect(find.text('the identified post'), findsOneWidget);
+      expect(repository.decisions, hasLength(2));
 
       tester.state<NavigatorState>(find.byType(Navigator)).pop();
       await tester.pumpAndSettle();
+      await tester.ensureVisible(row);
       await tester.tap(row);
       await tester.pump();
       expect(repository.decisions, ['decision', 'decision', 'decision']);
@@ -778,6 +794,13 @@ FeedInboxModerationDetails _moderationDetails(String excerpt) =>
       'published_at': '2026-12-03T18:00:00Z',
       'photo_count': 2,
       'excerpt': excerpt,
+      'author': {'id': 'viewer', 'display_name': 'moderated author'},
+      'formatting': {
+        'version': 1,
+        'spans': [
+          {'start': 0, 'end': 3, 'style': 'bold'},
+        ],
+      },
     });
 
 class _UnusedSupabaseClient extends Fake implements SupabaseClient {}

@@ -131,6 +131,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedModerationTitle => 'moderation decision';
 
   @override
+  String get feedModerationHiddenPostTitle => 'hidden post';
+
+  @override
+  String get feedModerationRemovedPostTitle => 'deleted post';
+
+  @override
+  String get feedModerationHiddenCommentTitle => 'hidden comment';
+
+  @override
+  String get feedModerationRemovedCommentTitle => 'deleted comment';
+
+  @override
   String get feedModerationUnavailable => 'decision details are unavailable';
 
   @override

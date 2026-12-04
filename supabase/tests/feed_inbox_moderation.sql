@@ -5,14 +5,18 @@ declare
   v_owner uuid := gen_random_uuid();
   v_peer uuid := gen_random_uuid();
   v_post uuid := gen_random_uuid();
+  v_restricted_post uuid := gen_random_uuid();
   v_parent uuid := gen_random_uuid();
   v_comment uuid := gen_random_uuid();
   v_visible_comment uuid := gen_random_uuid();
   v_post_decision uuid := gen_random_uuid();
+  v_restricted_hide uuid := gen_random_uuid();
+  v_restricted_removal uuid := gen_random_uuid();
   v_comment_decision uuid := gen_random_uuid();
   v_visible_decision uuid := gen_random_uuid();
   v_post_body text := E'first line\n' || repeat('x', 989);
   v_comment_body text := E'comment\n' || repeat('z', 192);
+  v_format jsonb := '{"version":1,"spans":[{"start":0,"end":5,"style":"bold"}]}';
   v_group uuid;
   v_comment_group uuid;
   v_details jsonb;
@@ -22,6 +26,7 @@ begin
       'yap_feed_media_worker', 'yap_feed_vision_worker', 'yap_recommendation_exporter', 'authenticated'] loop
     if has_table_privilege(role_name, 'feed.inbox_moderation_details', 'SELECT')
         or has_function_privilege(role_name, 'private.moderate_feed_content(uuid,text,uuid,text,boolean)', 'EXECUTE')
+        or has_function_privilege(role_name, 'private.capture_moderation_preview_format()', 'EXECUTE')
         or (role_name <> 'authenticated' and (
           has_function_privilege(role_name, 'public.get_feed_inbox_moderation(uuid)', 'EXECUTE')
           or has_function_privilege(role_name, 'private.get_feed_inbox_moderation_impl(uuid)', 'EXECUTE')
@@ -36,7 +41,8 @@ begin
 
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', v_owner::text, true);
-  perform public.publish_feed_post(v_post, v_post_body, 'friends', 'en', '{}', null);
+  perform public.publish_feed_post(v_post, v_post_body, 'friends', 'en', '{}', null, v_format);
+  perform public.publish_feed_post(v_restricted_post, 'Second formatted post', 'public', 'en', '{}', null, v_format);
   perform set_config('request.jwt.claim.sub', v_peer::text, true);
   perform public.publish_feed_post(v_parent, 'Independent parent fixture', 'public', 'en', '{}', null);
   perform set_config('request.jwt.claim.sub', v_owner::text, true);
@@ -48,7 +54,9 @@ begin
       or not private.moderate_feed_content(v_post_decision, 'post', v_post)
       or not private.moderate_feed_content(v_comment_decision, 'comment', v_comment, 'rules_violation', false)
       or not private.moderate_feed_content(v_comment_decision, 'comment', v_comment)
-      or not private.moderate_feed_content(v_visible_decision, 'comment', v_visible_comment, 'privacy') then
+      or not private.moderate_feed_content(v_visible_decision, 'comment', v_visible_comment, 'privacy')
+      or not private.moderate_feed_content(v_restricted_hide, 'post', v_restricted_post, 'spam', true)
+      or not private.remove_feed_content(v_restricted_removal, 'post', v_restricted_post, 'privacy', 'operator', false) then
     raise exception 'Moderation or replay failed';
   end if;
   begin
@@ -69,13 +77,18 @@ begin
   v_details := public.get_feed_inbox_moderation(v_post_decision);
   if v_details->>'state' is distinct from 'hidden' or v_details->>'material_id' is distinct from v_post::text
       or v_details->>'reason_code' is distinct from 'rules_violation' or v_details->>'excerpt' is distinct from v_post_body
+      or v_details#>>'{author,id}' is distinct from v_owner::text or v_details->'formatting' is distinct from v_format
       or v_details->>'published_at' is null or v_details->>'decided_at' is null then
     raise exception 'Confirmed post details are incomplete';
   end if;
   v_details := public.get_feed_inbox_moderation(v_comment_decision);
   if v_details->>'material_kind' is distinct from 'comment' or v_details->>'material_id' is distinct from v_comment::text
-      or v_details ?| array['excerpt', 'post_id', 'actors', 'thumbnail'] then
+      or v_details ?| array['excerpt', 'formatting', 'post_id', 'actors', 'thumbnail'] then
     raise exception 'Comment details leaked protected content';
+  end if;
+  if public.get_feed_inbox_moderation(v_restricted_hide) ?| array['excerpt', 'formatting']
+      or public.get_feed_inbox_moderation(v_restricted_removal) ?| array['excerpt', 'formatting'] then
+    raise exception 'Restricted removal disclosed previously approved text or formatting';
   end if;
   v_details := public.get_feed_inbox_moderation(v_visible_decision);
   if v_details->>'material_id' is distinct from v_visible_comment::text
@@ -112,7 +125,8 @@ begin
   set local role authenticated;
   v_details := public.get_feed_inbox_moderation(v_post_decision);
   if v_details->>'state' is distinct from 'removed' or v_details->>'published_at' is null
-      or v_details->>'excerpt' is distinct from v_post_body then
+      or v_details->>'excerpt' is distinct from v_post_body
+      or v_details->'formatting' is distinct from v_format then
     raise exception 'A hard delete made the approved snapshot unavailable';
   end if;
   reset role;

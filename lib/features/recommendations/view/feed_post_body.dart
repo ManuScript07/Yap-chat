@@ -19,17 +19,23 @@ class FeedPostBody extends StatefulWidget {
   const FeedPostBody({
     super.key,
     required this.post,
-    required this.timeline,
+    required FeedCubit this.timeline,
     required this.details,
-    required this.onOpen,
+    required VoidCallback this.onOpen,
     this.compact = false,
   });
 
+  const FeedPostBody.readOnly({super.key, required this.post})
+    : timeline = null,
+      details = true,
+      compact = false,
+      onOpen = null;
+
   final FeedPost post;
-  final FeedCubit timeline;
+  final FeedCubit? timeline;
   final bool details;
   final bool compact;
-  final VoidCallback onOpen;
+  final VoidCallback? onOpen;
 
   @override
   State<FeedPostBody> createState() => _FeedPostBodyState();
@@ -57,7 +63,8 @@ class _FeedPostBodyState extends State<FeedPostBody> {
   void didUpdateWidget(FeedPostBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.post.text != widget.post.text ||
-        !listEquals(oldWidget.post.links, widget.post.links)) {
+        !listEquals(oldWidget.post.links, widget.post.links) ||
+        (oldWidget.timeline == null) != (widget.timeline == null)) {
       _parse();
     }
     if (!identical(oldWidget.post, widget.post)) _body = null;
@@ -76,17 +83,20 @@ class _FeedPostBodyState extends State<FeedPostBody> {
         (
           start: entity.start,
           end: entity.end,
-          recognizer: TapGestureRecognizer()
-            ..onTap = () => unawaited(_open(entity)),
+          recognizer: widget.timeline == null
+              ? null
+              : (TapGestureRecognizer()
+                  ..onTap = () => unawaited(_open(entity))),
         ),
     ];
     _recognizers.addAll(
-      _links.map((link) => link.recognizer! as TapGestureRecognizer),
+      _links.map((link) => link.recognizer).whereType<TapGestureRecognizer>(),
     );
   }
 
   Future<void> _open(MessageTextEntity entity) async {
     final timeline = widget.timeline;
+    if (timeline == null) return;
     bool active() => mounted && timeline.isCurrentAccount();
     if (!active()) return;
     if (entity.type == MessageTextEntityType.link) {
@@ -132,7 +142,7 @@ class _FeedPostBodyState extends State<FeedPostBody> {
     }
   }
 
-  void _expand() => widget.timeline.toggleExpanded(widget.post.id);
+  void _expand() => widget.timeline?.toggleExpanded(widget.post.id);
 
   @override
   Widget build(BuildContext context) {
@@ -153,9 +163,10 @@ class _FeedPostBodyState extends State<FeedPostBody> {
     if (widget.compact) {
       return Text.rich(text, maxLines: 3, overflow: TextOverflow.ellipsis);
     }
-    if (widget.details) return Text.rich(text);
+    final timeline = widget.timeline;
+    if (widget.details || timeline == null) return Text.rich(text);
     return BlocSelector<FeedCubit, FeedState, bool>(
-      bloc: widget.timeline,
+      bloc: timeline,
       selector: (state) => state.expandedIds.contains(widget.post.id),
       builder: (context, expanded) => LayoutBuilder(
         builder: (context, constraints) {

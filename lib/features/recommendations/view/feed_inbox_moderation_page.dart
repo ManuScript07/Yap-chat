@@ -1,0 +1,310 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:yap_chat/core/core.dart';
+import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
+import 'package:yap_chat/repositories/feed/feed.dart';
+import 'package:yap_chat/ui/ui.dart';
+
+import 'feed_pagination_retry.dart';
+import 'feed_post_body.dart';
+import 'feed_post_controls.dart';
+import 'feed_screen_header.dart';
+
+Future<void> showFeedInboxModeration(
+  BuildContext context, {
+  required FeedInboxItem notice,
+  required String decisionId,
+  required AccountSessionController accounts,
+  required FeedInboxCubit inbox,
+}) async {
+  final account = inbox.account;
+  bool isCurrent() => inbox.active && accounts.isCurrent(account);
+
+  await Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) => ValueListenableBuilder(
+        valueListenable: accounts.generationChanges,
+        builder: (context, _, _) => isCurrent()
+            ? BlocProvider(
+                create: (_) => FeedInboxModerationCubit(
+                  inbox: inbox,
+                  decisionId: decisionId,
+                )..load(),
+                child: _ModerationPage(notice: notice, inbox: inbox),
+              )
+            : const _ModerationPage(),
+      ),
+    ),
+  );
+}
+
+class _ModerationPage extends StatelessWidget {
+  const _ModerationPage({this.notice, this.inbox});
+
+  final FeedInboxItem? notice;
+  final FeedInboxCubit? inbox;
+
+  @override
+  Widget build(BuildContext context) {
+    final item = notice;
+    final source = inbox;
+    if (item == null || source == null) {
+      return _screen(context, null, _unavailable(context));
+    }
+    return BlocBuilder<FeedInboxModerationCubit, FeedModerationDetailsState>(
+      builder: (context, state) =>
+          _screen(context, state.details, switch (state.status) {
+            FeedModerationDetailsStatus.loading => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: feedPaginationIndicator()),
+            ),
+            FeedModerationDetailsStatus.ready => _Details(
+              details: state.details!,
+              inbox: source,
+            ),
+            FeedModerationDetailsStatus.unavailable => _unavailable(context),
+            FeedModerationDetailsStatus.failed ||
+            FeedModerationDetailsStatus.retrying => _RetryDetails(
+              notice: item,
+              retrying: state.status == FeedModerationDetailsStatus.retrying,
+            ),
+          }),
+    );
+  }
+
+  Widget _screen(
+    BuildContext context,
+    FeedInboxModerationDetails? details,
+    Widget content,
+  ) {
+    final safe = MediaQuery.paddingOf(context);
+    final l10n = context.l10n;
+    final comment = details?.material == FeedModerationMaterial.comment;
+    final title = switch (details?.state) {
+      FeedModerationState.hidden =>
+        comment
+            ? l10n.feedModerationHiddenCommentTitle
+            : l10n.feedModerationHiddenPostTitle,
+      FeedModerationState.removed =>
+        comment
+            ? l10n.feedModerationRemovedCommentTitle
+            : l10n.feedModerationRemovedPostTitle,
+      _ => l10n.feedModerationTitle,
+    };
+    const gutter = PrimaryHeaderGeometry.horizontalPadding;
+    return Scaffold(
+      key: const ValueKey('feed-moderation-screen'),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          ListView(
+            padding: EdgeInsets.fromLTRB(
+              safe.left + gutter,
+              FeedScreenHeader.extentOf(context),
+              safe.right + gutter,
+              safe.bottom + 16,
+            ),
+            children: [
+              AnimatedSize(
+                alignment: AlignmentDirectional.topCenter,
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                child: content,
+              ),
+            ],
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: FeedScreenHeader(
+              title: title,
+              onBack: () => Navigator.of(context).maybePop(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _unavailable(BuildContext context) =>
+      Text(context.l10n.feedModerationUnavailable, style: _bodyStyle(context));
+}
+
+class _RetryDetails extends StatelessWidget {
+  const _RetryDetails({required this.notice, required this.retrying});
+
+  final FeedInboxItem notice;
+  final bool retrying;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        notice.kind == FeedInboxKind.postModerated
+            ? context.l10n.feedInboxPostModerated
+            : context.l10n.feedInboxCommentModerated,
+        style: _bodyStyle(context),
+      ),
+      Text(_date(context, notice.occurredAt), style: _metadataStyle(context)),
+      const SizedBox(height: 8),
+      Text(context.l10n.feedModerationFailed, style: _bodyStyle(context)),
+      const SizedBox(height: 8),
+      Align(
+        child: FeedPaginationRetry(
+          label: context.l10n.feedRetry,
+          retrying: retrying,
+          onPressed: () => context.read<FeedInboxModerationCubit>().load(
+            minimumFeedback: PullRefresh.minimumFeedbackDuration,
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+class _Details extends StatelessWidget {
+  const _Details({required this.details, required this.inbox});
+
+  final FeedInboxModerationDetails details;
+  final FeedInboxCubit inbox;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final material = switch (details.material) {
+      FeedModerationMaterial.post => l10n.feedModerationPost,
+      FeedModerationMaterial.comment => l10n.feedModerationComment,
+      FeedModerationMaterial.repost => l10n.feedModerationRepost,
+      FeedModerationMaterial.quote => l10n.feedModerationQuote,
+    };
+    final state = switch (details.state) {
+      FeedModerationState.hidden => l10n.feedModerationHidden,
+      FeedModerationState.removed => l10n.feedModerationRemoved,
+      FeedModerationState.restored => l10n.feedModerationRestored,
+    };
+    final reason = switch (details.reason) {
+      FeedModerationReason.rulesViolation => l10n.feedModerationRulesViolation,
+      FeedModerationReason.spam => l10n.feedModerationSpam,
+      FeedModerationReason.harassment => l10n.feedModerationHarassment,
+      FeedModerationReason.privacy => l10n.feedModerationPrivacy,
+    };
+    final fields = [
+      (l10n.feedModerationMaterialLabel, material),
+      (l10n.feedModerationStateLabel, state),
+      (l10n.feedModerationReasonLabel, reason),
+      (l10n.feedModerationDecidedAt, _date(context, details.decidedAt)),
+      if (details.photoCount case final count? when count > 0)
+        (l10n.feedModerationPhotoCount, '$count'),
+      (l10n.feedModerationMaterialId, details.materialId),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _ModeratedMaterial(details: details, inbox: inbox),
+        if (details.excerpt != null ||
+            details.author != null ||
+            details.publishedAt != null)
+          const SizedBox(height: 12),
+        for (final (label, value) in fields)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: _metadataStyle(context)),
+                Text(value, style: _bodyStyle(context)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ModeratedMaterial extends StatelessWidget {
+  const _ModeratedMaterial({required this.details, required this.inbox});
+
+  final FeedInboxModerationDetails details;
+  final FeedInboxCubit inbox;
+
+  @override
+  Widget build(BuildContext context) {
+    final author = details.author?.id == inbox.account.userId
+        ? details.author
+        : null;
+    final post = FeedPost(
+      id: details.materialId,
+      authorId: inbox.account.userId,
+      authorName: author?.displayName ?? author?.username,
+      text: details.excerpt ?? '',
+      createdAt: details.publishedAt ?? details.decidedAt,
+      formatting: details.formatting,
+      links: details.links,
+    );
+    final repository = inbox.repository;
+    final avatarPath = author?.avatarPath;
+    const avatarSize = 40.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (author != null)
+          Row(
+            children: [
+              FeedAuthorAvatar.readOnly(
+                authorId: author.id,
+                avatarUrl: author.avatarUrl,
+                avatarPath: avatarPath,
+                avatarRevision: author.avatarRevision,
+                size: avatarSize,
+                avatarLoader: avatarPath != null && repository is FeedRepository
+                    ? () => repository.loadAvatar(avatarPath, inbox.account)
+                    : null,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FeedPostAuthorLine(
+                  post: post,
+                  showTimestamp: false,
+                  avatarSize: avatarSize,
+                ),
+              ),
+            ],
+          ),
+        if (post.text.isNotEmpty) ...[
+          if (author != null) const SizedBox(height: 4),
+          if (details.material == FeedModerationMaterial.comment)
+            Text(post.text, style: context.textTheme.bodyMedium)
+          else
+            FeedPostBody.readOnly(post: post),
+        ],
+        if (details.publishedAt != null) FeedPostTimestamp(post: post),
+      ],
+    );
+  }
+}
+
+TextStyle _bodyStyle(BuildContext context) =>
+    (context.textTheme.bodyMedium ?? const TextStyle())
+        .merge(AppTextStyles.feedPostBody)
+        .copyWith(fontWeight: FontWeight.w600, height: 1.2);
+
+TextStyle _metadataStyle(BuildContext context) =>
+    AppTextStyles.metadata.copyWith(
+      color: context.colorScheme.onSurfaceVariant,
+      fontSize: context.textTheme.labelMedium?.fontSize,
+      fontWeight: FontWeight.w500,
+    );
+
+String _date(BuildContext context, DateTime value) {
+  final format = MaterialLocalizations.of(context);
+  final local = value.toLocal();
+  final time = format.formatTimeOfDay(
+    TimeOfDay.fromDateTime(local),
+    alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+  );
+  return '${format.formatCompactDate(local)} · $time';
+}

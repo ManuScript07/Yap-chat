@@ -1,3 +1,4 @@
+import 'feed_formatting.dart';
 import 'feed_post.dart';
 
 enum FeedInboxKind {
@@ -220,7 +221,20 @@ class FeedInboxModerationDetails {
         _ => null,
       },
       photoCount = json['photo_count'] as int?,
-      excerpt = json['excerpt'] as String?;
+      excerpt = json['excerpt'] as String?,
+      author = switch (json['author']) {
+        final Map<String, dynamic> value when value['id'] is String =>
+          FeedInboxActor.fromJson(value),
+        _ => null,
+      },
+      formatting = decodeFeedFormatting(
+        json['excerpt'] as String? ?? '',
+        json['formatting'],
+      ),
+      links = decodeFeedLinks(
+        json['excerpt'] as String? ?? '',
+        json['formatting'],
+      );
 
   final String materialId;
   final FeedModerationMaterial material;
@@ -230,6 +244,9 @@ class FeedInboxModerationDetails {
   final DateTime? publishedAt;
   final int? photoCount;
   final String? excerpt;
+  final FeedInboxActor? author;
+  final List<FeedTextRange> formatting;
+  final List<FeedLinkRange> links;
 
   Map<String, Object?> toCacheJson() => {
     'material_id': materialId,
@@ -242,5 +259,8 @@ class FeedInboxModerationDetails {
     'published_at': publishedAt?.toIso8601String(),
     'photo_count': photoCount,
     'excerpt': ?excerpt,
+    if (author case final author?) 'author': author.toJson(),
+    if (formatting.isNotEmpty || links.isNotEmpty)
+      'formatting': encodeFeedFormatting(formatting, links),
   };
 }

@@ -99,9 +99,9 @@ begin
   end if;
   update feed.posts set deleted_at = statement_timestamp() where id = v_old;
   delete from private.feed_post_comment_cleanup_jobs where post_id = v_old;
-  update private.feed_post_comment_cleanup_backfill set after_post_id = (
+  insert into private.feed_post_comment_cleanup_backfill (singleton, after_post_id) values (true, (
     select id from feed.posts where id < v_old order by id desc limit 1
-  ) where singleton;
+  )) on conflict (singleton) do update set after_post_id = excluded.after_post_id;
   perform private.backfill_feed_post_comment_cleanup();
 
   if (select count(*) from private.feed_post_comment_cleanup_jobs where post_id in (v_post, v_moderated, v_old)) <> 3

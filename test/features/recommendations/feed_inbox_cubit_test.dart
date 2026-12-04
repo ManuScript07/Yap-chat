@@ -121,6 +121,8 @@ void main() {
     expect(sheet.state.status, FeedModerationDetailsStatus.ready);
     expect(sheet.state.details?.reason, FeedModerationReason.spam);
     expect(sheet.state.details?.excerpt, 'protected excerpt');
+    expect(sheet.state.details?.author?.id, account.userId);
+    expect(sheet.state.details?.formatting.single.style, FeedTextStyle.bold);
     expect(repository.moderationCalls, 0);
     expect(
       await saved.readModeration(
@@ -178,11 +180,17 @@ void main() {
     repository.moderation = () async => throw TimeoutException('test timeout');
     await sheet.load();
     expect(sheet.state.details?.state, FeedModerationState.restored);
-    repository.moderation = () async =>
-        throw const PostgrestException(message: 'denied', code: 'PT403');
-    await sheet.load();
-    expect(sheet.state.status, FeedModerationDetailsStatus.unavailable);
-    expect(await store.readModeration(account, 'decision', now), isNull);
+    for (final denial in const [
+      PostgrestException(message: 'denied', code: 'PT403'),
+      PostgrestException(message: 'account_globally_banned', code: 'P0001'),
+      PostgrestException(message: 'account_pending_deletion', code: 'P0001'),
+    ]) {
+      await store.writeModeration(account, 'decision', _details(now), now);
+      repository.moderation = () async => throw denial;
+      await sheet.load();
+      expect(sheet.state.status, FeedModerationDetailsStatus.unavailable);
+      expect(await store.readModeration(account, 'decision', now), isNull);
+    }
   });
 
   test(
@@ -544,6 +552,14 @@ FeedInboxModerationDetails _details(
   'state': state,
   'decided_at': time.toIso8601String(),
   'excerpt': excerpt,
+  'author': {'id': 'owner', 'display_name': 'moderated author'},
+  if (excerpt != null)
+    'formatting': {
+      'version': 1,
+      'spans': [
+        {'start': 0, 'end': 3, 'style': 'bold'},
+      ],
+    },
 });
 
 class _InboxRepository

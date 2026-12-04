@@ -96,12 +96,10 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     }
     return _moderationRequests.putIfAbsent(
       id,
-      () => _fetchModeration(
-        remote as IFeedInboxModerationRepository,
-        id,
-      ).whenComplete(() {
-        _moderationRequests.remove(id);
-      }),
+      () => _fetchModeration(remote as IFeedInboxModerationRepository, id)
+          .whenComplete(() {
+            _moderationRequests.remove(id);
+          }),
     );
   }
 
@@ -113,15 +111,20 @@ class FeedInboxCubit extends Cubit<FeedInboxState> {
     try {
       details = await remote.getInboxModeration(id, account);
     } on PostgrestException catch (error) {
-      if (!const {
-        '42501',
-        'PT401',
-        'PT403',
-        'PT404',
-        'PT410',
-      }.contains(error.code)) {
-        rethrow;
-      }
+      final denied =
+          const {
+            '42501',
+            'PT401',
+            'PT403',
+            'PT404',
+            'PT410',
+          }.contains(error.code) ||
+          (error.code == 'P0001' &&
+              const {
+                'account_globally_banned',
+                'account_pending_deletion',
+              }.contains(error.message));
+      if (!denied) rethrow;
     }
     if (!active) return null;
     try {

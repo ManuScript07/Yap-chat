@@ -58,16 +58,31 @@ class FeedAuthorAvatar extends StatelessWidget {
     this.avatarPath,
     this.avatarRevision,
     this.avatarImage,
-    required this.timeline,
+    required FeedCubit this.timeline,
     this.visible = true,
     required this.heroEnabled,
     required this.size,
     this.onOpenProfile,
-  });
+  }) : avatarLoader = null;
+
+  const FeedAuthorAvatar.readOnly({
+    super.key,
+    required this.authorId,
+    this.avatarUrl,
+    this.avatarPath,
+    this.avatarRevision,
+    this.avatarLoader,
+    required this.size,
+  }) : timeline = null,
+       avatarImage = null,
+       visible = true,
+       heroEnabled = false,
+       onOpenProfile = null;
 
   final String? authorId, avatarUrl, avatarPath, avatarRevision;
   final ImageProvider? avatarImage;
-  final FeedCubit timeline;
+  final FeedCubit? timeline;
+  final Future<String?> Function()? avatarLoader;
   final bool visible, heroEnabled;
   final double size;
   final VoidCallback? onOpenProfile;
@@ -75,7 +90,8 @@ class FeedAuthorAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final path = avatarPath;
-    final repository = timeline.repository;
+    final timeline = this.timeline;
+    final repository = timeline?.repository;
     // The feed stops being current during a push. Keep both the selected
     // Hero and its image available to the Navigator for the whole transition.
     final showAvatar = visible || heroEnabled;
@@ -95,12 +111,11 @@ class FeedAuthorAvatar extends StatelessWidget {
             avatarUrl: showAvatar && path == null ? avatarUrl : null,
             avatarRevision: path ?? avatarUrl ?? avatarRevision,
             preferAvatarLoader: path != null,
-            avatarLoader:
-                showAvatar &&
-                    avatarImage == null &&
-                    path != null &&
-                    repository is FeedRepository
-                ? () => repository.loadAvatar(path, timeline.account)
+            avatarLoader: showAvatar && avatarImage == null && path != null
+                ? (avatarLoader ??
+                      (timeline != null && repository is FeedRepository
+                          ? () => repository.loadAvatar(path, timeline.account)
+                          : null))
                 : null,
           ),
         ),
@@ -440,6 +455,33 @@ class FeedPostAuthorLine extends StatelessWidget {
             maxWidth: constraints.maxWidth * .55,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class FeedPostTimestamp extends StatelessWidget {
+  const FeedPostTimestamp({super.key, required this.post});
+
+  final FeedPost post;
+
+  @override
+  Widget build(BuildContext context) {
+    final date = post.createdAt.toLocal();
+    final format = MaterialLocalizations.of(context);
+    final time = format.formatTimeOfDay(
+      TimeOfDay.fromDateTime(date),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 2),
+      child: Text(
+        '$time · ${format.formatMediumDate(date)} · ${date.year}'
+        '${post.edited ? ' · ${context.l10n.feedEdited}' : ''}',
+        style: AppTextStyles.metadata.copyWith(
+          color: context.colorScheme.outline,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     );
   }

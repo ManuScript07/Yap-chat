@@ -14,7 +14,7 @@ import 'package:yap_chat/ui/ui.dart';
 import 'feed_anchored_sliver_list.dart';
 import 'feed_comment_motion.dart';
 import 'feed_inbox_row.dart';
-import 'feed_inbox_moderation_sheet.dart';
+import 'feed_inbox_moderation_page.dart';
 import 'feed_pagination_retry.dart';
 import 'feed_screen_header.dart';
 

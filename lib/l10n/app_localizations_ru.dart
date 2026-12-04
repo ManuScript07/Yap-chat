@@ -136,6 +136,18 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedModerationTitle => 'решение модерации';
 
   @override
+  String get feedModerationHiddenPostTitle => 'скрытый пост';
+
+  @override
+  String get feedModerationRemovedPostTitle => 'удалённый пост';
+
+  @override
+  String get feedModerationHiddenCommentTitle => 'скрытый комментарий';
+
+  @override
+  String get feedModerationRemovedCommentTitle => 'удалённый комментарий';
+
+  @override
   String get feedModerationUnavailable => 'сведения о решении недоступны';
 
   @override
