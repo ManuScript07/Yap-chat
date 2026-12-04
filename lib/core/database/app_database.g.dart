@@ -16696,6 +16696,350 @@ class CachedFeedInboxSnapshotsCompanion
   }
 }
 
+class $CachedFeedModerationDetailsTable extends CachedFeedModerationDetails
+    with
+        TableInfo<
+          $CachedFeedModerationDetailsTable,
+          CachedFeedModerationDetail
+        > {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedFeedModerationDetailsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _ownerUserIdMeta = const VerificationMeta(
+    'ownerUserId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerUserId = GeneratedColumn<String>(
+    'owner_user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _decisionIdMeta = const VerificationMeta(
+    'decisionId',
+  );
+  @override
+  late final GeneratedColumn<String> decisionId = GeneratedColumn<String>(
+    'decision_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _expiresAtMicrosMeta = const VerificationMeta(
+    'expiresAtMicros',
+  );
+  @override
+  late final GeneratedColumn<int> expiresAtMicros = GeneratedColumn<int>(
+    'expires_at_micros',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    ownerUserId,
+    decisionId,
+    payload,
+    expiresAtMicros,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_feed_moderation_details';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedFeedModerationDetail> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('owner_user_id')) {
+      context.handle(
+        _ownerUserIdMeta,
+        ownerUserId.isAcceptableOrUnknown(
+          data['owner_user_id']!,
+          _ownerUserIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerUserIdMeta);
+    }
+    if (data.containsKey('decision_id')) {
+      context.handle(
+        _decisionIdMeta,
+        decisionId.isAcceptableOrUnknown(data['decision_id']!, _decisionIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_decisionIdMeta);
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    if (data.containsKey('expires_at_micros')) {
+      context.handle(
+        _expiresAtMicrosMeta,
+        expiresAtMicros.isAcceptableOrUnknown(
+          data['expires_at_micros']!,
+          _expiresAtMicrosMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_expiresAtMicrosMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {ownerUserId, decisionId};
+  @override
+  CachedFeedModerationDetail map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedFeedModerationDetail(
+      ownerUserId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_user_id'],
+      )!,
+      decisionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}decision_id'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+      expiresAtMicros: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}expires_at_micros'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedFeedModerationDetailsTable createAlias(String alias) {
+    return $CachedFeedModerationDetailsTable(attachedDatabase, alias);
+  }
+}
+
+class CachedFeedModerationDetail extends DataClass
+    implements Insertable<CachedFeedModerationDetail> {
+  final String ownerUserId;
+  final String decisionId;
+  final String payload;
+  final int expiresAtMicros;
+  const CachedFeedModerationDetail({
+    required this.ownerUserId,
+    required this.decisionId,
+    required this.payload,
+    required this.expiresAtMicros,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['owner_user_id'] = Variable<String>(ownerUserId);
+    map['decision_id'] = Variable<String>(decisionId);
+    map['payload'] = Variable<String>(payload);
+    map['expires_at_micros'] = Variable<int>(expiresAtMicros);
+    return map;
+  }
+
+  CachedFeedModerationDetailsCompanion toCompanion(bool nullToAbsent) {
+    return CachedFeedModerationDetailsCompanion(
+      ownerUserId: Value(ownerUserId),
+      decisionId: Value(decisionId),
+      payload: Value(payload),
+      expiresAtMicros: Value(expiresAtMicros),
+    );
+  }
+
+  factory CachedFeedModerationDetail.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedFeedModerationDetail(
+      ownerUserId: serializer.fromJson<String>(json['ownerUserId']),
+      decisionId: serializer.fromJson<String>(json['decisionId']),
+      payload: serializer.fromJson<String>(json['payload']),
+      expiresAtMicros: serializer.fromJson<int>(json['expiresAtMicros']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'ownerUserId': serializer.toJson<String>(ownerUserId),
+      'decisionId': serializer.toJson<String>(decisionId),
+      'payload': serializer.toJson<String>(payload),
+      'expiresAtMicros': serializer.toJson<int>(expiresAtMicros),
+    };
+  }
+
+  CachedFeedModerationDetail copyWith({
+    String? ownerUserId,
+    String? decisionId,
+    String? payload,
+    int? expiresAtMicros,
+  }) => CachedFeedModerationDetail(
+    ownerUserId: ownerUserId ?? this.ownerUserId,
+    decisionId: decisionId ?? this.decisionId,
+    payload: payload ?? this.payload,
+    expiresAtMicros: expiresAtMicros ?? this.expiresAtMicros,
+  );
+  CachedFeedModerationDetail copyWithCompanion(
+    CachedFeedModerationDetailsCompanion data,
+  ) {
+    return CachedFeedModerationDetail(
+      ownerUserId: data.ownerUserId.present
+          ? data.ownerUserId.value
+          : this.ownerUserId,
+      decisionId: data.decisionId.present
+          ? data.decisionId.value
+          : this.decisionId,
+      payload: data.payload.present ? data.payload.value : this.payload,
+      expiresAtMicros: data.expiresAtMicros.present
+          ? data.expiresAtMicros.value
+          : this.expiresAtMicros,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedFeedModerationDetail(')
+          ..write('ownerUserId: $ownerUserId, ')
+          ..write('decisionId: $decisionId, ')
+          ..write('payload: $payload, ')
+          ..write('expiresAtMicros: $expiresAtMicros')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(ownerUserId, decisionId, payload, expiresAtMicros);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedFeedModerationDetail &&
+          other.ownerUserId == this.ownerUserId &&
+          other.decisionId == this.decisionId &&
+          other.payload == this.payload &&
+          other.expiresAtMicros == this.expiresAtMicros);
+}
+
+class CachedFeedModerationDetailsCompanion
+    extends UpdateCompanion<CachedFeedModerationDetail> {
+  final Value<String> ownerUserId;
+  final Value<String> decisionId;
+  final Value<String> payload;
+  final Value<int> expiresAtMicros;
+  final Value<int> rowid;
+  const CachedFeedModerationDetailsCompanion({
+    this.ownerUserId = const Value.absent(),
+    this.decisionId = const Value.absent(),
+    this.payload = const Value.absent(),
+    this.expiresAtMicros = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedFeedModerationDetailsCompanion.insert({
+    required String ownerUserId,
+    required String decisionId,
+    required String payload,
+    required int expiresAtMicros,
+    this.rowid = const Value.absent(),
+  }) : ownerUserId = Value(ownerUserId),
+       decisionId = Value(decisionId),
+       payload = Value(payload),
+       expiresAtMicros = Value(expiresAtMicros);
+  static Insertable<CachedFeedModerationDetail> custom({
+    Expression<String>? ownerUserId,
+    Expression<String>? decisionId,
+    Expression<String>? payload,
+    Expression<int>? expiresAtMicros,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (ownerUserId != null) 'owner_user_id': ownerUserId,
+      if (decisionId != null) 'decision_id': decisionId,
+      if (payload != null) 'payload': payload,
+      if (expiresAtMicros != null) 'expires_at_micros': expiresAtMicros,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedFeedModerationDetailsCompanion copyWith({
+    Value<String>? ownerUserId,
+    Value<String>? decisionId,
+    Value<String>? payload,
+    Value<int>? expiresAtMicros,
+    Value<int>? rowid,
+  }) {
+    return CachedFeedModerationDetailsCompanion(
+      ownerUserId: ownerUserId ?? this.ownerUserId,
+      decisionId: decisionId ?? this.decisionId,
+      payload: payload ?? this.payload,
+      expiresAtMicros: expiresAtMicros ?? this.expiresAtMicros,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (ownerUserId.present) {
+      map['owner_user_id'] = Variable<String>(ownerUserId.value);
+    }
+    if (decisionId.present) {
+      map['decision_id'] = Variable<String>(decisionId.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    if (expiresAtMicros.present) {
+      map['expires_at_micros'] = Variable<int>(expiresAtMicros.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedFeedModerationDetailsCompanion(')
+          ..write('ownerUserId: $ownerUserId, ')
+          ..write('decisionId: $decisionId, ')
+          ..write('payload: $payload, ')
+          ..write('expiresAtMicros: $expiresAtMicros, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -16755,6 +17099,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $CachedFeedTimelineRowsTable(this);
   late final $CachedFeedInboxSnapshotsTable cachedFeedInboxSnapshots =
       $CachedFeedInboxSnapshotsTable(this);
+  late final $CachedFeedModerationDetailsTable cachedFeedModerationDetails =
+      $CachedFeedModerationDetailsTable(this);
   late final Index feedCommentOutboxDue = Index(
     'feed_comment_outbox_due',
     'CREATE INDEX IF NOT EXISTS feed_comment_outbox_due ON feed_comment_operations (owner_user_id, next_attempt_at, created_at, id) WHERE next_attempt_at IS NOT NULL',
@@ -16798,6 +17144,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     cachedFeedTimelines,
     cachedFeedTimelineRows,
     cachedFeedInboxSnapshots,
+    cachedFeedModerationDetails,
     feedCommentOutboxDue,
     feedCommentOutboxPost,
   ];
@@ -25700,6 +26047,224 @@ typedef $$CachedFeedInboxSnapshotsTableProcessedTableManager =
       CachedFeedInboxSnapshot,
       PrefetchHooks Function()
     >;
+typedef $$CachedFeedModerationDetailsTableCreateCompanionBuilder =
+    CachedFeedModerationDetailsCompanion Function({
+      required String ownerUserId,
+      required String decisionId,
+      required String payload,
+      required int expiresAtMicros,
+      Value<int> rowid,
+    });
+typedef $$CachedFeedModerationDetailsTableUpdateCompanionBuilder =
+    CachedFeedModerationDetailsCompanion Function({
+      Value<String> ownerUserId,
+      Value<String> decisionId,
+      Value<String> payload,
+      Value<int> expiresAtMicros,
+      Value<int> rowid,
+    });
+
+class $$CachedFeedModerationDetailsTableFilterComposer
+    extends Composer<_$AppDatabase, $CachedFeedModerationDetailsTable> {
+  $$CachedFeedModerationDetailsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get decisionId => $composableBuilder(
+    column: $table.decisionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get expiresAtMicros => $composableBuilder(
+    column: $table.expiresAtMicros,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedFeedModerationDetailsTableOrderingComposer
+    extends Composer<_$AppDatabase, $CachedFeedModerationDetailsTable> {
+  $$CachedFeedModerationDetailsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get decisionId => $composableBuilder(
+    column: $table.decisionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get expiresAtMicros => $composableBuilder(
+    column: $table.expiresAtMicros,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedFeedModerationDetailsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CachedFeedModerationDetailsTable> {
+  $$CachedFeedModerationDetailsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get ownerUserId => $composableBuilder(
+    column: $table.ownerUserId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get decisionId => $composableBuilder(
+    column: $table.decisionId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+
+  GeneratedColumn<int> get expiresAtMicros => $composableBuilder(
+    column: $table.expiresAtMicros,
+    builder: (column) => column,
+  );
+}
+
+class $$CachedFeedModerationDetailsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CachedFeedModerationDetailsTable,
+          CachedFeedModerationDetail,
+          $$CachedFeedModerationDetailsTableFilterComposer,
+          $$CachedFeedModerationDetailsTableOrderingComposer,
+          $$CachedFeedModerationDetailsTableAnnotationComposer,
+          $$CachedFeedModerationDetailsTableCreateCompanionBuilder,
+          $$CachedFeedModerationDetailsTableUpdateCompanionBuilder,
+          (
+            CachedFeedModerationDetail,
+            BaseReferences<
+              _$AppDatabase,
+              $CachedFeedModerationDetailsTable,
+              CachedFeedModerationDetail
+            >,
+          ),
+          CachedFeedModerationDetail,
+          PrefetchHooks Function()
+        > {
+  $$CachedFeedModerationDetailsTableTableManager(
+    _$AppDatabase db,
+    $CachedFeedModerationDetailsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedFeedModerationDetailsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$CachedFeedModerationDetailsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$CachedFeedModerationDetailsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> ownerUserId = const Value.absent(),
+                Value<String> decisionId = const Value.absent(),
+                Value<String> payload = const Value.absent(),
+                Value<int> expiresAtMicros = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedFeedModerationDetailsCompanion(
+                ownerUserId: ownerUserId,
+                decisionId: decisionId,
+                payload: payload,
+                expiresAtMicros: expiresAtMicros,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String ownerUserId,
+                required String decisionId,
+                required String payload,
+                required int expiresAtMicros,
+                Value<int> rowid = const Value.absent(),
+              }) => CachedFeedModerationDetailsCompanion.insert(
+                ownerUserId: ownerUserId,
+                decisionId: decisionId,
+                payload: payload,
+                expiresAtMicros: expiresAtMicros,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $CachedFeedModerationDetailsTable,
+                    CachedFeedModerationDetail
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $CachedFeedModerationDetailsTable,
+                    CachedFeedModerationDetail
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedFeedModerationDetailsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CachedFeedModerationDetailsTable,
+      CachedFeedModerationDetail,
+      $$CachedFeedModerationDetailsTableFilterComposer,
+      $$CachedFeedModerationDetailsTableOrderingComposer,
+      $$CachedFeedModerationDetailsTableAnnotationComposer,
+      $$CachedFeedModerationDetailsTableCreateCompanionBuilder,
+      $$CachedFeedModerationDetailsTableUpdateCompanionBuilder,
+      (
+        CachedFeedModerationDetail,
+        BaseReferences<
+          _$AppDatabase,
+          $CachedFeedModerationDetailsTable,
+          CachedFeedModerationDetail
+        >,
+      ),
+      CachedFeedModerationDetail,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -25815,5 +26380,11 @@ class $AppDatabaseManager {
       $$CachedFeedInboxSnapshotsTableTableManager(
         _db,
         _db.cachedFeedInboxSnapshots,
+      );
+  $$CachedFeedModerationDetailsTableTableManager
+  get cachedFeedModerationDetails =>
+      $$CachedFeedModerationDetailsTableTableManager(
+        _db,
+        _db.cachedFeedModerationDetails,
       );
 }

@@ -325,6 +325,87 @@ void main() {
     },
   );
 
+  for (final warm in [false, true]) {
+    testWidgets(
+      'head retry keeps the footer and scroll position (warm=$warm)',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(380, 420));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final accounts = AccountSessionController(initialUserId: 'viewer');
+        final repository = _Feed();
+        if (!warm) {
+          repository.respond = (_) async => throw TimeoutException('test head');
+        }
+        final scope = FeedAccountScope(accounts, repository);
+        addTearDown(scope.dispose);
+        await tester.pumpWidget(
+          MultiRepositoryProvider(
+            providers: [
+              RepositoryProvider<AccountSessionController>.value(
+                value: accounts,
+              ),
+              RepositoryProvider<FeedAccountScope>.value(value: scope),
+            ],
+            child: const MaterialApp(
+              locale: Locale('en'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: FeedInboxScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final inbox = scope.inboxFor(accounts.capture())!;
+        if (warm) {
+          repository.respond = (_) async =>
+              throw TimeoutException('test refresh');
+          await inbox.refresh();
+          await tester.pumpAndSettle();
+        }
+        final scroll = tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position;
+        if (warm) {
+          scroll.jumpTo(scroll.maxScrollExtent);
+          await tester.pumpAndSettle();
+        }
+        final offset = scroll.pixels;
+        final retry = find.text('try again');
+        final center = tester.getCenter(retry);
+        final indicator = find.byKey(
+          const ValueKey('feed_footer_retry_indicator'),
+        );
+        final pending = Completer<FeedInboxPage>();
+        repository.respond = (_) => pending.future;
+        await tester.tap(retry);
+        await tester.tap(retry);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(tester.widget<PullRefreshIndicator>(indicator).spinning, isTrue);
+        expect(tester.getCenter(indicator), center);
+        expect(scroll.pixels, offset);
+        expect(
+          tester
+              .widget<PullRefresh>(find.byType(PullRefresh))
+              .showExternalProgress,
+          isFalse,
+        );
+        expect(repository.cursors, [null, if (warm) null, null]);
+        if (!warm) {
+          await tester.dragFrom(const Offset(190, 160), const Offset(0, 170));
+          await tester.pump(const Duration(milliseconds: 350));
+          expect(repository.cursors, [null, null]);
+        }
+        pending.completeError(TimeoutException('test repeat'));
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(retry), center);
+        expect(scroll.pixels, offset);
+        await tester.pumpWidget(const SizedBox.shrink());
+      scope.dispose();
+      },
+    );
+  }
+
   testWidgets('cursor recovery keeps the nearest surviving row in place', (
     tester,
   ) async {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart';
 import 'package:yap_chat/core/database/database.dart';
 import 'package:yap_chat/core/services/services.dart';
 
@@ -15,6 +16,8 @@ class FeedInboxStore {
 
   static const maximumRows = FeedTimelineStore.maximumRows;
   static const offlineLifetime = FeedTimelineStore.offlineLifetime;
+  static const _maximumModerationCards = 32;
+  static const _decisionLifetime = Duration(days: 30);
   final AppDatabase _database;
   final AccountSessionController _accounts;
 
@@ -58,6 +61,84 @@ class FeedInboxStore {
     if (visible.length != entries.length) await _write(account.userId, visible);
   });
 
+  Future<FeedInboxModerationDetails?> readModeration(
+    AccountSessionSnapshot account,
+    String decisionId,
+    DateTime now,
+  ) async {
+    if (!_accounts.isCurrent(account)) return null;
+    final row =
+        await (_database.select(_database.cachedFeedModerationDetails)..where(
+              (entry) =>
+                  entry.ownerUserId.equals(account.userId) &
+                  entry.decisionId.equals(decisionId) &
+                  entry.expiresAtMicros.isBiggerThanValue(
+                    now.microsecondsSinceEpoch,
+                  ),
+            ))
+            .getSingleOrNull();
+    if (row == null || !_accounts.isCurrent(account)) return null;
+    try {
+      final json = jsonDecode(row.payload) as Map<String, dynamic>;
+      return FeedInboxModerationDetails.fromJson(json..remove('excerpt'));
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> writeModeration(
+    AccountSessionSnapshot account,
+    String decisionId,
+    FeedInboxModerationDetails? details,
+    DateTime now,
+  ) => _accounts.commit(account, () async {
+    final table = _database.cachedFeedModerationDetails;
+    final owner = account.userId;
+    final serverExpiry = details?.decidedAt.add(_decisionLifetime) ?? now;
+    if (details == null || !serverExpiry.isAfter(now)) {
+      await (_database.delete(table)..where(
+            (row) =>
+                row.ownerUserId.equals(owner) &
+                row.decisionId.equals(decisionId),
+          ))
+          .go();
+      return;
+    }
+    final localExpiry = now.add(offlineLifetime);
+    final expiresAt = serverExpiry.isBefore(localExpiry)
+        ? serverExpiry
+        : localExpiry;
+    await _database.transaction(() async {
+      await _database
+          .into(table)
+          .insertOnConflictUpdate(
+            CachedFeedModerationDetailsCompanion.insert(
+              ownerUserId: owner,
+              decisionId: decisionId,
+              payload: jsonEncode(details.toCacheJson()),
+              expiresAtMicros: expiresAt.microsecondsSinceEpoch,
+            ),
+          );
+      final older = _database.selectOnly(table)
+        ..addColumns([table.decisionId])
+        ..where(table.ownerUserId.equals(owner))
+        ..orderBy([
+          OrderingTerm.desc(table.expiresAtMicros),
+          OrderingTerm.asc(table.decisionId),
+        ])
+        ..limit(-1, offset: _maximumModerationCards);
+      await (_database.delete(table)..where(
+            (row) =>
+                row.ownerUserId.equals(owner) &
+                (row.expiresAtMicros.isSmallerOrEqualValue(
+                      now.microsecondsSinceEpoch,
+                    ) |
+                    row.decisionId.isInQuery(older)),
+          ))
+          .go();
+    });
+  });
+
   Future<List<FeedInboxEntry>?> _read(String userId) async {
     final row = await (_database.select(
       _database.cachedFeedInboxSnapshots,
@@ -85,7 +166,7 @@ class FeedInboxStore {
 
   Future<void> _write(String userId, List<FeedInboxEntry> entries) async {
     if (entries.isEmpty) {
-      await clearUser(userId);
+      await _clearInbox(userId);
       return;
     }
     await _database
@@ -105,6 +186,15 @@ class FeedInboxStore {
   }
 
   Future<void> clearUser(String userId) async {
+    await _database.transaction(() async {
+      await _clearInbox(userId);
+      await (_database.delete(
+        _database.cachedFeedModerationDetails,
+      )..where((entry) => entry.ownerUserId.equals(userId))).go();
+    });
+  }
+
+  Future<void> _clearInbox(String userId) async {
     await (_database.delete(
       _database.cachedFeedInboxSnapshots,
     )..where((entry) => entry.ownerUserId.equals(userId))).go();

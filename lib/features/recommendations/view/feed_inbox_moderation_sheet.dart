@@ -10,7 +10,6 @@ import 'feed_pagination_retry.dart';
 
 Future<void> showFeedInboxModeration(
   BuildContext context, {
-  required IFeedInboxModerationRepository repository,
   required FeedInboxItem notice,
   required String decisionId,
   required AccountSessionController accounts,
@@ -25,13 +24,9 @@ Future<void> showFeedInboxModeration(
       valueListenable: accounts.generationChanges,
       builder: (context, _, _) => isCurrent()
           ? BlocProvider(
-              create: (_) => FeedInboxModerationCubit(
-                repository: repository,
-                decisionId: decisionId,
-                account: account,
-                isCurrent: isCurrent,
-                networkAvailable: inbox.networkAvailable,
-              )..load(),
+              create: (_) =>
+                  FeedInboxModerationCubit(inbox: inbox, decisionId: decisionId)
+                    ..load(),
               child: _ModerationSheet(notice: notice),
             )
           : const _ModerationSheet(),

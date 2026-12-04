@@ -341,7 +341,6 @@ class _InboxContentState extends State<_InboxContent>
       try {
         await showFeedInboxModeration(
           context,
-          repository: repository as IFeedInboxModerationRepository,
           notice: item,
           decisionId: decisionId,
           accounts: widget.accounts,
@@ -374,11 +373,12 @@ class _InboxContentState extends State<_InboxContent>
         if (!_opened || _inbox.reads.needsPaintSample) _schedulePaintCheck();
         return PullRefresh(
           indicatorTop: header,
-          refreshing: refreshing,
+          refreshing:
+              refreshing || state.status == FeedInboxStatus.retryingHead,
           onRefresh: _inbox.refresh,
           onScroll: _onScroll,
           useSliverInset: true,
-          showExternalProgress: true,
+          showExternalProgress: refreshing,
           reserveExternalSpace: true,
           showIndicatorInGap: true,
           child: NotificationListener<ScrollMetricsNotification>(
@@ -430,6 +430,7 @@ class _InboxContentState extends State<_InboxContent>
     final content = switch (status) {
       FeedInboxStatus.pageFailed ||
       FeedInboxStatus.retryingPage ||
+      FeedInboxStatus.retryingHead ||
       FeedInboxStatus.refreshFailed => Padding(
         key: const ValueKey('inbox_retry'),
         padding: const EdgeInsets.symmetric(vertical: 12),
@@ -438,21 +439,19 @@ class _InboxContentState extends State<_InboxContent>
           children: [
             EmptyChatState(message: l10n.feedInboxFailed, showImage: false),
             const SizedBox(height: 8),
-            if (status == FeedInboxStatus.refreshFailed)
-              RetryPillButton(
-                label: l10n.feedRetry,
-                onPressed: () => _inbox.refresh(
-                  offlineFeedback: PullRefresh.minimumFeedbackDuration,
-                ),
-              )
-            else
-              FeedPaginationRetry(
-                label: l10n.feedRetry,
-                retrying: status == FeedInboxStatus.retryingPage,
-                onPressed: () => _loadMore(
-                  offlineFeedback: PullRefresh.minimumFeedbackDuration,
-                ),
-              ),
+            FeedPaginationRetry(
+              label: l10n.feedRetry,
+              retrying:
+                  status == FeedInboxStatus.retryingPage ||
+                  status == FeedInboxStatus.retryingHead,
+              onPressed: status == FeedInboxStatus.refreshFailed
+                  ? () => _inbox.retryHead(
+                      minimumFeedback: PullRefresh.minimumFeedbackDuration,
+                    )
+                  : () => _loadMore(
+                      offlineFeedback: PullRefresh.minimumFeedbackDuration,
+                    ),
+            ),
           ],
         ),
       ),

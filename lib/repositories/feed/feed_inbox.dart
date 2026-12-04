@@ -230,4 +230,16 @@ class FeedInboxModerationDetails {
   final DateTime? publishedAt;
   final int? photoCount;
   final String? excerpt;
+
+  Map<String, Object?> toCacheJson() => {
+    'material_id': materialId,
+    'material_kind': material.name,
+    'reason_code': reason == FeedModerationReason.rulesViolation
+        ? 'rules_violation'
+        : reason.name,
+    'state': state.name,
+    'decided_at': decidedAt.toIso8601String(),
+    'published_at': publishedAt?.toIso8601String(),
+    'photo_count': photoCount,
+  };
 }
