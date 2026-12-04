@@ -7,6 +7,7 @@ import {PaginationLab} from './lab.mjs';
 const commands = [
   'seed', 'seedFeed', 'verifyFeed', 'seedFeedPhotos', 'verifyFeedPhotos',
   'seedInbox', 'verifyInbox', 'removeInboxReply',
+  'seedModeration', 'verifyModeration', 'revokeModerationPreview',
   'status', 'prepare', 'verify', 'serve', 'cleanup', 'action',
 ];
 const args = process.argv.slice(2);

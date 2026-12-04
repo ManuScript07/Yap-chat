@@ -15,11 +15,16 @@ enum FeedModerationDetailsStatus {
 typedef FeedModerationDetailsState = ({
   FeedModerationDetailsStatus status,
   FeedInboxModerationDetails? details,
+  bool verified,
 });
 
 class FeedInboxModerationCubit extends Cubit<FeedModerationDetailsState> {
   FeedInboxModerationCubit({required this.inbox, required this.decisionId})
-    : super((status: FeedModerationDetailsStatus.loading, details: null));
+    : super((
+        status: FeedModerationDetailsStatus.loading,
+        details: null,
+        verified: false,
+      ));
 
   final FeedInboxCubit inbox;
   final String decisionId;
@@ -36,12 +41,20 @@ class FeedInboxModerationCubit extends Cubit<FeedModerationDetailsState> {
   Future<void> _read(Duration minimumFeedback) async {
     final retrying = state.status == FeedModerationDetailsStatus.failed;
     if (retrying) {
-      emit((status: FeedModerationDetailsStatus.retrying, details: null));
+      emit((
+        status: FeedModerationDetailsStatus.retrying,
+        details: null,
+        verified: false,
+      ));
     } else if (state.details == null) {
       final cached = await inbox.readCachedModeration(decisionId);
       if (!_active) return;
       if (cached != null) {
-        emit((status: FeedModerationDetailsStatus.ready, details: cached));
+        emit((
+          status: FeedModerationDetailsStatus.ready,
+          details: cached,
+          verified: false,
+        ));
       }
     }
     final feedback = retrying && minimumFeedback > Duration.zero
@@ -57,7 +70,11 @@ class FeedInboxModerationCubit extends Cubit<FeedModerationDetailsState> {
   }
 
   Future<FeedModerationDetailsState> _fetch() async {
-    const failed = (status: FeedModerationDetailsStatus.failed, details: null);
+    const failed = (
+      status: FeedModerationDetailsStatus.failed,
+      details: null,
+      verified: false,
+    );
     if (inbox.networkAvailable?.call() == false) {
       return failed;
     }
@@ -68,10 +85,15 @@ class FeedInboxModerationCubit extends Cubit<FeedModerationDetailsState> {
             ? FeedModerationDetailsStatus.unavailable
             : FeedModerationDetailsStatus.ready,
         details: details,
+        verified: details != null,
       );
     } on PostgrestException catch (error) {
       if (error.code == 'PGRST202' && state.details == null) {
-        return (status: FeedModerationDetailsStatus.unavailable, details: null);
+        return (
+          status: FeedModerationDetailsStatus.unavailable,
+          details: null,
+          verified: false,
+        );
       }
       return failed;
     } catch (_) {

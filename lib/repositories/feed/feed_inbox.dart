@@ -267,6 +267,16 @@ class FeedInboxModerationDetails {
     if (author case final author?) 'author': author.toJson(),
     if (formatting.isNotEmpty || links.isNotEmpty)
       'formatting': encodeFeedFormatting(formatting, links),
+    if (reviewPhotos.isNotEmpty)
+      'review_photos': [
+        for (final photo in reviewPhotos)
+          {
+            'id': photo.id,
+            'thumbnail_path': photo.thumbnailPath,
+            'width': photo.width,
+            'height': photo.height,
+          },
+      ],
   };
 }
 

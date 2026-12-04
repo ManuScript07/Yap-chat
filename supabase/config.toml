@@ -387,6 +387,9 @@ verify_jwt = true
 [functions.feed-photo-preparer]
 verify_jwt = false
 
+[functions.feed-moderation-thumbnail]
+verify_jwt = true
+
 [edge_runtime]
 enabled = true
 # Supported request policies: `oneshot`, `per_worker`.

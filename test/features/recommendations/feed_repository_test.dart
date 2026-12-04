@@ -643,7 +643,7 @@ void main() {
         await directory.delete(recursive: true);
       });
       final requests = <String>[];
-      final reviewHeaders = <String?>[];
+      final reviewRequests = <Object?>[];
       final pendingDownload = Completer<void>();
       final downloadStarted = Completer<void>();
       final client = SupabaseClient(
@@ -652,7 +652,15 @@ void main() {
         authOptions: const AuthClientOptions(autoRefreshToken: false),
         httpClient: MockClient((request) async {
           requests.add(request.url.path);
-          reviewHeaders.add(request.headers['x-yap-moderation-decision']);
+          if (request.url.path.endsWith('/feed-moderation-thumbnail')) {
+            reviewRequests.add(jsonDecode(request.body));
+            return http.Response.bytes(
+              [255, 216, 42, 255, 217],
+              200,
+              headers: {'content-type': 'application/octet-stream'},
+              request: request,
+            );
+          }
           if (request.url.path.endsWith('/pending.jpg')) {
             downloadStarted.complete();
             await pendingDownload.future;
@@ -908,11 +916,23 @@ void main() {
           ),
       ]);
       expect(requests, hasLength(8));
-      expect(reviewHeaders.last, 'approved-decision');
+      expect(reviewRequests, [
+        {'decision_id': 'approved-decision', 'photo_id': 'moderated'},
+      ]);
+      expect(
+        await repository().downloadModerationThumbnail(
+          reviewPhoto,
+          decisionId: 'approved-decision',
+          account: newAccount,
+          stillNeeded: () => true,
+          networkAvailable: () => false,
+        ),
+        [255, 216, 42, 255, 217],
+      );
       await expectLater(
         restarted.downloadModerationThumbnail(
           reviewPhoto,
-          decisionId: 'approved-decision',
+          decisionId: 'different-decision',
           account: newAccount,
           stillNeeded: () => true,
           networkAvailable: () => false,
@@ -927,7 +947,8 @@ void main() {
         stillNeeded: () => true,
       );
       expect(requests, hasLength(9));
-      expect(reviewHeaders.last, isNull);
+      expect(reviewRequests, hasLength(1));
+      expect(requests.last, endsWith('/fixture/review-thumb.jpg'));
     },
   );
 }

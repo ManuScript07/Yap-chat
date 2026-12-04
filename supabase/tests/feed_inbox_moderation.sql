@@ -33,6 +33,8 @@ begin
         or (role_name <> 'authenticated' and (
           has_function_privilege(role_name, 'public.get_feed_inbox_moderation(uuid)', 'EXECUTE')
           or has_function_privilege(role_name, 'private.get_feed_inbox_moderation_impl(uuid)', 'EXECUTE')
+          or has_function_privilege(role_name, 'public.claim_feed_moderation_thumbnail(uuid,uuid)', 'EXECUTE')
+          or has_function_privilege(role_name, 'private.claim_feed_moderation_thumbnail_impl(uuid,uuid)', 'EXECUTE')
         )) then
       raise exception 'Unexpected moderation privilege for %', role_name;
     end if;
@@ -96,14 +98,9 @@ begin
       'id', v_photo, 'thumbnail_path', v_thumbnail_path, 'width', 640, 'height', 480)) then
     raise exception 'Approved review must contain only the attached thumbnail metadata';
   end if;
-  if private.feed_moderation_thumbnail_read_allowed(v_thumbnail_path) then
-    raise exception 'The decision header is required';
-  end if;
-  perform set_config('request.headers', jsonb_build_object(
-    'x-yap-moderation-decision', v_post_decision)::text, true);
-  if not private.feed_moderation_thumbnail_read_allowed(v_thumbnail_path)
-      or private.feed_moderation_thumbnail_read_allowed(v_image_path)
-      or private.feed_moderation_thumbnail_read_allowed(v_thumbnail_path || '.other') then
+  if public.claim_feed_moderation_thumbnail(v_post_decision, v_photo) is distinct from v_thumbnail_path
+      or public.claim_feed_moderation_thumbnail(v_post_decision, gen_random_uuid()) is not null
+      or public.claim_feed_moderation_thumbnail(v_restricted_hide, v_photo) is not null then
     raise exception 'Review access escaped the approved thumbnail path';
   end if;
   v_details := public.get_feed_inbox_moderation(v_comment_decision);
@@ -127,7 +124,7 @@ begin
   ) then raise exception 'The main inbox loaded protected details'; end if;
 
   perform set_config('request.jwt.claim.sub', v_peer::text, true);
-  if private.feed_moderation_thumbnail_read_allowed(v_thumbnail_path)
+  if public.claim_feed_moderation_thumbnail(v_post_decision, v_photo) is not null
       or public.get_feed_inbox_moderation(v_post_decision) is not null
       or public.get_feed_inbox_moderation(v_comment_decision) is not null
       or public.get_feed_inbox_moderation(v_visible_decision) is not null
@@ -135,6 +132,45 @@ begin
     raise exception 'A foreign or missing decision was disclosed';
   end if;
   reset role;
+
+  update private.feed_social_limits set requests = 59
+    where user_id = v_owner and operation = 'inbox_moderation_thumbnail';
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', v_owner::text, true);
+  if public.claim_feed_moderation_thumbnail(v_post_decision, v_photo) is distinct from v_thumbnail_path then
+    raise exception 'The final thumbnail request within the minute limit was rejected';
+  end if;
+  begin
+    perform public.claim_feed_moderation_thumbnail(v_post_decision, v_photo);
+    raise exception 'Minute thumbnail quota was bypassed';
+  exception when sqlstate '42901' then null;
+  end;
+  if public.get_feed_inbox_moderation(v_post_decision) is null then
+    raise exception 'Thumbnail quota improperly blocked text';
+  end if;
+  reset role;
+
+  update private.feed_social_limits set requests = 0, day_count = 1000
+    where user_id = v_owner and operation = 'inbox_moderation_thumbnail';
+  set local role authenticated;
+  begin
+    perform public.claim_feed_moderation_thumbnail(v_post_decision, v_photo);
+    raise exception 'Daily thumbnail quota was bypassed';
+  exception when sqlstate '42901' then null;
+  end;
+  reset role;
+
+  update private.feed_social_limits set requests = 30
+    where user_id = v_owner and operation = 'inbox_read';
+  set local role authenticated;
+  begin
+    perform public.get_feed_inbox_moderation(v_post_decision);
+    raise exception 'Text quota was bypassed';
+  exception when sqlstate '42901' then null;
+  end;
+  reset role;
+  update private.feed_social_limits set requests = 0
+    where user_id = v_owner and operation = 'inbox_read';
 
   -- Older decisions have the original identifiers but no approved excerpt.
   delete from feed.inbox_moderation_details where group_id = v_comment_group;

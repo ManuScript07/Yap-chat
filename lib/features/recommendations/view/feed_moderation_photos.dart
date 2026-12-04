@@ -17,12 +17,14 @@ class FeedModerationPhotos extends StatefulWidget {
     required this.inbox,
     required this.repository,
     required this.decisionId,
+    required this.verified,
   });
 
   final FeedInboxModerationDetails details;
   final FeedInboxCubit inbox;
   final IFeedModerationMediaRepository repository;
   final String decisionId;
+  final bool verified;
 
   @override
   State<FeedModerationPhotos> createState() => _FeedModerationPhotosState();
@@ -72,6 +74,7 @@ class _FeedModerationPhotosState extends State<FeedModerationPhotos> {
             expiresAt: widget.details.expiresAt,
             inbox: widget.inbox,
             repository: widget.repository,
+            verified: widget.verified,
           );
         },
       ),
@@ -93,6 +96,7 @@ class _ReviewThumbnail extends StatefulWidget {
     required this.expiresAt,
     required this.inbox,
     required this.repository,
+    required this.verified,
   });
 
   final FeedPhoto photo;
@@ -100,6 +104,7 @@ class _ReviewThumbnail extends StatefulWidget {
   final DateTime expiresAt;
   final FeedInboxCubit inbox;
   final IFeedModerationMediaRepository repository;
+  final bool verified;
 
   @override
   State<_ReviewThumbnail> createState() => _ReviewThumbnailState();
@@ -107,6 +112,8 @@ class _ReviewThumbnail extends StatefulWidget {
 
 class _ReviewThumbnailState extends State<_ReviewThumbnail> {
   ui.Image? _frame;
+  bool _loading = false;
+  bool _fetchedAfterVerification = false;
 
   @override
   void initState() {
@@ -114,18 +121,35 @@ class _ReviewThumbnailState extends State<_ReviewThumbnail> {
     unawaited(_load());
   }
 
+  @override
+  void didUpdateWidget(covariant _ReviewThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.verified && !oldWidget.verified) _loadAfterVerification();
+  }
+
+  void _loadAfterVerification() {
+    if (!_loading && _frame == null && !_fetchedAfterVerification) {
+      unawaited(_load());
+    }
+  }
+
   Future<void> _load() async {
     bool stillNeeded() =>
         mounted &&
         widget.inbox.active &&
         widget.expiresAt.isAfter(DateTime.now());
+    final verified = widget.verified;
+    _loading = true;
+    _fetchedAfterVerification |= verified;
     try {
       final bytes = await widget.repository.downloadModerationThumbnail(
         widget.photo,
         decisionId: widget.decisionId,
         account: widget.inbox.account,
         stillNeeded: stillNeeded,
-        networkAvailable: widget.inbox.networkAvailable,
+        networkAvailable: verified
+            ? widget.inbox.networkAvailable
+            : () => false,
       );
       if (!stillNeeded()) return;
       final frame = await decodeFeedFrame(bytes, feedPhotoPreviewMaxDecodeSize);
@@ -138,6 +162,9 @@ class _ReviewThumbnailState extends State<_ReviewThumbnail> {
       // The file may have expired or been removed since the details loaded.
     } on StateError {
       // No request is sent when the connection is unavailable.
+    } finally {
+      _loading = false;
+      if (stillNeeded() && widget.verified) _loadAfterVerification();
     }
   }
 

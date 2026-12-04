@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {seedFeed, verifyFeed, seedFeedPhotos, verifyFeedPhotos} from './feed.mjs';
 import {removeInboxReply, seedInbox, verifyInbox} from './inbox.mjs';
+import {revokeModerationPreview, seedModeration, verifyModeration} from './moderation.mjs';
 import {literal, marker, uuid} from './fixture_scope.mjs';
 
 export {literal} from './fixture_scope.mjs';
@@ -244,6 +245,18 @@ export class PaginationLab {
     this.requireSeed();
     return removeInboxReply(this);
   }
+  seedModeration() {
+    this.requireSeed();
+    return seedModeration(this);
+  }
+  verifyModeration() {
+    this.requireSeed();
+    return verifyModeration(this);
+  }
+  revokeModerationPreview() {
+    this.requireSeed();
+    return revokeModerationPreview(this);
+  }
   async verify() {
     this.requireSeed();
     const owner=this.state.owner, auth=await this.session(owner), report={};
@@ -303,6 +316,8 @@ export class PaginationLab {
   async action(name) {
     this.requireSeed();
     if (name==='remove-inbox-reply') return removeInboxReply(this);
+    if (name==='seed-moderation') return this.seedModeration();
+    if (name==='revoke-moderation-preview') return this.revokeModerationPreview();
     const owner = this.state.owner, people = this.state.users.slice(2);
     const user = id => this.state.users.find(u=>u.id===id);
     if (name==='nearby-refresh') return this.refreshNearby();

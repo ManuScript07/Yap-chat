@@ -12,6 +12,7 @@ import 'feed_attention_event.dart';
 import 'feed_comment_projection.dart';
 import 'feed_formatting.dart';
 import 'feed_inbox.dart';
+import 'feed_inbox_store.dart';
 import 'feed_post.dart';
 import 'feed_post_projection.dart';
 import 'feed_submission.dart';
@@ -883,7 +884,7 @@ class FeedRepository
     limit: _maxThumbnailDownloads,
     metric: 'feed_moderation_thumbnail',
     networkAvailable: networkAvailable,
-    moderationDecision: decisionId,
+    moderation: (decisionId: decisionId, photoId: photo.id),
   );
 
   Future<Uint8List> _downloadMedia(
@@ -895,15 +896,18 @@ class FeedRepository
     required int limit,
     required String metric,
     bool? Function()? networkAvailable,
-    String? moderationDecision,
+    ({String decisionId, String photoId})? moderation,
   }) async {
-    final group = _mediaCache == null || kIsWeb || post == null
+    final group = _mediaCache == null || kIsWeb
         ? null
-        : _mediaGroups[post] ??= _feedMediaGroup(post);
+        : moderation?.decisionId ??
+              (post == null
+                  ? null
+                  : _mediaGroups[post] ??= _feedMediaGroup(post));
     final key = (
       account.generation,
       path,
-      moderationDecision == null ? group : 'moderation:$moderationDecision',
+      moderation == null ? group : 'moderation:${moderation.decisionId}',
     );
     while (stillNeeded() &&
         !inFlight.containsKey(key) &&
@@ -930,7 +934,7 @@ class FeedRepository
       metric,
       stillNeeded,
       networkAvailable,
-      moderationDecision,
+      moderation,
     );
     inFlight[key] = download;
     try {
@@ -950,14 +954,17 @@ class FeedRepository
     String metric,
     bool Function() stillNeeded,
     bool? Function()? networkAvailable,
-    String? moderationDecision,
+    ({String decisionId, String photoId})? moderation,
   ) async {
     final cache = _mediaCache;
+    final bucket = moderation == null
+        ? _mediaBucket
+        : FeedInboxStore.moderationMediaCacheBucket;
     if (cache != null && group != null) {
       try {
         final local = await cache.findStorageFile(
           ownerUserId: account.userId,
-          bucket: _mediaBucket,
+          bucket: bucket,
           storagePath: path,
           mimeType: 'image/jpeg',
           cacheGroup: group,
@@ -967,7 +974,7 @@ class FeedRepository
           _ensureAccount(account);
           if (bytes.isNotEmpty) return bytes;
         }
-        if (stillNeeded()) {
+        if (moderation == null && stillNeeded()) {
           final legacy = await cache.findStorageFile(
             ownerUserId: account.userId,
             bucket: _mediaBucket,
@@ -980,6 +987,7 @@ class FeedRepository
               await _storeMedia(
                 cache,
                 account,
+                bucket,
                 group,
                 path,
                 bytes,
@@ -1003,25 +1011,58 @@ class FeedRepository
     if (networkAvailable?.call() == false) {
       throw StateError('Feed thumbnail is not available offline');
     }
-    final bytes = await measureRpc(_diagnostics, metric, () {
-      final storage = _client.storage.from(_mediaBucket);
-      if (moderationDecision != null) {
-        storage.setHeader('x-yap-moderation-decision', moderationDecision);
-        storage.setHeader('Cache-Control', 'no-cache, no-store');
-      }
-      return storage.download(path).timeout(_timeout);
-    });
+    final bytes = await measureRpc(
+      _diagnostics,
+      metric,
+      () => moderation == null
+          ? _client.storage.from(bucket).download(path).timeout(_timeout)
+          : _fetchModerationThumbnail(
+              moderation.decisionId,
+              moderation.photoId,
+            ),
+    );
     _ensureAccount(account);
     if (cache != null && group != null && stillNeeded()) {
-      await _storeMedia(cache, account, group, path, bytes, stillNeeded);
+      await _storeMedia(
+        cache,
+        account,
+        bucket,
+        group,
+        path,
+        bytes,
+        stillNeeded,
+      );
     }
     _ensureAccount(account);
     return bytes;
   }
 
+  Future<Uint8List> _fetchModerationThumbnail(
+    String decisionId,
+    String photoId,
+  ) async {
+    final abort = Completer<void>();
+    final timeout = Timer(_timeout, abort.complete);
+    try {
+      final response = await _client.functions.invoke(
+        'feed-moderation-thumbnail',
+        body: {'decision_id': decisionId, 'photo_id': photoId},
+        abortSignal: abort.future,
+      );
+      final data = response.data;
+      if (data is! Uint8List || data.isEmpty) {
+        throw const FormatException('Invalid feed moderation thumbnail');
+      }
+      return data;
+    } finally {
+      timeout.cancel();
+    }
+  }
+
   Future<void> _storeMedia(
     MediaCacheService cache,
     AccountSessionSnapshot account,
+    String bucket,
     String group,
     String path,
     Uint8List bytes,
@@ -1032,7 +1073,7 @@ class FeedRepository
         if (!stillNeeded()) return;
         await cache.storeBytes(
           ownerUserId: account.userId,
-          bucket: _mediaBucket,
+          bucket: bucket,
           storagePath: path,
           mimeType: 'image/jpeg',
           bytes: bytes,

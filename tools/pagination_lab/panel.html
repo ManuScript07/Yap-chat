@@ -5,7 +5,7 @@
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#090b0d;color:#f9f9f9}body{max-width:920px;margin:40px auto;padding:0 20px}h1{font-size:30px}h2{font-size:20px;margin:0 0 12px}p,li{line-height:1.6;color:#bdc5cd}code{color:#bbeeff;overflow-wrap:anywhere}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}.card{border:1px solid #30373d;border-radius:20px;padding:22px;background:#13171b}button{padding:12px 18px;border:0;border-radius:24px;background:#03a6e1;color:#001e2f;font:700 15px system-ui;cursor:pointer}button:disabled{opacity:.45;cursor:wait}#result{white-space:pre-wrap;line-height:1.6;margin:20px 0;color:#bbeeff}#counts{display:flex;gap:14px;flex-wrap:wrap;margin:24px 0}.count{padding:12px 18px;background:#192127;border-radius:14px}.count b{display:block;font-size:24px}section{margin:24px 0}.note{border-left:3px solid #03a6e1;padding-left:16px}#busy{min-height:24px}
 </style>
 <h1>Проверка прокрутки и поиска</h1>
-<p>Данные остаются в локальной Supabase. Панель не опрашивает сервер в фоне. Изменения по кнопкам выполняются обычными RPC от соответствующего тестового пользователя.</p>
+<p>Данные остаются в локальной Supabase. Панель не опрашивает сервер в фоне. Сценарии модерации затрагивают только публикации лаборатории.</p>
 <div id="counts"></div><p id="known" class="note"></p><p id="busy" role="status"></p>
 <div class="cards">
 <article class="card"><h2>Чат из глубины списка</h2><p>Прокрутите чатикс вниз, затем отправьте сообщение в самый старый чат. Он должен переместиться наверх, без дублей и потери остальных строк.</p><button data-action="old-chat-message">Сообщение в старый чат</button></article>
@@ -15,6 +15,8 @@
 <article class="card"><h2>Отмена заявки</h2><p>Отправитель отменит последнюю входящую заявку. Проверьте обновление списка без перезапуска приложения.</p><button data-action="cancel-incoming">Отменить входящую заявку</button></article>
 <article class="card"><h2>Люди рядом</h2><p>После первого открытия «рядом» и передачи геопозиции нажмите кнопку: тестовые люди переместятся вокруг текущих координат аккаунта. Затем обновите список в приложении.</p><button data-action="nearby-refresh">Обновить координаты</button></article>
 <article class="card"><h2>Ответ из входящих</h2><p>Откройте входящие ленты и найдите «лаб · ответ для удаления». После удаления нажмите на уже открытую строку без обновления списка.</p><button data-action="remove-inbox-reply">Удалить тестовый ответ</button></article>
+<article class="card"><h2>Модерация и офлайн-кэш</h2><p>После создания примеров обновите входящие. Откройте карточку «лаб · текст и две миниатюры доступны», дождитесь фото, закройте карточку и откройте её без сети.</p><button data-action="seed-moderation">Подготовить примеры</button></article>
+<article class="card"><h2>Отзыв доступа</h2><p>Сначала откройте «лаб · пост для отзыва доступа» и дождитесь фото. Затем закройте карточку, нажмите кнопку и снова откройте исходное уведомление с сетью. Перепроверьте карточку без сети.</p><button data-action="revoke-moderation-preview">Отозвать показ тестового поста</button></article>
 </div>
 <pre id="result" role="status"></pre>
 <section class="card"><h2>Что искать</h2><ul id="searches"></ul><p>Профиль с большим списком друзей: <code id="hub"></code>. Найдите его через поиск пользователей или среди своих друзей и откройте его список друзей.</p></section>

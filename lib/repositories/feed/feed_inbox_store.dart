@@ -12,13 +12,15 @@ typedef FeedInboxEntry = ({FeedInboxItem item, DateTime expiresAt});
 /// A bounded, account-scoped snapshot. Receipts and continuation tokens are
 /// tied to a live server scan and never restored from this store.
 class FeedInboxStore {
-  FeedInboxStore(this._database, this._accounts);
+  FeedInboxStore(this._database, this._accounts, {this._mediaCache});
 
   static const maximumRows = FeedTimelineStore.maximumRows;
   static const offlineLifetime = FeedTimelineStore.offlineLifetime;
+  static const moderationMediaCacheBucket = 'feed-moderation';
   static const _maximumModerationCards = 32;
   final AppDatabase _database;
   final AccountSessionController _accounts;
+  final MediaCacheService? _mediaCache;
 
   Future<List<FeedInboxEntry>?> read(
     AccountSessionSnapshot account,
@@ -66,17 +68,31 @@ class FeedInboxStore {
     DateTime now,
   ) async {
     if (!_accounts.isCurrent(account)) return null;
+    final table = _database.cachedFeedModerationDetails;
     final row =
-        await (_database.select(_database.cachedFeedModerationDetails)..where(
+        await (_database.select(table)..where(
               (entry) =>
                   entry.ownerUserId.equals(account.userId) &
-                  entry.decisionId.equals(decisionId) &
-                  entry.expiresAtMicros.isBiggerThanValue(
-                    now.microsecondsSinceEpoch,
-                  ),
+                  entry.decisionId.equals(decisionId),
             ))
             .getSingleOrNull();
     if (row == null || !_accounts.isCurrent(account)) return null;
+    if (row.expiresAtMicros <= now.microsecondsSinceEpoch) {
+      await _accounts.commit(account, () async {
+        final expired =
+            await (_database.delete(table)..where(
+                  (entry) =>
+                      entry.ownerUserId.equals(account.userId) &
+                      entry.decisionId.equals(decisionId) &
+                      entry.expiresAtMicros.isSmallerOrEqualValue(
+                        now.microsecondsSinceEpoch,
+                      ),
+                ))
+                .go();
+        if (expired != 0) await _evictModerationMedia(account, {decisionId});
+      });
+      return null;
+    }
     try {
       final json = jsonDecode(row.payload) as Map<String, dynamic>;
       return FeedInboxModerationDetails.fromJson(json);
@@ -101,13 +117,14 @@ class FeedInboxStore {
                 row.decisionId.equals(decisionId),
           ))
           .go();
+      await _evictModerationMedia(account, {decisionId});
       return;
     }
     final localExpiry = now.add(offlineLifetime);
     final expiresAt = serverExpiry.isBefore(localExpiry)
         ? serverExpiry
         : localExpiry;
-    await _database.transaction(() async {
+    final evicted = await _database.transaction(() async {
       await _database
           .into(table)
           .insertOnConflictUpdate(
@@ -126,17 +143,39 @@ class FeedInboxStore {
           OrderingTerm.asc(table.decisionId),
         ])
         ..limit(-1, offset: _maximumModerationCards);
-      await (_database.delete(table)..where(
-            (row) =>
-                row.ownerUserId.equals(owner) &
-                (row.expiresAtMicros.isSmallerOrEqualValue(
-                      now.microsecondsSinceEpoch,
-                    ) |
-                    row.decisionId.isInQuery(older)),
-          ))
-          .go();
+      final removed =
+          await (_database.delete(table)..where(
+                (row) =>
+                    row.ownerUserId.equals(owner) &
+                    (row.expiresAtMicros.isSmallerOrEqualValue(
+                          now.microsecondsSinceEpoch,
+                        ) |
+                        row.decisionId.isInQuery(older)),
+              ))
+              .goAndReturn();
+      return {
+        for (final row in removed) row.decisionId,
+        if (details.reviewPhotos.isEmpty) decisionId,
+      };
     });
+    await _evictModerationMedia(account, evicted);
   });
+
+  Future<void> _evictModerationMedia(
+    AccountSessionSnapshot account,
+    Set<String> decisions,
+  ) async {
+    if (decisions.isEmpty) return;
+    try {
+      await _mediaCache?.removeStorageGroups(
+        ownerUserId: account.userId,
+        bucket: moderationMediaCacheBucket,
+        matches: decisions.contains,
+      );
+    } on Exception {
+      // The removed snapshot no longer grants access to the files.
+    }
+  }
 
   Future<List<FeedInboxEntry>?> _read(String userId) async {
     final row = await (_database.select(

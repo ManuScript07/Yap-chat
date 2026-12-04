@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('seed','seedFeed','verifyFeed','seedFeedPhotos','verifyFeedPhotos','seedInbox','verifyInbox','removeInboxReply','panel','run','verify','status','cleanup')][string]$Action = 'status',
+  [ValidateSet('seed','seedFeed','verifyFeed','seedFeedPhotos','verifyFeedPhotos','seedInbox','verifyInbox','removeInboxReply','seedModeration','verifyModeration','revokeModerationPreview','panel','run','verify','status','cleanup')][string]$Action = 'status',
   [string]$Device,
   [switch]$DebugBuild
 )

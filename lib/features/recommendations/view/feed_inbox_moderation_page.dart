@@ -62,6 +62,7 @@ class _ModerationPage extends StatelessWidget {
             FeedModerationDetailsStatus.ready => _Details(
               details: state.details!,
               inbox: source,
+              verified: state.verified,
             ),
             FeedModerationDetailsStatus.unavailable => _unavailable(context),
             FeedModerationDetailsStatus.failed ||
@@ -168,10 +169,15 @@ class _RetryDetails extends StatelessWidget {
 }
 
 class _Details extends StatelessWidget {
-  const _Details({required this.details, required this.inbox});
+  const _Details({
+    required this.details,
+    required this.inbox,
+    required this.verified,
+  });
 
   final FeedInboxModerationDetails details;
   final FeedInboxCubit inbox;
+  final bool verified;
 
   @override
   Widget build(BuildContext context) {
@@ -205,7 +211,7 @@ class _Details extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _ModeratedMaterial(details: details, inbox: inbox),
+        _ModeratedMaterial(details: details, inbox: inbox, verified: verified),
         if (details.excerpt != null ||
             details.author != null ||
             details.publishedAt != null ||
@@ -228,10 +234,15 @@ class _Details extends StatelessWidget {
 }
 
 class _ModeratedMaterial extends StatelessWidget {
-  const _ModeratedMaterial({required this.details, required this.inbox});
+  const _ModeratedMaterial({
+    required this.details,
+    required this.inbox,
+    required this.verified,
+  });
 
   final FeedInboxModerationDetails details;
   final FeedInboxCubit inbox;
+  final bool verified;
 
   @override
   Widget build(BuildContext context) {
@@ -290,6 +301,7 @@ class _ModeratedMaterial extends StatelessWidget {
             inbox: inbox,
             repository: repository as IFeedModerationMediaRepository,
             decisionId: context.read<FeedInboxModerationCubit>().decisionId,
+            verified: verified,
           ),
         if (details.publishedAt != null) FeedPostTimestamp(post: post),
       ],

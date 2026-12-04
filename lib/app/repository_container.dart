@@ -274,6 +274,7 @@ class RepositoryContainer {
       feedInboxStore: FeedInboxStore(
         config.database,
         config.accountSessionController,
+        mediaCache: mediaCache,
       ),
       feedCommentOutbox: FeedCommentOutbox(
         config.database,

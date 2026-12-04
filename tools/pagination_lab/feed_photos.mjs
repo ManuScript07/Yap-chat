@@ -35,16 +35,18 @@ function thumbnailSize([width, height]) {
   return [width, height].map(edge => Math.max(1, Math.floor(edge * scale)));
 }
 
+export function readPhotoFixture(name) {
+  const size = dimensions[name];
+  assert.ok(size, 'Unknown photo fixture');
+  const full = readFileSync(new URL(`./feed_photos/${name}-image.jpg`, import.meta.url));
+  const thumb = readFileSync(new URL(`./feed_photos/${name}-thumbnail.jpg`, import.meta.url));
+  assert.deepEqual(jpegSize(full), size, name);
+  assert.deepEqual(jpegSize(thumb), thumbnailSize(size), name);
+  return {full, thumb, size};
+}
+
 function loadAssets() {
-  const assets = new Map();
-  for (const [name, fullSize] of Object.entries(dimensions)) {
-    const full = readFileSync(new URL(`./feed_photos/${name}-image.jpg`, import.meta.url));
-    const thumb = readFileSync(new URL(`./feed_photos/${name}-thumbnail.jpg`, import.meta.url));
-    assert.deepEqual(jpegSize(full), fullSize, name);
-    assert.deepEqual(jpegSize(thumb), thumbnailSize(fullSize), name);
-    assets.set(name, {full, thumb});
-  }
-  return assets;
+  return new Map(Object.keys(dimensions).map(name => [name, readPhotoFixture(name)]));
 }
 
 function selectedPhotoPosts(lab) {

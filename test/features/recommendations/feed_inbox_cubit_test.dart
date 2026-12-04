@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -101,14 +102,37 @@ void main() {
           .select(online.cachedFeedModerationDetails)
           .getSingle();
       expect(row.payload, contains('protected excerpt'));
-      expect(row.payload, isNot(contains('protected-review-thumb')));
+      expect(row.payload, contains('protected-review-thumb'));
     } finally {
       await online.close();
     }
 
     final reopened = AppDatabase.forTesting(NativeDatabase(file));
     addTearDown(reopened.close);
-    final saved = FeedInboxStore(reopened, accounts);
+    final media = MediaCacheService(
+      database: reopened,
+      environment: 'moderation-test',
+      cacheDirectoryProvider: () async => directory,
+      supportDirectoryProvider: () async => directory,
+    );
+    addTearDown(media.dispose);
+    final saved = FeedInboxStore(reopened, accounts, mediaCache: media);
+    Future<String> saveThumbnail(String decision) => media.storeBytes(
+      ownerUserId: account.userId,
+      bucket: FeedInboxStore.moderationMediaCacheBucket,
+      storagePath: 'protected-review-thumb',
+      mimeType: 'image/jpeg',
+      cacheGroup: decision,
+      bytes: Uint8List.fromList([1, 2, 3]),
+    );
+    final expiringFile = File(await saveThumbnail('decision'));
+    await saved.writeModeration(
+      account,
+      'revocable',
+      _details(now, includeReviewPhoto: true),
+      now,
+    );
+    final revocableFile = File(await saveThumbnail('revocable'));
     final offlineInbox = FeedInboxCubit(
       repository: repository,
       account: account,
@@ -129,8 +153,15 @@ void main() {
     expect(sheet.state.details?.excerpt, 'protected excerpt');
     expect(sheet.state.details?.author?.id, account.userId);
     expect(sheet.state.details?.formatting.single.style, FeedTextStyle.bold);
-    expect(sheet.state.details?.reviewPhotos, isEmpty);
+    expect(
+      sheet.state.details?.reviewPhotos.single.thumbnailPath,
+      'protected-review-thumb',
+    );
+    expect(sheet.state.verified, isFalse);
     expect(repository.moderationCalls, 0);
+    expect(await expiringFile.exists(), isTrue);
+    await saved.writeModeration(account, 'revocable', null, now);
+    expect(await revocableFile.exists(), isFalse);
     expect(
       await saved.readModeration(
         account,
@@ -139,6 +170,7 @@ void main() {
       ),
       isNull,
     );
+    expect(await expiringFile.exists(), isFalse);
     accounts.setAuthenticatedUser('other');
     expect(await saved.readModeration(account, 'decision', now), isNull);
     expect(
