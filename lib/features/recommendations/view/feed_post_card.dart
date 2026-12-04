@@ -14,6 +14,7 @@ import 'feed_post_body.dart';
 import 'feed_post_controls.dart';
 import 'feed_post_gallery.dart';
 import 'feed_photo_preview_layout.dart';
+import 'feed_photo_strip.dart';
 
 class FeedPostCard extends StatefulWidget {
   const FeedPostCard({
@@ -472,59 +473,31 @@ class _FeedPhotosState extends State<_FeedPhotos> {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final photos = widget.post.photos;
-      final media = MediaQuery.of(context);
-      final layout = FeedPhotoPreviewLayout(
-        media: media,
-        contentWidth:
-            constraints.maxWidth -
-            widget.padding.horizontal -
-            widget.leadingInset,
-        aspectRatios: photos.map((photo) => photo.aspectRatio),
-        compact: widget.compact,
-      );
-      return SizedBox(
-        height: layout.height,
-        child: ListView.separated(
-          key: widget.compact
-              ? PageStorageKey((
-                  'feed-quote-photos',
-                  widget.containingPost?.id,
-                  widget.post.id,
-                ))
-              : PageStorageKey(('feed-photos', widget.post.id)),
-          primary: false,
-          scrollDirection: Axis.horizontal,
-          padding: widget.padding.add(
-            EdgeInsetsDirectional.only(start: widget.leadingInset),
-          ),
-          itemCount: photos.length,
-          separatorBuilder: (_, _) =>
-              const SizedBox(width: feedPhotoPreviewGap),
-          itemBuilder: (_, index) {
-            final photo = photos[index];
-            final tag = (_instance, photo.id);
-            final width = layout.widths[index];
-            return SizedBox(
-              width: width,
-              child: _FeedThumbnail(
-                key: ValueKey(photo.id),
-                timeline: widget.timeline,
-                post: widget.post,
-                containingPost: widget.containingPost,
-                photo: photo,
-                visible: widget.visible,
-                decodeSize: layout.decodeSizeAt(index),
-                heroTag: tag,
-                onOpen: widget.interactive
-                    ? (image) => _open(index, tag, image)
-                    : null,
-              ),
-            );
-          },
-        ),
+  Widget build(BuildContext context) => FeedPhotoStrip(
+    photos: widget.post.photos,
+    scrollKey: widget.compact
+        ? PageStorageKey((
+            'feed-quote-photos',
+            widget.containingPost?.id,
+            widget.post.id,
+          ))
+        : PageStorageKey(('feed-photos', widget.post.id)),
+    padding: widget.padding,
+    leadingInset: widget.leadingInset,
+    compact: widget.compact,
+    itemBuilder: (_, index, decodeSize) {
+      final photo = widget.post.photos[index];
+      final tag = (_instance, photo.id);
+      return _FeedThumbnail(
+        key: ValueKey(photo.id),
+        timeline: widget.timeline,
+        post: widget.post,
+        containingPost: widget.containingPost,
+        photo: photo,
+        visible: widget.visible,
+        decodeSize: decodeSize,
+        heroTag: tag,
+        onOpen: widget.interactive ? (image) => _open(index, tag, image) : null,
       );
     },
   );
@@ -660,7 +633,7 @@ class _FeedThumbnailState extends State<_FeedThumbnail> {
         },
         child: const ClipRRect(
           borderRadius: _radius,
-          child: _PhotoPlaceholder(),
+          child: FeedPhotoPlaceholder(),
         ),
       );
     }
@@ -690,14 +663,4 @@ class _FeedThumbnailState extends State<_FeedThumbnail> {
     _image?.dispose();
     super.dispose();
   }
-}
-
-class _PhotoPlaceholder extends StatelessWidget {
-  const _PhotoPlaceholder();
-
-  @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: context.colorScheme.onSurface.withValues(alpha: .08),
-    child: const Center(child: Icon(Icons.image_outlined)),
-  );
 }

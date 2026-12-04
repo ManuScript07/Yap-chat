@@ -167,6 +167,16 @@ abstract interface class IFeedInboxModerationRepository {
   );
 }
 
+abstract interface class IFeedModerationMediaRepository {
+  Future<Uint8List> downloadModerationThumbnail(
+    FeedPhoto photo, {
+    required String decisionId,
+    required AccountSessionSnapshot account,
+    required bool Function() stillNeeded,
+    bool? Function()? networkAvailable,
+  });
+}
+
 abstract interface class IFeedSubmissionRepository {
   Future<FeedPost> submitPost(
     FeedSubmission submission,
@@ -191,6 +201,7 @@ class FeedRepository
         IFeedPublicationRepository,
         IFeedInboxRepository,
         IFeedInboxModerationRepository,
+        IFeedModerationMediaRepository,
         IFeedCommentContextRepository,
         IFeedSubmissionRepository {
   FeedRepository({
@@ -856,20 +867,44 @@ class FeedRepository
     networkAvailable: networkAvailable,
   );
 
+  @override
+  Future<Uint8List> downloadModerationThumbnail(
+    FeedPhoto photo, {
+    required String decisionId,
+    required AccountSessionSnapshot account,
+    required bool Function() stillNeeded,
+    bool? Function()? networkAvailable,
+  }) => _downloadMedia(
+    photo.thumbnailPath,
+    null,
+    account,
+    stillNeeded,
+    _thumbnails,
+    limit: _maxThumbnailDownloads,
+    metric: 'feed_moderation_thumbnail',
+    networkAvailable: networkAvailable,
+    moderationDecision: decisionId,
+  );
+
   Future<Uint8List> _downloadMedia(
     String path,
-    FeedPost post,
+    FeedPost? post,
     AccountSessionSnapshot account,
     bool Function() stillNeeded,
     Map<(int, String, String?), Future<Uint8List>> inFlight, {
     required int limit,
     required String metric,
     bool? Function()? networkAvailable,
+    String? moderationDecision,
   }) async {
-    final group = _mediaCache == null || kIsWeb
+    final group = _mediaCache == null || kIsWeb || post == null
         ? null
         : _mediaGroups[post] ??= _feedMediaGroup(post);
-    final key = (account.generation, path, group);
+    final key = (
+      account.generation,
+      path,
+      moderationDecision == null ? group : 'moderation:$moderationDecision',
+    );
     while (stillNeeded() &&
         !inFlight.containsKey(key) &&
         inFlight.length >= limit) {
@@ -895,6 +930,7 @@ class FeedRepository
       metric,
       stillNeeded,
       networkAvailable,
+      moderationDecision,
     );
     inFlight[key] = download;
     try {
@@ -914,6 +950,7 @@ class FeedRepository
     String metric,
     bool Function() stillNeeded,
     bool? Function()? networkAvailable,
+    String? moderationDecision,
   ) async {
     final cache = _mediaCache;
     if (cache != null && group != null) {
@@ -966,11 +1003,14 @@ class FeedRepository
     if (networkAvailable?.call() == false) {
       throw StateError('Feed thumbnail is not available offline');
     }
-    final bytes = await measureRpc(
-      _diagnostics,
-      metric,
-      () => _client.storage.from(_mediaBucket).download(path).timeout(_timeout),
-    );
+    final bytes = await measureRpc(_diagnostics, metric, () {
+      final storage = _client.storage.from(_mediaBucket);
+      if (moderationDecision != null) {
+        storage.setHeader('x-yap-moderation-decision', moderationDecision);
+        storage.setHeader('Cache-Control', 'no-cache, no-store');
+      }
+      return storage.download(path).timeout(_timeout);
+    });
     _ensureAccount(account);
     if (cache != null && group != null && stillNeeded()) {
       await _storeMedia(cache, account, group, path, bytes, stillNeeded);

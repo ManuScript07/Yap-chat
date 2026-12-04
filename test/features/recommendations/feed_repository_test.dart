@@ -643,6 +643,7 @@ void main() {
         await directory.delete(recursive: true);
       });
       final requests = <String>[];
+      final reviewHeaders = <String?>[];
       final pendingDownload = Completer<void>();
       final downloadStarted = Completer<void>();
       final client = SupabaseClient(
@@ -651,6 +652,7 @@ void main() {
         authOptions: const AuthClientOptions(autoRefreshToken: false),
         httpClient: MockClient((request) async {
           requests.add(request.url.path);
+          reviewHeaders.add(request.headers['x-yap-moderation-decision']);
           if (request.url.path.endsWith('/pending.jpg')) {
             downloadStarted.complete();
             await pendingDownload.future;
@@ -890,6 +892,42 @@ void main() {
         stillNeeded: () => true,
       );
       expect(requests, hasLength(7));
+
+      const reviewPhoto = FeedPhoto(
+        id: 'moderated',
+        thumbnailPath: 'fixture/review-thumb.jpg',
+      );
+      final newAccount = accounts.capture();
+      await Future.wait([
+        for (var index = 0; index < 2; index++)
+          restarted.downloadModerationThumbnail(
+            reviewPhoto,
+            decisionId: 'approved-decision',
+            account: newAccount,
+            stillNeeded: () => true,
+          ),
+      ]);
+      expect(requests, hasLength(8));
+      expect(reviewHeaders.last, 'approved-decision');
+      await expectLater(
+        restarted.downloadModerationThumbnail(
+          reviewPhoto,
+          decisionId: 'approved-decision',
+          account: newAccount,
+          stillNeeded: () => true,
+          networkAvailable: () => false,
+        ),
+        throwsStateError,
+      );
+      expect(requests, hasLength(8));
+      await restarted.downloadThumbnail(
+        reviewPhoto,
+        post: post,
+        account: newAccount,
+        stillNeeded: () => true,
+      );
+      expect(requests, hasLength(9));
+      expect(reviewHeaders.last, isNull);
     },
   );
 }

@@ -88,14 +88,20 @@ void main() {
 
     final online = AppDatabase.forTesting(NativeDatabase(file));
     try {
+      final details = _details(now, includeReviewPhoto: true);
+      expect(
+        details.reviewPhotos.single.thumbnailPath,
+        'protected-review-thumb',
+      );
       await FeedInboxStore(
         online,
         accounts,
-      ).writeModeration(account, 'decision', _details(now), now);
+      ).writeModeration(account, 'decision', details, now);
       final row = await online
           .select(online.cachedFeedModerationDetails)
           .getSingle();
       expect(row.payload, contains('protected excerpt'));
+      expect(row.payload, isNot(contains('protected-review-thumb')));
     } finally {
       await online.close();
     }
@@ -123,6 +129,7 @@ void main() {
     expect(sheet.state.details?.excerpt, 'protected excerpt');
     expect(sheet.state.details?.author?.id, account.userId);
     expect(sheet.state.details?.formatting.single.style, FeedTextStyle.bold);
+    expect(sheet.state.details?.reviewPhotos, isEmpty);
     expect(repository.moderationCalls, 0);
     expect(
       await saved.readModeration(
@@ -545,6 +552,7 @@ FeedInboxModerationDetails _details(
   DateTime time, {
   String state = 'hidden',
   String? excerpt = 'protected excerpt',
+  bool includeReviewPhoto = false,
 }) => FeedInboxModerationDetails.fromJson({
   'material_id': 'post',
   'material_kind': 'post',
@@ -553,6 +561,15 @@ FeedInboxModerationDetails _details(
   'decided_at': time.toIso8601String(),
   'excerpt': excerpt,
   'author': {'id': 'owner', 'display_name': 'moderated author'},
+  if (includeReviewPhoto)
+    'review_photos': [
+      {
+        'id': 'photo',
+        'thumbnail_path': 'protected-review-thumb',
+        'width': 640,
+        'height': 480,
+      },
+    ],
   if (excerpt != null)
     'formatting': {
       'version': 1,

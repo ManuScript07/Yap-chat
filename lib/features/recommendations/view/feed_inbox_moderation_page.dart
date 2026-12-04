@@ -5,6 +5,7 @@ import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 import 'package:yap_chat/ui/ui.dart';
 
+import 'feed_moderation_photos.dart';
 import 'feed_pagination_retry.dart';
 import 'feed_post_body.dart';
 import 'feed_post_controls.dart';
@@ -207,7 +208,8 @@ class _Details extends StatelessWidget {
         _ModeratedMaterial(details: details, inbox: inbox),
         if (details.excerpt != null ||
             details.author != null ||
-            details.publishedAt != null)
+            details.publishedAt != null ||
+            details.reviewPhotos.isNotEmpty)
           const SizedBox(height: 12),
         for (final (label, value) in fields)
           Padding(
@@ -281,6 +283,14 @@ class _ModeratedMaterial extends StatelessWidget {
           else
             FeedPostBody.readOnly(post: post),
         ],
+        if (details.reviewPhotos.isNotEmpty &&
+            repository is IFeedModerationMediaRepository)
+          FeedModerationPhotos(
+            details: details,
+            inbox: inbox,
+            repository: repository as IFeedModerationMediaRepository,
+            decisionId: context.read<FeedInboxModerationCubit>().decisionId,
+          ),
         if (details.publishedAt != null) FeedPostTimestamp(post: post),
       ],
     );

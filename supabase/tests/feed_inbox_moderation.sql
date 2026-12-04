@@ -10,6 +10,9 @@ declare
   v_comment uuid := gen_random_uuid();
   v_visible_comment uuid := gen_random_uuid();
   v_post_decision uuid := gen_random_uuid();
+  v_photo uuid := gen_random_uuid();
+  v_image_path text := v_owner::text || '/' || v_post::text || '/' || v_photo::text || '/image.jpg';
+  v_thumbnail_path text := v_owner::text || '/' || v_post::text || '/' || v_photo::text || '/thumbnail.jpg';
   v_restricted_hide uuid := gen_random_uuid();
   v_restricted_removal uuid := gen_random_uuid();
   v_comment_decision uuid := gen_random_uuid();
@@ -50,6 +53,14 @@ begin
   perform public.create_feed_comment(v_visible_comment, v_parent, v_comment_body, null);
   reset role;
 
+  insert into feed.post_drafts(id, owner_id, published_at)
+    values (v_post, v_owner, statement_timestamp()) on conflict do nothing;
+  insert into feed.photo_uploads(id, draft_id, slot, position, declared_bytes, declared_mime,
+    source_path, state, image_path, thumbnail_path, width, height, image_bytes, thumbnail_bytes, sha256)
+    values (v_photo, v_post, 0, 0, 128, 'image/jpeg', v_image_path || '.source',
+      'attached', v_image_path, v_thumbnail_path, 640, 480, 128, 128, repeat('a', 64));
+  update feed.posts set photo_count = 1 where id = v_post;
+
   if not private.moderate_feed_content(v_post_decision, 'post', v_post)
       or not private.moderate_feed_content(v_post_decision, 'post', v_post)
       or not private.moderate_feed_content(v_comment_decision, 'comment', v_comment, 'rules_violation', false)
@@ -81,6 +92,20 @@ begin
       or v_details->>'published_at' is null or v_details->>'decided_at' is null then
     raise exception 'Confirmed post details are incomplete';
   end if;
+  if v_details->'review_photos' is distinct from jsonb_build_array(jsonb_build_object(
+      'id', v_photo, 'thumbnail_path', v_thumbnail_path, 'width', 640, 'height', 480)) then
+    raise exception 'Approved review must contain only the attached thumbnail metadata';
+  end if;
+  if private.feed_moderation_thumbnail_read_allowed(v_thumbnail_path) then
+    raise exception 'The decision header is required';
+  end if;
+  perform set_config('request.headers', jsonb_build_object(
+    'x-yap-moderation-decision', v_post_decision)::text, true);
+  if not private.feed_moderation_thumbnail_read_allowed(v_thumbnail_path)
+      or private.feed_moderation_thumbnail_read_allowed(v_image_path)
+      or private.feed_moderation_thumbnail_read_allowed(v_thumbnail_path || '.other') then
+    raise exception 'Review access escaped the approved thumbnail path';
+  end if;
   v_details := public.get_feed_inbox_moderation(v_comment_decision);
   if v_details->>'material_kind' is distinct from 'comment' or v_details->>'material_id' is distinct from v_comment::text
       or v_details ?| array['excerpt', 'formatting', 'post_id', 'actors', 'thumbnail'] then
@@ -102,7 +127,8 @@ begin
   ) then raise exception 'The main inbox loaded protected details'; end if;
 
   perform set_config('request.jwt.claim.sub', v_peer::text, true);
-  if public.get_feed_inbox_moderation(v_post_decision) is not null
+  if private.feed_moderation_thumbnail_read_allowed(v_thumbnail_path)
+      or public.get_feed_inbox_moderation(v_post_decision) is not null
       or public.get_feed_inbox_moderation(v_comment_decision) is not null
       or public.get_feed_inbox_moderation(v_visible_decision) is not null
       or public.get_feed_inbox_moderation(gen_random_uuid()) is not null then

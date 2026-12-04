@@ -203,6 +203,8 @@ enum FeedModerationReason { rulesViolation, spam, harassment, privacy }
 enum FeedModerationState { hidden, removed, restored }
 
 class FeedInboxModerationDetails {
+  static const decisionLifetime = Duration(days: 30);
+
   FeedInboxModerationDetails.fromJson(Map<String, dynamic> json)
     : materialId = json['material_id'] as String,
       material = FeedModerationMaterial.values.byName(
@@ -234,19 +236,22 @@ class FeedInboxModerationDetails {
       links = decodeFeedLinks(
         json['excerpt'] as String? ?? '',
         json['formatting'],
-      );
+      ),
+      reviewPhotos = _decodeReviewPhotos(json);
 
   final String materialId;
   final FeedModerationMaterial material;
   final FeedModerationReason reason;
   final FeedModerationState state;
   final DateTime decidedAt;
+  DateTime get expiresAt => decidedAt.add(decisionLifetime);
   final DateTime? publishedAt;
   final int? photoCount;
   final String? excerpt;
   final FeedInboxActor? author;
   final List<FeedTextRange> formatting;
   final List<FeedLinkRange> links;
+  final List<FeedPhoto> reviewPhotos;
 
   Map<String, Object?> toCacheJson() => {
     'material_id': materialId,
@@ -263,4 +268,26 @@ class FeedInboxModerationDetails {
     if (formatting.isNotEmpty || links.isNotEmpty)
       'formatting': encodeFeedFormatting(formatting, links),
   };
+}
+
+List<FeedPhoto> _decodeReviewPhotos(Map<String, dynamic> json) {
+  final values = json['review_photos'];
+  if (json['state'] != 'hidden' ||
+      json['material_kind'] == 'comment' ||
+      values is! List ||
+      values.length > 3) {
+    return const [];
+  }
+  return List.unmodifiable([
+    for (final value in values)
+      if (value
+          case {
+            'id': final String id,
+            'thumbnail_path': final String path,
+            'width': final int width,
+            'height': final int height,
+          }
+          when path.isNotEmpty && width > 0 && height > 0)
+        FeedPhoto(id: id, thumbnailPath: path, width: width, height: height),
+  ]);
 }

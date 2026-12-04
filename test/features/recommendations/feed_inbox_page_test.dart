@@ -12,6 +12,7 @@ import 'package:yap_chat/core/services/services.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/features/recommendations/view/feed_inbox_page.dart';
 import 'package:yap_chat/features/recommendations/view/feed_inbox_row.dart';
+import 'package:yap_chat/features/recommendations/view/feed_moderation_photos.dart';
 import 'package:yap_chat/features/recommendations/view/feed_screen_header.dart';
 import 'package:yap_chat/features/recommendations/view/recommendations_page.dart';
 import 'package:yap_chat/l10n/app_localizations.dart';
@@ -731,6 +732,51 @@ void main() {
     },
   );
 
+  testWidgets('review thumbnail is scoped to the decision and loaded once', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(380, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final accounts = AccountSessionController(initialUserId: 'viewer');
+    final repository = _Feed()
+      ..moderation = () async =>
+          _moderationDetails('hidden material', hiddenWithPhoto: true);
+    final scope = FeedAccountScope(accounts, repository);
+    addTearDown(scope.dispose);
+    await tester.pumpWidget(
+      MultiRepositoryProvider(
+        providers: [
+          RepositoryProvider<AccountSessionController>.value(value: accounts),
+          RepositoryProvider<FeedAccountScope>.value(value: scope),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: FeedInboxScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(repository.reviewThumbnails, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('moderation')));
+    await tester.pumpAndSettle();
+    expect(find.byType(FeedModerationPhotos), findsOneWidget);
+    expect(find.text('hidden material'), findsOneWidget);
+    expect(repository.reviewThumbnails, [
+      ('review-thumbnail.jpg', 'decision', 'viewer'),
+    ]);
+
+    await tester.binding.setSurfaceSize(const Size(740, 380));
+    await tester.pumpAndSettle();
+    expect(repository.reviewThumbnails, hasLength(1));
+    accounts.setAuthenticatedUser('other');
+    await tester.pumpAndSettle();
+    expect(find.byType(FeedModerationPhotos), findsNothing);
+    expect(repository.reviewThumbnails, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a warm inbox defers thumbnails until its route has opened', (
     tester,
   ) async {
@@ -784,24 +830,35 @@ void main() {
   });
 }
 
-FeedInboxModerationDetails _moderationDetails(String excerpt) =>
-    FeedInboxModerationDetails.fromJson({
-      'material_id': 'material-id',
-      'material_kind': 'post',
-      'reason_code': 'spam',
-      'state': 'removed',
-      'decided_at': '2026-12-03T19:00:00Z',
-      'published_at': '2026-12-03T18:00:00Z',
-      'photo_count': 2,
-      'excerpt': excerpt,
-      'author': {'id': 'viewer', 'display_name': 'moderated author'},
-      'formatting': {
-        'version': 1,
-        'spans': [
-          {'start': 0, 'end': 3, 'style': 'bold'},
-        ],
+FeedInboxModerationDetails _moderationDetails(
+  String excerpt, {
+  bool hiddenWithPhoto = false,
+}) => FeedInboxModerationDetails.fromJson({
+  'material_id': 'material-id',
+  'material_kind': 'post',
+  'reason_code': 'spam',
+  'state': hiddenWithPhoto ? 'hidden' : 'removed',
+  'decided_at': DateTime.now().toUtc().toIso8601String(),
+  'published_at': '2026-12-03T18:00:00Z',
+  'photo_count': 2,
+  'excerpt': excerpt,
+  'author': {'id': 'viewer', 'display_name': 'moderated author'},
+  if (hiddenWithPhoto)
+    'review_photos': [
+      {
+        'id': 'photo',
+        'thumbnail_path': 'review-thumbnail.jpg',
+        'width': 512,
+        'height': 512,
       },
-    });
+    ],
+  'formatting': {
+    'version': 1,
+    'spans': [
+      {'start': 0, 'end': 3, 'style': 'bold'},
+    ],
+  },
+});
 
 class _UnusedSupabaseClient extends Fake implements SupabaseClient {}
 
@@ -857,7 +914,8 @@ class _Feed extends Fake
     implements
         IFeedRepository,
         IFeedInboxRepository,
-        IFeedInboxModerationRepository {
+        IFeedInboxModerationRepository,
+        IFeedModerationMediaRepository {
   _Feed({this.paginated = false, this.visibleActors = 3});
 
   final bool paginated;
@@ -867,6 +925,7 @@ class _Feed extends Fake
   int listCalls = 0;
   int summaryCalls = 0;
   final decisions = <String>[];
+  final reviewThumbnails = <(String, String, String)>[];
   Future<FeedInboxModerationDetails?> Function()? moderation;
   final receipts = <String>[];
   final cursors = <String?>[];
@@ -964,6 +1023,18 @@ class _Feed extends Fake
   ) {
     decisions.add(decisionId);
     return moderation?.call() ?? Future.value();
+  }
+
+  @override
+  Future<Uint8List> downloadModerationThumbnail(
+    FeedPhoto photo, {
+    required String decisionId,
+    required AccountSessionSnapshot account,
+    required bool Function() stillNeeded,
+    bool? Function()? networkAvailable,
+  }) async {
+    reviewThumbnails.add((photo.thumbnailPath, decisionId, account.userId));
+    throw StateError('Test file is unavailable');
   }
 
   @override

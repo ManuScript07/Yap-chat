@@ -17,7 +17,6 @@ class FeedInboxStore {
   static const maximumRows = FeedTimelineStore.maximumRows;
   static const offlineLifetime = FeedTimelineStore.offlineLifetime;
   static const _maximumModerationCards = 32;
-  static const _decisionLifetime = Duration(days: 30);
   final AppDatabase _database;
   final AccountSessionController _accounts;
 
@@ -94,7 +93,7 @@ class FeedInboxStore {
   ) => _accounts.commit(account, () async {
     final table = _database.cachedFeedModerationDetails;
     final owner = account.userId;
-    final serverExpiry = details?.decidedAt.add(_decisionLifetime) ?? now;
+    final serverExpiry = details?.expiresAt ?? now;
     if (details == null || !serverExpiry.isAfter(now)) {
       await (_database.delete(table)..where(
             (row) =>
