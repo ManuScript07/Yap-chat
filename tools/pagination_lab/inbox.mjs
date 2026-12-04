@@ -5,7 +5,10 @@ import {literal, marker, uuid} from './fixture_scope.mjs';
 const version = 'pagination-lab-inbox-v1';
 const pageSize = 20;
 const reactionGroups = 40;
-const extraGroups = 8;
+const extraGroups = 9;
+const moderatedCommentText = 'лаб · комментарий скрыт модерацией\n'
+  + 'это тестовый текст для проверки карточки. откройте её онлайн, затем закройте и откройте без сети. '
+  + 'эти две строки должны остаться доступными целиком.';
 
 function fixture(lab) {
   const {run, owner, users} = lab.state;
@@ -24,9 +27,9 @@ function fixture(lab) {
     focusPost: id(41), removablePost: id(42), previewPost: id(43),
     moderatedPost: id(44), focusRoot: id(101), focusReply: id(126),
     removableRoot: id(127), removableReply: id(128), preview: id(129),
-    likedComment: id(130), moderatedComment: id(131),
+    likedComment: id(130), moderatedComment: id(131), moderatedCommentWithText: id(132),
     repost: id(201), quote: id(202), postDecision: id(203),
-    removalRequest: id(204), commentDecision: id(205),
+    removalRequest: id(204), commentDecision: id(205), commentWithTextDecision: id(206),
   };
 }
 
@@ -79,6 +82,8 @@ export function seedInbox(lab) {
     [f.removableRoot, f.removablePost, f.removableRoot, null, owner.id, 'лаб · корень для проверки удаления', clock(-70)],
     [f.likedComment, f.previewPost, f.likedComment, null, owner.id, 'лаб · комментарий с лайком', clock(-65)],
     [f.moderatedComment, f.previewPost, f.moderatedComment, null, owner.id, 'лаб · решение по комментарию', clock(-60)],
+    [f.moderatedCommentWithText, f.previewPost, f.moderatedCommentWithText, null, owner.id,
+      moderatedCommentText, clock(-61)],
   );
   const earlierReplies = Array.from({length: 23}, (_, index) => [
     id(140 + index), f.focusPost, f.focusRoot, f.focusRoot, owner.id,
@@ -152,7 +157,8 @@ export function seedInbox(lab) {
     begin
       for decision in select * from (values
         (${literal(f.postDecision)}::uuid, 'post', ${literal(f.moderatedPost)}::uuid, 'spam', true),
-        (${literal(f.commentDecision)}::uuid, 'comment', ${literal(f.moderatedComment)}::uuid, 'privacy', false)
+        (${literal(f.commentDecision)}::uuid, 'comment', ${literal(f.moderatedComment)}::uuid, 'privacy', false),
+        (${literal(f.commentWithTextDecision)}::uuid, 'comment', ${literal(f.moderatedCommentWithText)}::uuid, 'privacy', true)
       ) as fixture(id, material_kind, target, reason, allow_excerpt)
       loop
         if exists (
@@ -181,8 +187,12 @@ export async function verifyInbox(lab) {
   const session = await lab.session(owner);
   const read = (rpc, args = {}) => lab.rpc(owner, rpc, args, session);
   const targetIds = new Set([...f.posts, f.repost, f.quote]);
-  const decisions = new Map([['post_moderated', f.postDecision], ['comment_moderated', f.commentDecision]]);
-  const decisionIds = new Set(decisions.values());
+  const decisions = [
+    ['post', f.postDecision, f.moderatedPost, 'входящие лаб 044 · решение модерации'],
+    ['comment', f.commentDecision, f.moderatedComment, undefined],
+    ['comment', f.commentWithTextDecision, f.moderatedCommentWithText, moderatedCommentText],
+  ];
+  const decisionIds = new Set(decisions.map(([, decisionId]) => decisionId));
   const fixtureRows = [];
   const allIds = new Set();
   const cursors = new Set();
@@ -235,6 +245,11 @@ export async function verifyInbox(lab) {
   const context = (postId, commentId) => read('get_feed_comment_context', {
     requested_post: postId, requested_comment: commentId,
   });
+  const hasPostSnapshot = lab.data(`select to_jsonb(exists (
+    select from feed.inbox_moderation_details d
+    join feed.inbox_groups g on g.id = d.group_id
+    where g.subject_id = ${literal(f.postDecision)} and g.recipient_id = ${literal(owner.id)}
+  ));`);
   const removed = await context(f.removablePost, f.removableReply) === null;
   assert.equal(
     fixtureRows.length, reactionGroups + extraGroups - Number(removed),
@@ -253,14 +268,20 @@ export async function verifyInbox(lab) {
   ]) {
     assert.ok(fixtureRows.some(item => item.kind === kind && item.post_id === destination));
   }
-  for (const [kind, decisionId] of decisions) {
-    assert.ok(fixtureRows.some(item => item.kind === kind && item.decision_id === decisionId && item.actors.length === 0));
+  for (const [material, decisionId, materialId, text] of decisions) {
+    assert.ok(fixtureRows.some(item =>
+      item.kind === `${material}_moderated` && item.decision_id === decisionId && item.actors.length === 0));
     const details = await read('get_feed_inbox_moderation', {requested_decision: decisionId});
-    const isPost = kind === 'post_moderated';
-    assert.equal(details?.material_id, isPost ? f.moderatedPost : f.moderatedComment);
-    assert.equal(details.material_kind, isPost ? 'post' : 'comment');
-    if (!isPost) assert.ok(!details.excerpt, 'Protected comment has an excerpt');
+    assert.equal(details?.material_id, materialId);
+    assert.equal(details.material_kind, material);
+    const expectedText = material === 'post' && !hasPostSnapshot ? undefined : text;
+    assert.equal(details.excerpt, expectedText, 'Moderation text must follow the decision');
   }
+  const [peer] = f.actors;
+  const peerSession = await lab.session(peer);
+  assert.equal(await lab.rpc(peer, 'get_feed_inbox_moderation', {
+    requested_decision: f.commentWithTextDecision,
+  }, peerSession), null);
   assert.ok(fixtureRows.some(item => item.kind === 'comment_reply' && item.comment_id === f.focusReply));
   assert.equal(fixtureRows.some(item => item.comment_id === f.removableReply), !removed);
 

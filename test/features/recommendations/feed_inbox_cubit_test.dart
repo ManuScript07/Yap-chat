@@ -71,83 +71,77 @@ void main() {
   List<String> ids(FeedInboxCubit inbox) =>
       inbox.state.entries.map((entry) => entry.item.id).toList();
 
-  test(
-    'moderation survives reopening the database without persisting text',
-    () async {
-      final directory = await Directory.systemTemp.createTemp(
-        'yap-moderation-',
+  test('moderation restores the approved text after reopening the database offline', () async {
+    final directory = await Directory.systemTemp.createTemp('yap-moderation-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File.fromUri(directory.uri.resolve('cache.sqlite'));
+    final previous = AppDatabase.forTesting(NativeDatabase(file));
+    final account = accounts.capture();
+    try {
+      await previous.customStatement(
+        'DROP TABLE cached_feed_moderation_details',
       );
-      addTearDown(() => directory.delete(recursive: true));
-      final file = File.fromUri(directory.uri.resolve('cache.sqlite'));
-      final previous = AppDatabase.forTesting(NativeDatabase(file));
-      final account = accounts.capture();
-      try {
-        await previous.customStatement(
-          'DROP TABLE cached_feed_moderation_details',
-        );
-        await previous.customStatement('PRAGMA user_version = 36');
-      } finally {
-        await previous.close();
-      }
+      await previous.customStatement('PRAGMA user_version = 36');
+    } finally {
+      await previous.close();
+    }
 
-      final online = AppDatabase.forTesting(NativeDatabase(file));
-      try {
-        await FeedInboxStore(
-          online,
-          accounts,
-        ).writeModeration(account, 'decision', _details(now), now);
-        final row = await online
-            .select(online.cachedFeedModerationDetails)
-            .getSingle();
-        expect(row.payload, isNot(contains('protected excerpt')));
-        expect(row.payload, isNot(contains('excerpt')));
-      } finally {
-        await online.close();
-      }
+    final online = AppDatabase.forTesting(NativeDatabase(file));
+    try {
+      await FeedInboxStore(
+        online,
+        accounts,
+      ).writeModeration(account, 'decision', _details(now), now);
+      final row = await online
+          .select(online.cachedFeedModerationDetails)
+          .getSingle();
+      expect(row.payload, contains('protected excerpt'));
+    } finally {
+      await online.close();
+    }
 
-      final reopened = AppDatabase.forTesting(NativeDatabase(file));
-      addTearDown(reopened.close);
-      final saved = FeedInboxStore(reopened, accounts);
-      final offlineInbox = FeedInboxCubit(
-        repository: repository,
-        account: account,
-        isCurrent: () => accounts.isCurrent(account),
-        store: saved,
-        networkAvailable: () => false,
-        clock: () => now,
-      );
-      addTearDown(offlineInbox.close);
-      final sheet = FeedInboxModerationCubit(
-        inbox: offlineInbox,
-        decisionId: 'decision',
-      );
-      addTearDown(sheet.close);
-      await sheet.load();
-      expect(sheet.state.status, FeedModerationDetailsStatus.ready);
-      expect(sheet.state.details?.reason, FeedModerationReason.spam);
-      expect(sheet.state.details?.excerpt, isNull);
-      expect(repository.moderationCalls, 0);
-      expect(
-        await saved.readModeration(
-          account,
-          'decision',
-          now.add(FeedInboxStore.offlineLifetime),
-        ),
-        isNull,
-      );
-      accounts.setAuthenticatedUser('other');
-      expect(await saved.readModeration(account, 'decision', now), isNull);
-      expect(
-        await saved.readModeration(accounts.capture(), 'decision', now),
-        isNull,
-      );
-      await saved.clearUser(account.userId);
-      expect(
-        await reopened.select(reopened.cachedFeedModerationDetails).get(),
-        isEmpty,
-      );
-    },
-  );
+    final reopened = AppDatabase.forTesting(NativeDatabase(file));
+    addTearDown(reopened.close);
+    final saved = FeedInboxStore(reopened, accounts);
+    final offlineInbox = FeedInboxCubit(
+      repository: repository,
+      account: account,
+      isCurrent: () => accounts.isCurrent(account),
+      store: saved,
+      networkAvailable: () => false,
+      clock: () => now,
+    );
+    addTearDown(offlineInbox.close);
+    final sheet = FeedInboxModerationCubit(
+      inbox: offlineInbox,
+      decisionId: 'decision',
+    );
+    addTearDown(sheet.close);
+    await sheet.load();
+    expect(sheet.state.status, FeedModerationDetailsStatus.ready);
+    expect(sheet.state.details?.reason, FeedModerationReason.spam);
+    expect(sheet.state.details?.excerpt, 'protected excerpt');
+    expect(repository.moderationCalls, 0);
+    expect(
+      await saved.readModeration(
+        account,
+        'decision',
+        now.add(FeedInboxStore.offlineLifetime),
+      ),
+      isNull,
+    );
+    accounts.setAuthenticatedUser('other');
+    expect(await saved.readModeration(account, 'decision', now), isNull);
+    expect(
+      await saved.readModeration(accounts.capture(), 'decision', now),
+      isNull,
+    );
+    await saved.clearUser(account.userId);
+    expect(
+      await reopened.select(reopened.cachedFeedModerationDetails).get(),
+      isEmpty,
+    );
+  });
 
   test('moderation revalidates once, keeps cache on timeout and drops revoked details', () async {
     final inbox = cubit();
@@ -172,6 +166,14 @@ void main() {
     expect(
       (await store.readModeration(account, 'decision', now))?.state,
       FeedModerationState.restored,
+    );
+    repository.moderation = () async =>
+        _details(now, state: 'restored', excerpt: null);
+    await sheet.load();
+    expect(sheet.state.details?.excerpt, isNull);
+    expect(
+      (await store.readModeration(account, 'decision', now))?.excerpt,
+      isNull,
     );
     repository.moderation = () async => throw TimeoutException('test timeout');
     await sheet.load();
@@ -531,15 +533,18 @@ FeedInboxPage _page(List<String> ids, {String? next}) =>
       'page_unread_count': ids.length,
     });
 
-FeedInboxModerationDetails _details(DateTime time, {String state = 'hidden'}) =>
-    FeedInboxModerationDetails.fromJson({
-      'material_id': 'post',
-      'material_kind': 'post',
-      'reason_code': 'spam',
-      'state': state,
-      'decided_at': time.toIso8601String(),
-      'excerpt': 'protected excerpt',
-    });
+FeedInboxModerationDetails _details(
+  DateTime time, {
+  String state = 'hidden',
+  String? excerpt = 'protected excerpt',
+}) => FeedInboxModerationDetails.fromJson({
+  'material_id': 'post',
+  'material_kind': 'post',
+  'reason_code': 'spam',
+  'state': state,
+  'decided_at': time.toIso8601String(),
+  'excerpt': excerpt,
+});
 
 class _InboxRepository
     implements IFeedInboxRepository, IFeedInboxModerationRepository {

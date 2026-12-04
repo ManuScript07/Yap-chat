@@ -241,5 +241,6 @@ class FeedInboxModerationDetails {
     'decided_at': decidedAt.toIso8601String(),
     'published_at': publishedAt?.toIso8601String(),
     'photo_count': photoCount,
+    'excerpt': ?excerpt,
   };
 }

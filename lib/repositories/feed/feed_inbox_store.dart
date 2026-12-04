@@ -80,7 +80,7 @@ class FeedInboxStore {
     if (row == null || !_accounts.isCurrent(account)) return null;
     try {
       final json = jsonDecode(row.payload) as Map<String, dynamic>;
-      return FeedInboxModerationDetails.fromJson(json..remove('excerpt'));
+      return FeedInboxModerationDetails.fromJson(json);
     } on Object {
       return null;
     }

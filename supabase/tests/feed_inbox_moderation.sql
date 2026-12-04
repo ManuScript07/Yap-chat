@@ -7,8 +7,12 @@ declare
   v_post uuid := gen_random_uuid();
   v_parent uuid := gen_random_uuid();
   v_comment uuid := gen_random_uuid();
+  v_visible_comment uuid := gen_random_uuid();
   v_post_decision uuid := gen_random_uuid();
   v_comment_decision uuid := gen_random_uuid();
+  v_visible_decision uuid := gen_random_uuid();
+  v_post_body text := E'first line\n' || repeat('x', 989);
+  v_comment_body text := E'comment\n' || repeat('z', 192);
   v_group uuid;
   v_comment_group uuid;
   v_details jsonb;
@@ -32,26 +36,23 @@ begin
 
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', v_owner::text, true);
-  perform public.publish_feed_post(v_post, 'Moderated post ' || repeat('x', 170), 'friends', 'en', '{}', null);
+  perform public.publish_feed_post(v_post, v_post_body, 'friends', 'en', '{}', null);
   perform set_config('request.jwt.claim.sub', v_peer::text, true);
   perform public.publish_feed_post(v_parent, 'Independent parent fixture', 'public', 'en', '{}', null);
   perform set_config('request.jwt.claim.sub', v_owner::text, true);
   perform public.create_feed_comment(v_comment, v_parent, 'Private comment text', null);
+  perform public.create_feed_comment(v_visible_comment, v_parent, v_comment_body, null);
   reset role;
 
-  begin
-    perform private.moderate_feed_content(v_comment_decision, 'comment', v_comment, 'privacy', true);
-    raise exception 'A privacy decision allowed a text preview';
-  exception when invalid_parameter_value then
-    if sqlerrm <> 'invalid_feed_moderation_decision' then raise; end if;
-  end;
-  if not private.moderate_feed_content(v_post_decision, 'post', v_post, 'spam', true)
-      or not private.moderate_feed_content(v_post_decision, 'post', v_post, 'spam', true)
-      or not private.moderate_feed_content(v_comment_decision, 'comment', v_comment, 'privacy', false) then
+  if not private.moderate_feed_content(v_post_decision, 'post', v_post)
+      or not private.moderate_feed_content(v_post_decision, 'post', v_post)
+      or not private.moderate_feed_content(v_comment_decision, 'comment', v_comment, 'rules_violation', false)
+      or not private.moderate_feed_content(v_comment_decision, 'comment', v_comment)
+      or not private.moderate_feed_content(v_visible_decision, 'comment', v_visible_comment, 'privacy') then
     raise exception 'Moderation or replay failed';
   end if;
   begin
-    perform private.moderate_feed_content(v_post_decision, 'post', v_post, 'spam', false);
+    perform private.moderate_feed_content(v_post_decision, 'post', v_post, 'rules_violation', false);
     raise exception 'A replay changed the excerpt policy';
   exception when invalid_parameter_value then
     if sqlerrm <> 'feed_moderation_decision_conflict' then raise; end if;
@@ -67,7 +68,7 @@ begin
   set local role authenticated;
   v_details := public.get_feed_inbox_moderation(v_post_decision);
   if v_details->>'state' is distinct from 'hidden' or v_details->>'material_id' is distinct from v_post::text
-      or v_details->>'reason_code' is distinct from 'spam' or char_length(v_details->>'excerpt') is distinct from 160
+      or v_details->>'reason_code' is distinct from 'rules_violation' or v_details->>'excerpt' is distinct from v_post_body
       or v_details->>'published_at' is null or v_details->>'decided_at' is null then
     raise exception 'Confirmed post details are incomplete';
   end if;
@@ -75,6 +76,12 @@ begin
   if v_details->>'material_kind' is distinct from 'comment' or v_details->>'material_id' is distinct from v_comment::text
       or v_details ?| array['excerpt', 'post_id', 'actors', 'thumbnail'] then
     raise exception 'Comment details leaked protected content';
+  end if;
+  v_details := public.get_feed_inbox_moderation(v_visible_decision);
+  if v_details->>'material_id' is distinct from v_visible_comment::text
+      or v_details->>'reason_code' is distinct from 'privacy'
+      or v_details->>'excerpt' is distinct from v_comment_body then
+    raise exception 'Author did not get the full approved comment';
   end if;
   if exists (
     select from jsonb_array_elements(public.get_feed_inbox()->'items') i
@@ -84,6 +91,7 @@ begin
   perform set_config('request.jwt.claim.sub', v_peer::text, true);
   if public.get_feed_inbox_moderation(v_post_decision) is not null
       or public.get_feed_inbox_moderation(v_comment_decision) is not null
+      or public.get_feed_inbox_moderation(v_visible_decision) is not null
       or public.get_feed_inbox_moderation(gen_random_uuid()) is not null then
     raise exception 'A foreign or missing decision was disclosed';
   end if;
@@ -104,7 +112,7 @@ begin
   set local role authenticated;
   v_details := public.get_feed_inbox_moderation(v_post_decision);
   if v_details->>'state' is distinct from 'removed' or v_details->>'published_at' is null
-      or char_length(v_details->>'excerpt') is distinct from 160 then
+      or v_details->>'excerpt' is distinct from v_post_body then
     raise exception 'A hard delete made the approved snapshot unavailable';
   end if;
   reset role;
