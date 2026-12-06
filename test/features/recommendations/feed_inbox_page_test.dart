@@ -694,6 +694,7 @@ void main() {
       expect(tester.widget<PullRefreshIndicator>(indicator).size, 22);
       expect(tester.widget<PullRefreshIndicator>(indicator).strokeWidth, 2.5);
       expect(retry.hitTestable(), findsNothing);
+      await tester.pump(PullRefresh.minimumFeedbackDuration);
       await tester.pumpAndSettle();
 
       online = true;
@@ -702,6 +703,7 @@ void main() {
       expect(repository.decisions, ['decision', 'decision']);
       expect(tester.getRect(screen), bounds);
       retryResponse.complete(_moderationDetails('the identified post'));
+      await tester.pump(PullRefresh.minimumFeedbackDuration);
       await tester.pumpAndSettle();
       expect(repository.decisions, ['decision', 'decision']);
       expect(find.text('deleted post'), findsOneWidget);
@@ -821,7 +823,45 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a Russian comment title fits one line on a narrow screen', (
+  for (final slow in [false, true]) {
+    testWidgets(
+      'opening progress appears only while the result is slow=$slow',
+      (tester) async {
+        final accounts = AccountSessionController(initialUserId: 'viewer');
+        final response = Completer<FeedInboxModerationDetails?>();
+        final repository = _Feed()..moderation = () => response.future;
+        final scope = FeedAccountScope(accounts, repository);
+        addTearDown(scope.dispose);
+        await _mountModerationInbox(tester, accounts, scope);
+        await tester.tap(find.byKey(const ValueKey('moderation')));
+        await tester.pump();
+
+        final screen = find.byKey(const ValueKey('feed-moderation-screen'));
+        final progress = find.descendant(
+          of: screen,
+          matching: find.byType(PullRefreshIndicator),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(progress, findsNothing);
+        if (slow) {
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(progress, findsOneWidget);
+        }
+
+        response.complete(_moderationDetails('the decision'));
+        await tester.pump();
+        expect(find.text('the decision'), findsOneWidget);
+        expect(progress, findsNothing);
+        await tester.pumpAndSettle();
+        expect(progress, findsNothing);
+        expect(repository.decisions, ['decision']);
+        await tester.pumpWidget(const SizedBox.shrink());
+        scope.dispose();
+      },
+    );
+  }
+
+  testWidgets('a Russian comment title stays centered with asymmetric insets', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -860,6 +900,15 @@ void main() {
     );
     expect(tester.getRect(title).left, greaterThan(tester.getRect(back).right));
     expect(tester.getCenter(title).dx, closeTo(160, 1));
+
+    tester.view.physicalSize = const Size(740, 380);
+    tester.view.padding = const FakeViewPadding(left: 55, right: 10);
+    addTearDown(tester.view.resetPadding);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(title).dx, closeTo(370, 1));
+    expect(tester.getRect(title).left, greaterThan(tester.getRect(back).right));
+    expect(tester.getTopLeft(back).dx, closeTo(71, 1));
+    expect(box.didExceedMaxLines, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     scope.dispose();
   });

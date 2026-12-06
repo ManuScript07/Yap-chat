@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -72,10 +74,7 @@ class _ModerationPage extends StatelessWidget {
     return BlocBuilder<FeedInboxModerationCubit, FeedModerationDetailsState>(
       builder: (context, state) =>
           _screen(context, state.details, switch (state.status) {
-            FeedModerationDetailsStatus.loading => Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Center(child: feedPaginationIndicator()),
-            ),
+            FeedModerationDetailsStatus.loading => const _OpeningProgress(),
             FeedModerationDetailsStatus.ready => _Details(
               details: state.details!,
               inbox: source,
@@ -105,7 +104,10 @@ class _ModerationPage extends StatelessWidget {
   ) {
     final safe = MediaQuery.paddingOf(context);
     final l10n = context.l10n;
-    final comment = details?.material == FeedModerationMaterial.comment;
+    final material = details?.material;
+    final comment = material == null
+        ? notice?.kind == FeedInboxKind.commentModerated
+        : material == FeedModerationMaterial.comment;
     final title = switch (details?.state) {
       FeedModerationState.hidden =>
         comment
@@ -115,7 +117,11 @@ class _ModerationPage extends StatelessWidget {
         comment
             ? l10n.feedModerationRemovedCommentTitle
             : l10n.feedModerationRemovedPostTitle,
-      _ => l10n.feedModerationTitle,
+      _ => switch (notice?.kind) {
+        FeedInboxKind.commentModerated => l10n.feedModerationComment,
+        FeedInboxKind.postModerated => l10n.feedModerationPost,
+        _ => l10n.feedModerationTitle,
+      },
     };
     return Scaffold(
       key: const ValueKey('feed-moderation-screen'),
@@ -129,16 +135,7 @@ class _ModerationPage extends StatelessWidget {
               0,
               safe.bottom + 16,
             ),
-            children: [
-              AnimatedSize(
-                alignment: AlignmentDirectional.topCenter,
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                child: content,
-              ),
-            ],
+            children: [content],
           ),
           Positioned(
             top: 0,
@@ -160,6 +157,49 @@ class _ModerationPage extends StatelessWidget {
     child: Text(
       context.l10n.feedModerationUnavailable,
       style: _bodyStyle(context),
+    ),
+  );
+}
+
+class _OpeningProgress extends StatefulWidget {
+  const _OpeningProgress();
+
+  @override
+  State<_OpeningProgress> createState() => _OpeningProgressState();
+}
+
+class _OpeningProgressState extends State<_OpeningProgress> {
+  late final Timer _delay;
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _delay = Timer(const Duration(milliseconds: 250), () {
+      setState(() => _visible = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _delay.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 20),
+    child: Center(
+      child: SizedBox.square(
+        dimension: feedPaginationIndicatorSize,
+        child: AnimatedOpacity(
+          opacity: _visible ? 1 : 0,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 140),
+          child: _visible ? feedPaginationIndicator() : null,
+        ),
+      ),
     ),
   );
 }
