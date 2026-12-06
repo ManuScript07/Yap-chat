@@ -22,12 +22,19 @@ begin
   loop
     if has_function_privilege(v_role, 'private.deactivate_feed_inbox_reaction()', 'execute')
       or has_function_privilege(v_role, 'private.backfill_feed_inbox_active_events()', 'execute')
+      or has_function_privilege(v_role, 'private.maintain_feed_inbox()', 'execute')
       or has_function_privilege(v_role,
         'private.feed_inbox_visible_events(uuid,feed.inbox_groups,feed.posts,feed.comments,timestamptz,boolean,integer)', 'execute')
       or has_column_privilege(v_role, 'feed.inbox_events', 'active', 'select,update') then
       raise exception 'Internal event access granted to %', v_role;
     end if;
   end loop;
+
+  if exists (select from cron.job where jobname='backfill-feed-inbox-active-events' and database=current_database())
+      or not exists (select from cron.job where jobname='cleanup-feed-inbox-events' and database=current_database()
+        and active and command='select private.maintain_feed_inbox()') then
+    raise exception 'The backfill must reuse the scheduled inbox cleanup';
+  end if;
 
   insert into auth.users(id,is_sso_user,is_anonymous,raw_user_meta_data)
     select id,false,false,'{}' from unnest(array[v_owner] || v_actors) as u(id);
@@ -74,7 +81,7 @@ begin
       raise exception 'Revoked reactions hid the 16 remaining actors: %', v_item;
     end if;
     reset role;
-    if v_iteration=1 then perform private.backfill_feed_inbox_active_events(); end if;
+    if v_iteration=1 then perform private.maintain_feed_inbox(); end if;
   end loop;
   if exists (select from feed.inbox_events where group_id=v_group and active is null)
       or (select count(*) from feed.inbox_events where group_id=v_group and active=false) <> 64 then
