@@ -36,6 +36,9 @@ DeepLink resolveAppDeepLink(
 
 @AutoRouterConfig()
 class AppRouter extends RootStackRouter {
+  static const _feedPageDuration = Duration(milliseconds: 220);
+  static const _feedPageReverseDuration = Duration(milliseconds: 180);
+
   @override
   List<AutoRoute> get routes => [
     AutoRoute(
@@ -130,15 +133,22 @@ class AppRouter extends RootStackRouter {
           path: 'feed-inbox',
           page: FeedInboxRoute.page,
           transitionsBuilder: _slideRightWithFade,
-          duration: const Duration(milliseconds: 220),
-          reverseDuration: const Duration(milliseconds: 180),
+          duration: _feedPageDuration,
+          reverseDuration: _feedPageReverseDuration,
+        ),
+        CustomRoute(
+          path: 'feed-inbox/moderation',
+          page: FeedInboxModerationRoute.page,
+          transitionsBuilder: _slideRightWithFade,
+          duration: _feedPageDuration,
+          reverseDuration: _feedPageReverseDuration,
         ),
         CustomRoute(
           path: 'publication/:id',
           page: FeedPostDetailsRoute.page,
           transitionsBuilder: _slideRightWithFade,
-          duration: const Duration(milliseconds: 220),
-          reverseDuration: const Duration(milliseconds: 180),
+          duration: _feedPageDuration,
+          reverseDuration: _feedPageReverseDuration,
         ),
         CustomRoute(
           path: 'post-composer',

@@ -18,6 +18,7 @@ class FeedModerationPhotos extends StatefulWidget {
     required this.repository,
     required this.decisionId,
     required this.verified,
+    required this.insets,
   });
 
   final FeedInboxModerationDetails details;
@@ -25,6 +26,7 @@ class FeedModerationPhotos extends StatefulWidget {
   final IFeedModerationMediaRepository repository;
   final String decisionId;
   final bool verified;
+  final EdgeInsets insets;
 
   @override
   State<FeedModerationPhotos> createState() => _FeedModerationPhotosState();
@@ -65,6 +67,7 @@ class _FeedModerationPhotosState extends State<FeedModerationPhotos> {
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: FeedPhotoStrip(
         photos: photos,
+        padding: widget.insets,
         itemBuilder: (_, index, _) {
           final photo = photos[index];
           return _ReviewThumbnail(

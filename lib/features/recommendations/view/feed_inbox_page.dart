@@ -9,12 +9,12 @@ import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
 import 'package:yap_chat/repositories/feed/feed.dart';
 import 'package:yap_chat/router/feed_post_route_navigation.dart';
+import 'package:yap_chat/router/router.gr.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 import 'feed_anchored_sliver_list.dart';
 import 'feed_comment_motion.dart';
 import 'feed_inbox_row.dart';
-import 'feed_inbox_moderation_page.dart';
 import 'feed_pagination_retry.dart';
 import 'feed_screen_header.dart';
 
@@ -48,7 +48,6 @@ class FeedInboxScreen extends StatelessWidget {
                 if (inbox == null) return const SizedBox.shrink();
                 return _InboxContent(
                   key: ValueKey(generation),
-                  accounts: accounts,
                   inbox: inbox,
                   actions: scope?.actionsFor(account),
                 );
@@ -70,14 +69,8 @@ class FeedInboxScreen extends StatelessWidget {
 }
 
 class _InboxContent extends StatefulWidget {
-  const _InboxContent({
-    super.key,
-    required this.accounts,
-    required this.inbox,
-    required this.actions,
-  });
+  const _InboxContent({super.key, required this.inbox, required this.actions});
 
-  final AccountSessionController accounts;
   final FeedInboxCubit inbox;
   final FeedActionsCubit? actions;
 
@@ -438,16 +431,14 @@ class _InboxContentState extends State<_InboxContent>
       return;
     }
     final repository = _inbox.repository;
-    if (item.decisionId case final decisionId?
-        when repository is IFeedInboxModerationRepository && !_moderationOpen) {
+    if (item.decisionId != null) {
+      if (repository is! IFeedInboxModerationRepository || _moderationOpen) {
+        return;
+      }
       _moderationOpen = true;
       try {
-        await showFeedInboxModeration(
-          context,
-          notice: item,
-          decisionId: decisionId,
-          accounts: widget.accounts,
-          inbox: _inbox,
+        await context.router.push<void>(
+          FeedInboxModerationRoute(notice: item, account: _inbox.account),
         );
       } finally {
         _moderationOpen = false;

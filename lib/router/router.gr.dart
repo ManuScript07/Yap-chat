@@ -10,52 +10,56 @@
 
 // ignore_for_file: no_leading_underscores_for_library_prefixes
 
-import 'dart:async' as _i28;
+import 'dart:async' as _i31;
 
-import 'package:auto_route/auto_route.dart' as _i23;
-import 'package:flutter/foundation.dart' as _i24;
-import 'package:flutter/material.dart' as _i26;
+import 'package:auto_route/auto_route.dart' as _i24;
+import 'package:flutter/foundation.dart' as _i25;
+import 'package:flutter/material.dart' as _i27;
+import 'package:yap_chat/core/core.dart' as _i30;
 import 'package:yap_chat/features/auth/view/auth_failure_page.dart' as _i4;
 import 'package:yap_chat/features/auth/view/auth_gate_page.dart' as _i5;
 import 'package:yap_chat/features/auth/view/banned_account_page.dart' as _i6;
-import 'package:yap_chat/features/auth/view/profile_setup_page.dart' as _i17;
-import 'package:yap_chat/features/auth/view/splash_page.dart' as _i19;
-import 'package:yap_chat/features/auth/view/welcome_page.dart' as _i22;
+import 'package:yap_chat/features/auth/view/profile_setup_page.dart' as _i18;
+import 'package:yap_chat/features/auth/view/splash_page.dart' as _i20;
+import 'package:yap_chat/features/auth/view/welcome_page.dart' as _i23;
 import 'package:yap_chat/features/chat/view/chat_page.dart' as _i7;
-import 'package:yap_chat/features/chats/data/data.dart' as _i25;
+import 'package:yap_chat/features/chats/data/data.dart' as _i26;
 import 'package:yap_chat/features/chats/view/chats_page.dart' as _i8;
 import 'package:yap_chat/features/friends/view/add_friend_by_phone_page.dart'
     as _i1;
 import 'package:yap_chat/features/friends/view/add_friend_by_username_page.dart'
     as _i2;
 import 'package:yap_chat/features/friends/view/add_friend_page.dart' as _i3;
-import 'package:yap_chat/features/friends/view/friends_page.dart' as _i12;
-import 'package:yap_chat/features/main/view/main_page.dart' as _i13;
-import 'package:yap_chat/features/nearby/view/nearby_people_page.dart' as _i14;
-import 'package:yap_chat/features/new_chat/view/new_chat_page.dart' as _i15;
-import 'package:yap_chat/features/profile/view/profile_page.dart' as _i16;
-import 'package:yap_chat/features/profile/view/user_friends_page.dart' as _i20;
+import 'package:yap_chat/features/friends/view/friends_page.dart' as _i13;
+import 'package:yap_chat/features/main/view/main_page.dart' as _i14;
+import 'package:yap_chat/features/nearby/view/nearby_people_page.dart' as _i15;
+import 'package:yap_chat/features/new_chat/view/new_chat_page.dart' as _i16;
+import 'package:yap_chat/features/profile/view/profile_page.dart' as _i17;
+import 'package:yap_chat/features/profile/view/user_friends_page.dart' as _i21;
 import 'package:yap_chat/features/profile/view/viewed_profile_page.dart'
-    as _i21;
+    as _i22;
 import 'package:yap_chat/features/recommendations/view/feed_composer_page.dart'
     as _i9;
-import 'package:yap_chat/features/recommendations/view/feed_inbox_page.dart'
+import 'package:yap_chat/features/recommendations/view/feed_inbox_moderation_page.dart'
     as _i10;
-import 'package:yap_chat/features/recommendations/view/feed_post_details.dart'
+import 'package:yap_chat/features/recommendations/view/feed_inbox_page.dart'
     as _i11;
+import 'package:yap_chat/features/recommendations/view/feed_post_details.dart'
+    as _i12;
 import 'package:yap_chat/features/recommendations/view/recommendations_page.dart'
-    as _i18;
-import 'package:yap_chat/repositories/repositories.dart' as _i27;
+    as _i19;
+import 'package:yap_chat/repositories/feed/feed.dart' as _i29;
+import 'package:yap_chat/repositories/repositories.dart' as _i28;
 
 /// generated route for
 /// [_i1.AddFriendByPhonePage]
-class AddFriendByPhoneRoute extends _i23.PageRouteInfo<void> {
-  const AddFriendByPhoneRoute({List<_i23.PageRouteInfo>? children})
+class AddFriendByPhoneRoute extends _i24.PageRouteInfo<void> {
+  const AddFriendByPhoneRoute({List<_i24.PageRouteInfo>? children})
     : super(AddFriendByPhoneRoute.name, initialChildren: children);
 
   static const String name = 'AddFriendByPhoneRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       return const _i1.AddFriendByPhonePage();
@@ -65,13 +69,13 @@ class AddFriendByPhoneRoute extends _i23.PageRouteInfo<void> {
 
 /// generated route for
 /// [_i2.AddFriendByUsernamePage]
-class AddFriendByUsernameRoute extends _i23.PageRouteInfo<void> {
-  const AddFriendByUsernameRoute({List<_i23.PageRouteInfo>? children})
+class AddFriendByUsernameRoute extends _i24.PageRouteInfo<void> {
+  const AddFriendByUsernameRoute({List<_i24.PageRouteInfo>? children})
     : super(AddFriendByUsernameRoute.name, initialChildren: children);
 
   static const String name = 'AddFriendByUsernameRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       return const _i2.AddFriendByUsernamePage();
@@ -81,13 +85,13 @@ class AddFriendByUsernameRoute extends _i23.PageRouteInfo<void> {
 
 /// generated route for
 /// [_i3.AddFriendPage]
-class AddFriendRoute extends _i23.PageRouteInfo<void> {
-  const AddFriendRoute({List<_i23.PageRouteInfo>? children})
+class AddFriendRoute extends _i24.PageRouteInfo<void> {
+  const AddFriendRoute({List<_i24.PageRouteInfo>? children})
     : super(AddFriendRoute.name, initialChildren: children);
 
   static const String name = 'AddFriendRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       return const _i3.AddFriendPage();
@@ -97,13 +101,13 @@ class AddFriendRoute extends _i23.PageRouteInfo<void> {
 
 /// generated route for
 /// [_i4.AuthFailurePage]
-class AuthFailureRoute extends _i23.PageRouteInfo<void> {
-  const AuthFailureRoute({List<_i23.PageRouteInfo>? children})
+class AuthFailureRoute extends _i24.PageRouteInfo<void> {
+  const AuthFailureRoute({List<_i24.PageRouteInfo>? children})
     : super(AuthFailureRoute.name, initialChildren: children);
 
   static const String name = 'AuthFailureRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       return const _i4.AuthFailurePage();
@@ -113,13 +117,13 @@ class AuthFailureRoute extends _i23.PageRouteInfo<void> {
 
 /// generated route for
 /// [_i5.AuthGatePage]
-class AuthGateRoute extends _i23.PageRouteInfo<void> {
-  const AuthGateRoute({List<_i23.PageRouteInfo>? children})
+class AuthGateRoute extends _i24.PageRouteInfo<void> {
+  const AuthGateRoute({List<_i24.PageRouteInfo>? children})
     : super(AuthGateRoute.name, initialChildren: children);
 
   static const String name = 'AuthGateRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       return const _i5.AuthGatePage();
@@ -129,13 +133,13 @@ class AuthGateRoute extends _i23.PageRouteInfo<void> {
 
 /// generated route for
 /// [_i6.BannedAccountPage]
-class BannedAccountRoute extends _i23.PageRouteInfo<void> {
-  const BannedAccountRoute({List<_i23.PageRouteInfo>? children})
+class BannedAccountRoute extends _i24.PageRouteInfo<void> {
+  const BannedAccountRoute({List<_i24.PageRouteInfo>? children})
     : super(BannedAccountRoute.name, initialChildren: children);
 
   static const String name = 'BannedAccountRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       return const _i6.BannedAccountPage();
@@ -145,11 +149,11 @@ class BannedAccountRoute extends _i23.PageRouteInfo<void> {
 
 /// generated route for
 /// [_i7.ChatPage]
-class ChatRoute extends _i23.PageRouteInfo<ChatRouteArgs> {
+class ChatRoute extends _i24.PageRouteInfo<ChatRouteArgs> {
   ChatRoute({
-    _i24.Key? key,
-    required _i25.Chat chat,
-    List<_i23.PageRouteInfo>? children,
+    _i25.Key? key,
+    required _i26.Chat chat,
+    List<_i24.PageRouteInfo>? children,
   }) : super(
          ChatRoute.name,
          args: ChatRouteArgs(key: key, chat: chat),
@@ -158,7 +162,7 @@ class ChatRoute extends _i23.PageRouteInfo<ChatRouteArgs> {
 
   static const String name = 'ChatRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       final args = data.argsAs<ChatRouteArgs>();
@@ -170,9 +174,9 @@ class ChatRoute extends _i23.PageRouteInfo<ChatRouteArgs> {
 class ChatRouteArgs {
   const ChatRouteArgs({this.key, required this.chat});
 
-  final _i24.Key? key;
+  final _i25.Key? key;
 
-  final _i25.Chat chat;
+  final _i26.Chat chat;
 
   @override
   String toString() {
@@ -192,13 +196,13 @@ class ChatRouteArgs {
 
 /// generated route for
 /// [_i8.ChatsPage]
-class ChatsRoute extends _i23.PageRouteInfo<void> {
-  const ChatsRoute({List<_i23.PageRouteInfo>? children})
+class ChatsRoute extends _i24.PageRouteInfo<void> {
+  const ChatsRoute({List<_i24.PageRouteInfo>? children})
     : super(ChatsRoute.name, initialChildren: children);
 
   static const String name = 'ChatsRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       return const _i8.ChatsPage();
@@ -208,12 +212,12 @@ class ChatsRoute extends _i23.PageRouteInfo<void> {
 
 /// generated route for
 /// [_i9.FeedComposerPage]
-class FeedComposerRoute extends _i23.PageRouteInfo<FeedComposerRouteArgs> {
+class FeedComposerRoute extends _i24.PageRouteInfo<FeedComposerRouteArgs> {
   FeedComposerRoute({
-    _i26.Key? key,
-    _i27.FeedPost? repost,
-    _i27.FeedPost? edit,
-    List<_i23.PageRouteInfo>? children,
+    _i27.Key? key,
+    _i28.FeedPost? repost,
+    _i28.FeedPost? edit,
+    List<_i24.PageRouteInfo>? children,
   }) : super(
          FeedComposerRoute.name,
          args: FeedComposerRouteArgs(key: key, repost: repost, edit: edit),
@@ -222,7 +226,7 @@ class FeedComposerRoute extends _i23.PageRouteInfo<FeedComposerRouteArgs> {
 
   static const String name = 'FeedComposerRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       final args = data.argsAs<FeedComposerRouteArgs>(
@@ -240,11 +244,11 @@ class FeedComposerRoute extends _i23.PageRouteInfo<FeedComposerRouteArgs> {
 class FeedComposerRouteArgs {
   const FeedComposerRouteArgs({this.key, this.repost, this.edit});
 
-  final _i26.Key? key;
+  final _i27.Key? key;
 
-  final _i27.FeedPost? repost;
+  final _i28.FeedPost? repost;
 
-  final _i27.FeedPost? edit;
+  final _i28.FeedPost? edit;
 
   @override
   String toString() {
@@ -263,31 +267,94 @@ class FeedComposerRouteArgs {
 }
 
 /// generated route for
-/// [_i10.FeedInboxScreen]
-class FeedInboxRoute extends _i23.PageRouteInfo<void> {
-  const FeedInboxRoute({List<_i23.PageRouteInfo>? children})
+/// [_i10.FeedInboxModerationScreen]
+class FeedInboxModerationRoute
+    extends _i24.PageRouteInfo<FeedInboxModerationRouteArgs> {
+  FeedInboxModerationRoute({
+    _i27.Key? key,
+    _i29.FeedInboxItem? notice,
+    _i30.AccountSessionSnapshot? account,
+    List<_i24.PageRouteInfo>? children,
+  }) : super(
+         FeedInboxModerationRoute.name,
+         args: FeedInboxModerationRouteArgs(
+           key: key,
+           notice: notice,
+           account: account,
+         ),
+         initialChildren: children,
+       );
+
+  static const String name = 'FeedInboxModerationRoute';
+
+  static _i24.PageInfo page = _i24.PageInfo(
+    name,
+    builder: (data) {
+      final args = data.argsAs<FeedInboxModerationRouteArgs>(
+        orElse: () => const FeedInboxModerationRouteArgs(),
+      );
+      return _i10.FeedInboxModerationScreen(
+        key: args.key,
+        notice: args.notice,
+        account: args.account,
+      );
+    },
+  );
+}
+
+class FeedInboxModerationRouteArgs {
+  const FeedInboxModerationRouteArgs({this.key, this.notice, this.account});
+
+  final _i27.Key? key;
+
+  final _i29.FeedInboxItem? notice;
+
+  final _i30.AccountSessionSnapshot? account;
+
+  @override
+  String toString() {
+    return 'FeedInboxModerationRouteArgs{key: $key, notice: $notice, account: $account}';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! FeedInboxModerationRouteArgs) return false;
+    return key == other.key &&
+        notice == other.notice &&
+        account == other.account;
+  }
+
+  @override
+  int get hashCode => key.hashCode ^ notice.hashCode ^ account.hashCode;
+}
+
+/// generated route for
+/// [_i11.FeedInboxScreen]
+class FeedInboxRoute extends _i24.PageRouteInfo<void> {
+  const FeedInboxRoute({List<_i24.PageRouteInfo>? children})
     : super(FeedInboxRoute.name, initialChildren: children);
 
   static const String name = 'FeedInboxRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
-      return const _i10.FeedInboxScreen();
+      return const _i11.FeedInboxScreen();
     },
   );
 }
 
 /// generated route for
-/// [_i11.FeedPostDetailsPage]
+/// [_i12.FeedPostDetailsPage]
 class FeedPostDetailsRoute
-    extends _i23.PageRouteInfo<FeedPostDetailsRouteArgs> {
+    extends _i24.PageRouteInfo<FeedPostDetailsRouteArgs> {
   FeedPostDetailsRoute({
-    _i26.Key? key,
+    _i27.Key? key,
     required String id,
-    _i11.FeedPostDetailsPreview? preview,
+    _i12.FeedPostDetailsPreview? preview,
     String? commentId,
-    List<_i23.PageRouteInfo>? children,
+    List<_i24.PageRouteInfo>? children,
   }) : super(
          FeedPostDetailsRoute.name,
          args: FeedPostDetailsRouteArgs(
@@ -302,14 +369,14 @@ class FeedPostDetailsRoute
 
   static const String name = 'FeedPostDetailsRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       final pathParams = data.inheritedPathParams;
       final args = data.argsAs<FeedPostDetailsRouteArgs>(
         orElse: () => FeedPostDetailsRouteArgs(id: pathParams.getString('id')),
       );
-      return _i11.FeedPostDetailsPage(
+      return _i12.FeedPostDetailsPage(
         key: args.key,
         id: args.id,
         preview: args.preview,
@@ -327,11 +394,11 @@ class FeedPostDetailsRouteArgs {
     this.commentId,
   });
 
-  final _i26.Key? key;
+  final _i27.Key? key;
 
   final String id;
 
-  final _i11.FeedPostDetailsPreview? preview;
+  final _i12.FeedPostDetailsPreview? preview;
 
   final String? commentId;
 
@@ -356,44 +423,44 @@ class FeedPostDetailsRouteArgs {
 }
 
 /// generated route for
-/// [_i12.FriendsPage]
-class FriendsRoute extends _i23.PageRouteInfo<void> {
-  const FriendsRoute({List<_i23.PageRouteInfo>? children})
+/// [_i13.FriendsPage]
+class FriendsRoute extends _i24.PageRouteInfo<void> {
+  const FriendsRoute({List<_i24.PageRouteInfo>? children})
     : super(FriendsRoute.name, initialChildren: children);
 
   static const String name = 'FriendsRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
-      return const _i12.FriendsPage();
+      return const _i13.FriendsPage();
     },
   );
 }
 
 /// generated route for
-/// [_i13.MainPage]
-class MainRoute extends _i23.PageRouteInfo<void> {
-  const MainRoute({List<_i23.PageRouteInfo>? children})
+/// [_i14.MainPage]
+class MainRoute extends _i24.PageRouteInfo<void> {
+  const MainRoute({List<_i24.PageRouteInfo>? children})
     : super(MainRoute.name, initialChildren: children);
 
   static const String name = 'MainRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
-      return const _i13.MainPage();
+      return const _i14.MainPage();
     },
   );
 }
 
 /// generated route for
-/// [_i14.NearbyPeoplePage]
-class NearbyPeopleRoute extends _i23.PageRouteInfo<NearbyPeopleRouteArgs> {
+/// [_i15.NearbyPeoplePage]
+class NearbyPeopleRoute extends _i24.PageRouteInfo<NearbyPeopleRouteArgs> {
   NearbyPeopleRoute({
-    _i26.Key? key,
-    _i28.Future<void> Function(_i26.BuildContext, String)? openProfile,
-    List<_i23.PageRouteInfo>? children,
+    _i27.Key? key,
+    _i31.Future<void> Function(_i27.BuildContext, String)? openProfile,
+    List<_i24.PageRouteInfo>? children,
   }) : super(
          NearbyPeopleRoute.name,
          args: NearbyPeopleRouteArgs(key: key, openProfile: openProfile),
@@ -402,13 +469,13 @@ class NearbyPeopleRoute extends _i23.PageRouteInfo<NearbyPeopleRouteArgs> {
 
   static const String name = 'NearbyPeopleRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       final args = data.argsAs<NearbyPeopleRouteArgs>(
         orElse: () => const NearbyPeopleRouteArgs(),
       );
-      return _i14.NearbyPeoplePage(
+      return _i15.NearbyPeoplePage(
         key: args.key,
         openProfile: args.openProfile,
       );
@@ -419,9 +486,9 @@ class NearbyPeopleRoute extends _i23.PageRouteInfo<NearbyPeopleRouteArgs> {
 class NearbyPeopleRouteArgs {
   const NearbyPeopleRouteArgs({this.key, this.openProfile});
 
-  final _i26.Key? key;
+  final _i27.Key? key;
 
-  final _i28.Future<void> Function(_i26.BuildContext, String)? openProfile;
+  final _i31.Future<void> Function(_i27.BuildContext, String)? openProfile;
 
   @override
   String toString() {
@@ -440,93 +507,93 @@ class NearbyPeopleRouteArgs {
 }
 
 /// generated route for
-/// [_i15.NewChatPage]
-class NewChatRoute extends _i23.PageRouteInfo<void> {
-  const NewChatRoute({List<_i23.PageRouteInfo>? children})
+/// [_i16.NewChatPage]
+class NewChatRoute extends _i24.PageRouteInfo<void> {
+  const NewChatRoute({List<_i24.PageRouteInfo>? children})
     : super(NewChatRoute.name, initialChildren: children);
 
   static const String name = 'NewChatRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
-      return const _i15.NewChatPage();
+      return const _i16.NewChatPage();
     },
   );
 }
 
 /// generated route for
-/// [_i16.ProfilePage]
-class ProfileRoute extends _i23.PageRouteInfo<void> {
-  const ProfileRoute({List<_i23.PageRouteInfo>? children})
+/// [_i17.ProfilePage]
+class ProfileRoute extends _i24.PageRouteInfo<void> {
+  const ProfileRoute({List<_i24.PageRouteInfo>? children})
     : super(ProfileRoute.name, initialChildren: children);
 
   static const String name = 'ProfileRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
-      return const _i16.ProfilePage();
+      return const _i17.ProfilePage();
     },
   );
 }
 
 /// generated route for
-/// [_i17.ProfileSetupPage]
-class ProfileSetupRoute extends _i23.PageRouteInfo<void> {
-  const ProfileSetupRoute({List<_i23.PageRouteInfo>? children})
+/// [_i18.ProfileSetupPage]
+class ProfileSetupRoute extends _i24.PageRouteInfo<void> {
+  const ProfileSetupRoute({List<_i24.PageRouteInfo>? children})
     : super(ProfileSetupRoute.name, initialChildren: children);
 
   static const String name = 'ProfileSetupRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
-      return const _i17.ProfileSetupPage();
+      return const _i18.ProfileSetupPage();
     },
   );
 }
 
 /// generated route for
-/// [_i18.RecommendationsPage]
-class RecommendationsRoute extends _i23.PageRouteInfo<void> {
-  const RecommendationsRoute({List<_i23.PageRouteInfo>? children})
+/// [_i19.RecommendationsPage]
+class RecommendationsRoute extends _i24.PageRouteInfo<void> {
+  const RecommendationsRoute({List<_i24.PageRouteInfo>? children})
     : super(RecommendationsRoute.name, initialChildren: children);
 
   static const String name = 'RecommendationsRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
-      return const _i18.RecommendationsPage();
+      return const _i19.RecommendationsPage();
     },
   );
 }
 
 /// generated route for
-/// [_i19.SplashPage]
-class SplashRoute extends _i23.PageRouteInfo<void> {
-  const SplashRoute({List<_i23.PageRouteInfo>? children})
+/// [_i20.SplashPage]
+class SplashRoute extends _i24.PageRouteInfo<void> {
+  const SplashRoute({List<_i24.PageRouteInfo>? children})
     : super(SplashRoute.name, initialChildren: children);
 
   static const String name = 'SplashRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
-      return const _i19.SplashPage();
+      return const _i20.SplashPage();
     },
   );
 }
 
 /// generated route for
-/// [_i20.UserFriendsPage]
-class UserFriendsRoute extends _i23.PageRouteInfo<UserFriendsRouteArgs> {
+/// [_i21.UserFriendsPage]
+class UserFriendsRoute extends _i24.PageRouteInfo<UserFriendsRouteArgs> {
   UserFriendsRoute({
-    _i26.Key? key,
+    _i27.Key? key,
     required String userId,
     required String userName,
-    List<_i23.PageRouteInfo>? children,
+    List<_i24.PageRouteInfo>? children,
   }) : super(
          UserFriendsRoute.name,
          args: UserFriendsRouteArgs(
@@ -539,11 +606,11 @@ class UserFriendsRoute extends _i23.PageRouteInfo<UserFriendsRouteArgs> {
 
   static const String name = 'UserFriendsRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       final args = data.argsAs<UserFriendsRouteArgs>();
-      return _i20.UserFriendsPage(
+      return _i21.UserFriendsPage(
         key: args.key,
         userId: args.userId,
         userName: args.userName,
@@ -559,7 +626,7 @@ class UserFriendsRouteArgs {
     required this.userName,
   });
 
-  final _i26.Key? key;
+  final _i27.Key? key;
 
   final String userId;
 
@@ -584,13 +651,13 @@ class UserFriendsRouteArgs {
 }
 
 /// generated route for
-/// [_i21.ViewedProfilePage]
-class ViewedProfileRoute extends _i23.PageRouteInfo<ViewedProfileRouteArgs> {
+/// [_i22.ViewedProfilePage]
+class ViewedProfileRoute extends _i24.PageRouteInfo<ViewedProfileRouteArgs> {
   ViewedProfileRoute({
-    _i26.Key? key,
+    _i27.Key? key,
     required String userId,
     String? originChatId,
-    List<_i23.PageRouteInfo>? children,
+    List<_i24.PageRouteInfo>? children,
   }) : super(
          ViewedProfileRoute.name,
          args: ViewedProfileRouteArgs(
@@ -603,11 +670,11 @@ class ViewedProfileRoute extends _i23.PageRouteInfo<ViewedProfileRouteArgs> {
 
   static const String name = 'ViewedProfileRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
       final args = data.argsAs<ViewedProfileRouteArgs>();
-      return _i21.ViewedProfilePage(
+      return _i22.ViewedProfilePage(
         key: args.key,
         userId: args.userId,
         originChatId: args.originChatId,
@@ -623,7 +690,7 @@ class ViewedProfileRouteArgs {
     this.originChatId,
   });
 
-  final _i26.Key? key;
+  final _i27.Key? key;
 
   final String userId;
 
@@ -648,17 +715,17 @@ class ViewedProfileRouteArgs {
 }
 
 /// generated route for
-/// [_i22.WelcomePage]
-class WelcomeRoute extends _i23.PageRouteInfo<void> {
-  const WelcomeRoute({List<_i23.PageRouteInfo>? children})
+/// [_i23.WelcomePage]
+class WelcomeRoute extends _i24.PageRouteInfo<void> {
+  const WelcomeRoute({List<_i24.PageRouteInfo>? children})
     : super(WelcomeRoute.name, initialChildren: children);
 
   static const String name = 'WelcomeRoute';
 
-  static _i23.PageInfo page = _i23.PageInfo(
+  static _i24.PageInfo page = _i24.PageInfo(
     name,
     builder: (data) {
-      return const _i22.WelcomePage();
+      return const _i23.WelcomePage();
     },
   );
 }

@@ -1,4 +1,6 @@
+import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:yap_chat/core/core.dart';
 import 'package:yap_chat/features/recommendations/bloc/bloc.dart';
@@ -11,32 +13,41 @@ import 'feed_post_body.dart';
 import 'feed_post_controls.dart';
 import 'feed_screen_header.dart';
 
-Future<void> showFeedInboxModeration(
-  BuildContext context, {
-  required FeedInboxItem notice,
-  required String decisionId,
-  required AccountSessionController accounts,
-  required FeedInboxCubit inbox,
-}) async {
-  final account = inbox.account;
-  bool isCurrent() => inbox.active && accounts.isCurrent(account);
+@RoutePage()
+class FeedInboxModerationScreen extends StatelessWidget {
+  const FeedInboxModerationScreen({super.key, this.notice, this.account});
 
-  await Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
-      builder: (_) => ValueListenableBuilder(
-        valueListenable: accounts.generationChanges,
-        builder: (context, _, _) => isCurrent()
-            ? BlocProvider(
-                create: (_) => FeedInboxModerationCubit(
-                  inbox: inbox,
-                  decisionId: decisionId,
-                )..load(),
-                child: _ModerationPage(notice: notice, inbox: inbox),
-              )
-            : const _ModerationPage(),
-      ),
-    ),
-  );
+  final FeedInboxItem? notice;
+  final AccountSessionSnapshot? account;
+
+  @override
+  Widget build(BuildContext context) {
+    final item = notice;
+    final decisionId = item?.decisionId;
+    final openingAccount = account;
+    final accounts = context.read<AccountSessionController?>();
+    if (item == null ||
+        decisionId == null ||
+        openingAccount == null ||
+        accounts == null) {
+      return const _ModerationPage();
+    }
+    return ValueListenableBuilder(
+      valueListenable: accounts.generationChanges,
+      builder: (context, _, _) {
+        if (!accounts.isCurrent(openingAccount)) return const _ModerationPage();
+        final scope = context.read<FeedAccountScope?>();
+        final inbox = scope?.inboxFor(openingAccount);
+        if (inbox == null || !inbox.active) return const _ModerationPage();
+        return BlocProvider(
+          create: (_) =>
+              FeedInboxModerationCubit(inbox: inbox, decisionId: decisionId)
+                ..load(),
+          child: _ModerationPage(notice: item, inbox: inbox),
+        );
+      },
+    );
+  }
 }
 
 class _ModerationPage extends StatelessWidget {
@@ -49,8 +60,14 @@ class _ModerationPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final item = notice;
     final source = inbox;
+    final safe = MediaQuery.paddingOf(context);
+    const gutter = PrimaryHeaderGeometry.horizontalPadding;
+    final insets = EdgeInsets.only(
+      left: safe.left + gutter,
+      right: safe.right + gutter,
+    );
     if (item == null || source == null) {
-      return _screen(context, null, _unavailable(context));
+      return _screen(context, null, _unavailable(context, insets));
     }
     return BlocBuilder<FeedInboxModerationCubit, FeedModerationDetailsState>(
       builder: (context, state) =>
@@ -63,12 +80,19 @@ class _ModerationPage extends StatelessWidget {
               details: state.details!,
               inbox: source,
               verified: state.verified,
+              insets: insets,
             ),
-            FeedModerationDetailsStatus.unavailable => _unavailable(context),
+            FeedModerationDetailsStatus.unavailable => _unavailable(
+              context,
+              insets,
+            ),
             FeedModerationDetailsStatus.failed ||
-            FeedModerationDetailsStatus.retrying => _RetryDetails(
-              notice: item,
-              retrying: state.status == FeedModerationDetailsStatus.retrying,
+            FeedModerationDetailsStatus.retrying => Padding(
+              padding: insets,
+              child: _RetryDetails(
+                notice: item,
+                retrying: state.status == FeedModerationDetailsStatus.retrying,
+              ),
             ),
           }),
     );
@@ -93,7 +117,6 @@ class _ModerationPage extends StatelessWidget {
             : l10n.feedModerationRemovedPostTitle,
       _ => l10n.feedModerationTitle,
     };
-    const gutter = PrimaryHeaderGeometry.horizontalPadding;
     return Scaffold(
       key: const ValueKey('feed-moderation-screen'),
       body: Stack(
@@ -101,9 +124,9 @@ class _ModerationPage extends StatelessWidget {
         children: [
           ListView(
             padding: EdgeInsets.fromLTRB(
-              safe.left + gutter,
+              0,
               FeedScreenHeader.extentOf(context),
-              safe.right + gutter,
+              0,
               safe.bottom + 16,
             ),
             children: [
@@ -123,7 +146,8 @@ class _ModerationPage extends StatelessWidget {
             right: 0,
             child: FeedScreenHeader(
               title: title,
-              onBack: () => Navigator.of(context).maybePop(),
+              fitTitleOnOneLine: comment,
+              onBack: () => context.router.maybePop(),
             ),
           ),
         ],
@@ -131,8 +155,13 @@ class _ModerationPage extends StatelessWidget {
     );
   }
 
-  Widget _unavailable(BuildContext context) =>
-      Text(context.l10n.feedModerationUnavailable, style: _bodyStyle(context));
+  Widget _unavailable(BuildContext context, EdgeInsets insets) => Padding(
+    padding: insets,
+    child: Text(
+      context.l10n.feedModerationUnavailable,
+      style: _bodyStyle(context),
+    ),
+  );
 }
 
 class _RetryDetails extends StatelessWidget {
@@ -173,11 +202,13 @@ class _Details extends StatelessWidget {
     required this.details,
     required this.inbox,
     required this.verified,
+    required this.insets,
   });
 
   final FeedInboxModerationDetails details;
   final FeedInboxCubit inbox;
   final bool verified;
+  final EdgeInsets insets;
 
   @override
   Widget build(BuildContext context) {
@@ -206,29 +237,76 @@ class _Details extends StatelessWidget {
       (l10n.feedModerationDecidedAt, _date(context, details.decidedAt)),
       if (details.photoCount case final count? when count > 0)
         (l10n.feedModerationPhotoCount, '$count'),
-      (l10n.feedModerationMaterialId, details.materialId),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _ModeratedMaterial(details: details, inbox: inbox, verified: verified),
+        _ModeratedMaterial(
+          details: details,
+          inbox: inbox,
+          verified: verified,
+          insets: insets,
+        ),
         if (details.excerpt != null ||
             details.author != null ||
             details.publishedAt != null ||
             details.reviewPhotos.isNotEmpty)
           const SizedBox(height: 12),
-        for (final (label, value) in fields)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: _metadataStyle(context)),
-                Text(value, style: _bodyStyle(context)),
-              ],
-            ),
+        Padding(
+          padding: insets,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (label, value) in fields)
+                _DetailField(label: label, value: value),
+              _DetailField(
+                label: l10n.feedModerationMaterialId,
+                value: details.materialId,
+                onLongPress: () async {
+                  if (!inbox.active) return;
+                  await Clipboard.setData(
+                    ClipboardData(text: details.materialId),
+                  );
+                  if (inbox.active) await HapticFeedback.selectionClick();
+                },
+              ),
+            ],
           ),
+        ),
       ],
+    );
+  }
+}
+
+class _DetailField extends StatelessWidget {
+  const _DetailField({
+    required this.label,
+    required this.value,
+    this.onLongPress,
+  });
+
+  final String label;
+  final String value;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final field = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: _metadataStyle(context)),
+        Text(value, style: _bodyStyle(context)),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: onLongPress == null
+          ? field
+          : GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onLongPress: onLongPress,
+              child: field,
+            ),
     );
   }
 }
@@ -238,11 +316,13 @@ class _ModeratedMaterial extends StatelessWidget {
     required this.details,
     required this.inbox,
     required this.verified,
+    required this.insets,
   });
 
   final FeedInboxModerationDetails details;
   final FeedInboxCubit inbox;
   final bool verified;
+  final EdgeInsets insets;
 
   @override
   Widget build(BuildContext context) {
@@ -264,36 +344,46 @@ class _ModeratedMaterial extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (author != null)
-          Row(
+        Padding(
+          padding: insets,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              FeedAuthorAvatar.readOnly(
-                authorId: author.id,
-                avatarUrl: author.avatarUrl,
-                avatarPath: avatarPath,
-                avatarRevision: author.avatarRevision,
-                size: avatarSize,
-                avatarLoader: avatarPath != null && repository is FeedRepository
-                    ? () => repository.loadAvatar(avatarPath, inbox.account)
-                    : null,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FeedPostAuthorLine(
-                  post: post,
-                  showTimestamp: false,
-                  avatarSize: avatarSize,
+              if (author != null)
+                Row(
+                  children: [
+                    FeedAuthorAvatar.readOnly(
+                      authorId: author.id,
+                      avatarUrl: author.avatarUrl,
+                      avatarPath: avatarPath,
+                      avatarRevision: author.avatarRevision,
+                      size: avatarSize,
+                      avatarLoader:
+                          avatarPath != null && repository is FeedRepository
+                          ? () =>
+                                repository.loadAvatar(avatarPath, inbox.account)
+                          : null,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FeedPostAuthorLine(
+                        post: post,
+                        showTimestamp: false,
+                        avatarSize: avatarSize,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
+              if (post.text.isNotEmpty) ...[
+                if (author != null) const SizedBox(height: 4),
+                if (details.material == FeedModerationMaterial.comment)
+                  Text(post.text, style: context.textTheme.bodyMedium)
+                else
+                  FeedPostBody.readOnly(post: post),
+              ],
             ],
           ),
-        if (post.text.isNotEmpty) ...[
-          if (author != null) const SizedBox(height: 4),
-          if (details.material == FeedModerationMaterial.comment)
-            Text(post.text, style: context.textTheme.bodyMedium)
-          else
-            FeedPostBody.readOnly(post: post),
-        ],
+        ),
         if (details.reviewPhotos.isNotEmpty &&
             repository is IFeedModerationMediaRepository)
           FeedModerationPhotos(
@@ -302,8 +392,13 @@ class _ModeratedMaterial extends StatelessWidget {
             repository: repository as IFeedModerationMediaRepository,
             decisionId: context.read<FeedInboxModerationCubit>().decisionId,
             verified: verified,
+            insets: insets,
           ),
-        if (details.publishedAt != null) FeedPostTimestamp(post: post),
+        if (details.publishedAt != null)
+          Padding(
+            padding: insets,
+            child: FeedPostTimestamp(post: post),
+          ),
       ],
     );
   }

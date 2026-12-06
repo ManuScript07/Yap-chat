@@ -7,6 +7,7 @@ class FeedScreenHeader extends StatelessWidget {
     super.key,
     required this.title,
     required this.onBack,
+    this.fitTitleOnOneLine = false,
   });
 
   static const _height = 64.0;
@@ -14,6 +15,7 @@ class FeedScreenHeader extends StatelessWidget {
       MediaQuery.paddingOf(context).top + _height;
   final String title;
   final VoidCallback onBack;
+  final bool fitTitleOnOneLine;
 
   @override
   Widget build(BuildContext context) {
@@ -43,32 +45,37 @@ class FeedScreenHeader extends StatelessWidget {
     );
   }
 
-  Widget _content(BuildContext context) => Stack(
-    alignment: Alignment.center,
-    children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: MediaGalleryHeader.buttonSize + 12,
-        ),
-        child: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: Theme.of(
-            context,
-          ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-        ),
+  Widget _content(BuildContext context) {
+    final text = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: context.textTheme.titleLarge?.copyWith(
+        fontWeight: FontWeight.w700,
       ),
-      PositionedDirectional(
-        start: 0,
-        child: Tooltip(
-          message: MaterialLocalizations.of(
-            context,
-          ).backButtonTooltip.toLowerCase(),
-          child: MediaGalleryHeader.backButton(onBack),
+    );
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal:
+                MediaGalleryHeader.buttonSize + (fitTitleOnOneLine ? 6 : 12),
+          ),
+          child: fitTitleOnOneLine
+              ? FittedBox(fit: BoxFit.scaleDown, child: text)
+              : text,
         ),
-      ),
-    ],
-  );
+        PositionedDirectional(
+          start: 0,
+          child: Tooltip(
+            message: MaterialLocalizations.of(context).backButtonTooltip
+                .toLowerCase(),
+            child: MediaGalleryHeader.backButton(onBack),
+          ),
+        ),
+      ],
+    );
+  }
 }

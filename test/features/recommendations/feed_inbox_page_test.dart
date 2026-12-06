@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
@@ -22,6 +22,7 @@ import 'package:yap_chat/router/router.gr.dart';
 import 'package:yap_chat/ui/ui.dart';
 
 const _commentId = '976f7987-5ee0-4156-a225-3aff43dd3020';
+const _moderatedId = 'db599791-2076-4efb-9882-28c675833478';
 
 void main() {
   setUpAll(() {
@@ -40,6 +41,23 @@ void main() {
       contains(FeedInboxRoute.name),
     );
   });
+
+  test(
+    'moderation uses the publication transition in the authorized stack',
+    () {
+      final router = AppRouter();
+      addTearDown(router.dispose);
+      final routes = router.routes.single.children!.whereType<CustomRoute>();
+      final moderation = routes.singleWhere(
+        (route) => route.page.name == FeedInboxModerationRoute.name,
+      );
+      final publication = routes.singleWhere(
+        (route) => route.page.name == FeedPostDetailsRoute.name,
+      );
+      expect(moderation.type, isA<CustomRouteType>());
+      expect(moderation.type, publication.type);
+    },
+  );
 
   for (final (size, actorCount) in [
     (const Size(320, 600), 3),
@@ -325,6 +343,7 @@ void main() {
       expect(repository.cursors, [null, 'older-cursor']);
       await tester.pumpAndSettle();
       online = true;
+      await tester.tap(retry);
       await tester.tap(retry);
       await tester.tap(retry);
       await tester.pumpAndSettle();
@@ -646,26 +665,13 @@ void main() {
         _ => lateResponse.future,
       };
 
-      await tester.pumpWidget(
-        MultiRepositoryProvider(
-          providers: [
-            RepositoryProvider<AccountSessionController>.value(value: accounts),
-            RepositoryProvider<FeedAccountScope>.value(value: scope),
-          ],
-          child: const MaterialApp(
-            locale: Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: FeedInboxScreen(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
+      final router = await _mountModerationInbox(tester, accounts, scope);
       expect(repository.decisions, isEmpty);
       final row = find.byKey(const ValueKey('moderation'));
       await tester.tap(row);
       await tester.tap(row, warnIfMissed: false);
       await tester.pumpAndSettle();
+      expect(router.current.name, FeedInboxModerationRoute.name);
       expect(repository.decisions, ['decision']);
       expect(find.text('couldn’t load the decision details'), findsOneWidget);
 
@@ -702,11 +708,40 @@ void main() {
       expect(find.text('moderated author'), findsOneWidget);
       expect(find.text('the identified post'), findsOneWidget);
       expect(find.text('removed'), findsOneWidget);
-      expect(find.text('material-id'), findsOneWidget);
+      final identifier = find.text(_moderatedId);
+      expect(identifier, findsOneWidget);
       final body = tester.widget<Text>(find.text('the identified post'));
       final first = (body.textSpan! as TextSpan).children!.first as TextSpan;
       expect(first.text, 'the');
       expect(first.style?.fontWeight, FontWeight.bold);
+
+      final messages = <MethodCall>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        messages.add(call);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.longPress(identifier);
+      await tester.pumpAndSettle();
+      expect(
+        messages.where(
+          (call) =>
+              call.method == 'Clipboard.setData' ||
+              call.method == 'HapticFeedback.vibrate',
+        ),
+        [
+          isMethodCall('Clipboard.setData', arguments: {'text': _moderatedId}),
+          isMethodCall(
+            'HapticFeedback.vibrate',
+            arguments: 'HapticFeedbackType.selectionClick',
+          ),
+        ],
+      );
+      expect(find.byType(SnackBar), findsNothing);
+      expect(repository.decisions, hasLength(2));
 
       await tester.binding.setSurfaceSize(const Size(740, 380));
       await tester.pumpAndSettle();
@@ -714,8 +749,11 @@ void main() {
       expect(find.text('the identified post'), findsOneWidget);
       expect(repository.decisions, hasLength(2));
 
-      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.tap(
+        find.descendant(of: screen, matching: find.byType(Tooltip)),
+      );
       await tester.pumpAndSettle();
+      expect(router.current.name, FeedInboxRoute.name);
       await tester.ensureVisible(row);
       await tester.tap(row);
       await tester.pump();
@@ -732,32 +770,20 @@ void main() {
     },
   );
 
-  testWidgets('review thumbnail is scoped to the decision and loaded once', (
+  testWidgets('review photos scroll edge to edge and keep the decision scope', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(380, 740));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(380, 740);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     final accounts = AccountSessionController(initialUserId: 'viewer');
     final repository = _Feed()
       ..moderation = () async =>
           _moderationDetails('hidden material', hiddenWithPhoto: true);
     final scope = FeedAccountScope(accounts, repository);
     addTearDown(scope.dispose);
-    await tester.pumpWidget(
-      MultiRepositoryProvider(
-        providers: [
-          RepositoryProvider<AccountSessionController>.value(value: accounts),
-          RepositoryProvider<FeedAccountScope>.value(value: scope),
-        ],
-        child: const MaterialApp(
-          locale: Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: FeedInboxScreen(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
+    await _mountModerationInbox(tester, accounts, scope);
     expect(repository.reviewThumbnails, isEmpty);
     await tester.tap(find.byKey(const ValueKey('moderation')));
     await tester.pumpAndSettle();
@@ -765,16 +791,77 @@ void main() {
     expect(find.text('hidden material'), findsOneWidget);
     expect(repository.reviewThumbnails, [
       ('review-thumbnail.jpg', 'decision', 'viewer'),
+      ('review-thumbnail-2.jpg', 'decision', 'viewer'),
     ]);
-
-    await tester.binding.setSurfaceSize(const Size(740, 380));
+    final photos = find.byType(FeedModerationPhotos);
+    final strip = find.descendant(of: photos, matching: find.byType(ListView));
+    final scroller = find.descendant(
+      of: strip,
+      matching: find.byType(Scrollable),
+    );
+    expect(tester.getRect(strip).left, 0);
+    expect(tester.getRect(strip).right, 380);
+    expect(tester.getTopLeft(find.text('hidden material')).dx, greaterThan(0));
+    await tester.drag(strip, const Offset(-100, 0));
     await tester.pumpAndSettle();
-    expect(repository.reviewThumbnails, hasLength(1));
+    expect(
+      tester.state<ScrollableState>(scroller).position.pixels,
+      greaterThan(0),
+    );
+
+    tester.view.physicalSize = const Size(740, 380);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(strip).left, 0);
+    expect(tester.getRect(strip).right, 740);
+    expect(repository.reviewThumbnails, hasLength(2));
     accounts.setAuthenticatedUser('other');
     await tester.pumpAndSettle();
     expect(find.byType(FeedModerationPhotos), findsNothing);
-    expect(repository.reviewThumbnails, hasLength(1));
+    expect(repository.reviewThumbnails, hasLength(2));
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a Russian comment title fits one line on a narrow screen', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final accounts = AccountSessionController(initialUserId: 'viewer');
+    final repository = _Feed()
+      ..moderation = () async =>
+          _moderationDetails('комментарий автора', materialKind: 'comment');
+    final scope = FeedAccountScope(accounts, repository);
+    addTearDown(scope.dispose);
+    final router = await _mountModerationInbox(
+      tester,
+      accounts,
+      scope,
+      locale: const Locale('ru'),
+    );
+
+    unawaited(router.push<void>(FeedInboxModerationRoute()));
+    await tester.pumpAndSettle();
+    expect(repository.decisions, isEmpty);
+    expect(find.text('комментарий автора'), findsNothing);
+    await router.maybePop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('moderation')));
+    await tester.pumpAndSettle();
+    final title = find.text('удалённый комментарий');
+    final box = tester.renderObject<RenderParagraph>(title);
+    expect(box.maxLines, 1);
+    expect(box.didExceedMaxLines, isFalse);
+    final back = find.descendant(
+      of: find.byType(FeedScreenHeader),
+      matching: find.byType(Tooltip),
+    );
+    expect(tester.getRect(title).left, greaterThan(tester.getRect(back).right));
+    expect(tester.getCenter(title).dx, closeTo(160, 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    scope.dispose();
   });
 
   testWidgets('a warm inbox defers thumbnails until its route has opened', (
@@ -830,12 +917,56 @@ void main() {
   });
 }
 
+Future<StackRouter> _mountModerationInbox(
+  WidgetTester tester,
+  AccountSessionController accounts,
+  FeedAccountScope scope, {
+  Locale locale = const Locale('en'),
+}) async {
+  final app = AppRouter();
+  addTearDown(app.dispose);
+  final moderation = app.routes.single.children!.singleWhere(
+    (route) => route.page.name == FeedInboxModerationRoute.name,
+  );
+  final router = RootStackRouter.build(
+    routes: [
+      NamedRouteDef(
+        name: AuthGateRoute.name,
+        path: '/',
+        builder: (_, _) => const AutoRouter(),
+        children: [
+          AutoRoute(page: FeedInboxRoute.page, path: ''),
+          moderation,
+        ],
+      ),
+    ],
+  );
+  addTearDown(router.dispose);
+  await tester.pumpWidget(
+    MultiRepositoryProvider(
+      providers: [
+        RepositoryProvider<AccountSessionController>.value(value: accounts),
+        RepositoryProvider<FeedAccountScope>.value(value: scope),
+      ],
+      child: MaterialApp.router(
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        routerConfig: router.config(),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return router.innerRouterOf<StackRouter>(AuthGateRoute.name)!;
+}
+
 FeedInboxModerationDetails _moderationDetails(
   String excerpt, {
   bool hiddenWithPhoto = false,
+  String materialKind = 'post',
 }) => FeedInboxModerationDetails.fromJson({
-  'material_id': 'material-id',
-  'material_kind': 'post',
+  'material_id': _moderatedId,
+  'material_kind': materialKind,
   'reason_code': 'spam',
   'state': hiddenWithPhoto ? 'hidden' : 'removed',
   'decided_at': DateTime.now().toUtc().toIso8601String(),
@@ -849,6 +980,12 @@ FeedInboxModerationDetails _moderationDetails(
         'id': 'photo',
         'thumbnail_path': 'review-thumbnail.jpg',
         'width': 512,
+        'height': 512,
+      },
+      {
+        'id': 'photo-2',
+        'thumbnail_path': 'review-thumbnail-2.jpg',
+        'width': 1024,
         'height': 512,
       },
     ],
