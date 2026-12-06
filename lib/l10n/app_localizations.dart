@@ -1124,6 +1124,36 @@ abstract class AppLocalizations {
   /// **'ожидает отправки'**
   String get feedCommentQueued;
 
+  /// No description provided for @feedCommentSending.
+  ///
+  /// In ru, this message translates to:
+  /// **'отправляем'**
+  String get feedCommentSending;
+
+  /// No description provided for @feedCommentWaitingForNetwork.
+  ///
+  /// In ru, this message translates to:
+  /// **'ожидает подключения'**
+  String get feedCommentWaitingForNetwork;
+
+  /// No description provided for @feedCommentRetryScheduled.
+  ///
+  /// In ru, this message translates to:
+  /// **'повторим отправку'**
+  String get feedCommentRetryScheduled;
+
+  /// No description provided for @feedCommentUnconfirmed.
+  ///
+  /// In ru, this message translates to:
+  /// **'не удалось подтвердить отправку'**
+  String get feedCommentUnconfirmed;
+
+  /// No description provided for @feedCommentPublished.
+  ///
+  /// In ru, this message translates to:
+  /// **'комментарий опубликован'**
+  String get feedCommentPublished;
+
   /// No description provided for @feedCommentSendFailed.
   ///
   /// In ru, this message translates to:
@@ -1145,13 +1175,13 @@ abstract class AppLocalizations {
   /// No description provided for @feedCommentDiscardLocal.
   ///
   /// In ru, this message translates to:
-  /// **'удалить локальную копию'**
+  /// **'отменить отправку'**
   String get feedCommentDiscardLocal;
 
   /// No description provided for @feedCommentDiscardConfirmation.
   ///
   /// In ru, this message translates to:
-  /// **'сохранённый текст будет удалён с этого устройства'**
+  /// **'прекратить повторы и убрать сохранённый текст с этого устройства?'**
   String get feedCommentDiscardConfirmation;
 
   /// No description provided for @feedCommentReplyUnavailable.

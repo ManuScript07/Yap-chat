@@ -202,6 +202,135 @@ void main() {
     );
   }
 
+  testWidgets('a failed comment has retry and a red cancel action in one row', (
+    tester,
+  ) async {
+    final outbox = _WidgetOutbox();
+    scope.dispose();
+    scope = FeedAccountScope(accounts, repository, outbox: outbox);
+    addTearDown(outbox.dispose);
+    await show(tester);
+    outbox.restore(
+      FeedCommentOutboxEntry(
+        id: 'failed-comment',
+        text: 'keep until cancelled',
+        createdAt: DateTime.now(),
+        failure: FeedCommentFailure.exhausted,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('failed-comment'));
+    final retry = find.descendant(of: row, matching: find.text('try again'));
+    final cancel = find.descendant(of: row, matching: find.text('cancel'));
+    expect(tester.getCenter(retry).dy, tester.getCenter(cancel).dy);
+    final cancelButton = find.ancestor(
+      of: cancel,
+      matching: find.byType(TextButton),
+    );
+    final theme = Theme.of(tester.element(cancelButton));
+    expect(
+      tester
+          .widget<TextButton>(cancelButton)
+          .style!
+          .foregroundColor!
+          .resolve({}),
+      theme.colorScheme.error,
+    );
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(outbox.retried, ['failed-comment']);
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('yes'));
+    await tester.pumpAndSettle();
+    expect(outbox.cancelled, ['failed-comment']);
+    expect(row, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'a recovered reply pins a compact context across sorts without reading a branch',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(440, 870);
+      addTearDown(tester.view.reset);
+      final outbox = _WidgetOutbox();
+      scope.dispose();
+      scope = FeedAccountScope(accounts, repository, outbox: outbox);
+      addTearDown(outbox.dispose);
+      const regular = FeedComment(
+        id: 'regular',
+        authorId: 'author',
+        text: 'regular comment',
+      );
+      const root = FeedComment(id: 'root', authorId: 'author', text: 'root');
+      final parent = FeedComment(
+        id: 'parent',
+        rootId: root.id,
+        authorId: 'author',
+        text: 'parent reply',
+      );
+      repository.commentPage = (_, _) async =>
+          (comments: const [regular], next: null);
+      repository.focusLookup = (_, _) async => (root: root, reply: parent);
+      await show(tester);
+      final comments = tester
+          .widget<FeedCommentsSliver>(find.byType(FeedCommentsSliver))
+          .comments;
+      comments.selectSort(FeedCommentSort.old);
+      await tester.pumpAndSettle();
+      outbox.restore(
+        FeedCommentOutboxEntry(
+          id: 'restored',
+          text: 'my queued reply',
+          rootId: root.id,
+          replyToId: parent.id,
+          createdAt: DateTime.now(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(comments.state.rows.first.id, root.id);
+      expect(comments.replies(root).map((reply) => reply.id), [
+        parent.id,
+        'restored',
+      ]);
+      expect(repository.focusQueries, [(_postId, parent.id)]);
+      expect(
+        repository.commentQueries.every((query) => query.$2 == null),
+        isTrue,
+      );
+
+      outbox.acknowledge((
+        comment: FeedComment(
+          id: 'restored',
+          rootId: root.id,
+          authorId: 'viewer',
+          text: 'my queued reply',
+        ),
+        postCount: (count: 1, revision: 1),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('comment published'), findsOneWidget);
+      comments.selectSort(FeedCommentSort.newFirst);
+      await tester.pumpAndSettle();
+      expect(comments.state.rows.first.id, root.id);
+      expect(repository.focusQueries, hasLength(1));
+      expect(
+        repository.commentQueries.every((query) => query.$2 == null),
+        isTrue,
+      );
+
+      outbox.acknowledge(
+        (comment: comments.replies(root).last, postCount: null),
+        at: DateTime.now().subtract(const Duration(minutes: 2)),
+        notify: false,
+      );
+      await tester.pumpAndSettle();
+      expect(comments.state.rows.map((comment) => comment.id), [regular.id]);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets(
     'a missing comment leaves the publication and redacts its cached target',
     (tester) async {
@@ -2841,16 +2970,50 @@ class _ProfileAuth extends Bloc<AuthEvent, AuthState> implements AuthBloc {
 
 class _WidgetOutbox implements FeedCommentOutbox {
   final _changes = StreamController<List<FeedCommentOutboxEntry>>.broadcast();
+  final _deliveries = StreamController<FeedCommentDelivery>.broadcast();
+  final _statusChanges = ValueNotifier<bool>(false);
   late FeedCommentOutboxEntry _entry;
+  late AccountSessionSnapshot _account;
+  late String _post;
+  final retried = <String>[];
+  final cancelled = <String>[];
 
   @override
-  Stream<FeedCommentDelivery> get deliveries => const Stream.empty();
+  Future<void> retryFailed(
+    AccountSessionSnapshot account,
+    String id,
+    FeedCommentFailure failure,
+  ) async {
+    retried.add(id);
+  }
+
+  @override
+  Future<void> discardFailed(AccountSessionSnapshot account, String id) async {
+    cancelled.add(id);
+    _changes.add([]);
+  }
+
+  @override
+  Listenable get statusChanges => _statusChanges;
+
+  @override
+  bool get isOffline => false;
+
+  @override
+  bool isSending(String id) => false;
+
+  @override
+  Stream<FeedCommentDelivery> get deliveries => _deliveries.stream;
 
   @override
   Stream<List<FeedCommentOutboxEntry>> watch(
     AccountSessionSnapshot account,
     String postId,
-  ) => _changes.stream;
+  ) {
+    _account = account;
+    _post = postId;
+    return _changes.stream;
+  }
 
   @override
   Future<void> enqueue(
@@ -2872,19 +3035,43 @@ class _WidgetOutbox implements FeedCommentOutbox {
     _changes.add([_entry]);
   }
 
-  void acknowledge(FeedCommentCreation receipt) => _changes.add([
-    FeedCommentOutboxEntry(
-      id: _entry.id,
-      text: _entry.text,
-      createdAt: _entry.createdAt,
-      rootId: _entry.rootId,
-      confirmedAt: DateTime.now(),
-      receipt: receipt,
-    ),
-  ]);
+  void restore(FeedCommentOutboxEntry entry) {
+    _entry = entry;
+    _changes.add([entry]);
+  }
+
+  void acknowledge(
+    FeedCommentCreation receipt, {
+    DateTime? at,
+    bool notify = true,
+  }) {
+    _changes.add([
+      FeedCommentOutboxEntry(
+        id: _entry.id,
+        text: _entry.text,
+        createdAt: _entry.createdAt,
+        rootId: _entry.rootId,
+        replyToId: _entry.replyToId,
+        confirmedAt: at ?? DateTime.now(),
+        receipt: receipt,
+      ),
+    ]);
+    if (notify) {
+      _deliveries.add((
+        account: _account,
+        postId: _post,
+        receipt: receipt,
+        failure: null,
+      ));
+    }
+  }
 
   @override
-  Future<void> dispose() => _changes.close();
+  Future<void> dispose() async {
+    _statusChanges.dispose();
+    await _changes.close();
+    await _deliveries.close();
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

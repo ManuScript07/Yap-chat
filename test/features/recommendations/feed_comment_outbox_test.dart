@@ -300,6 +300,127 @@ void main() {
     },
   );
 
+  test('a retry on one post does not stop other due comments', () async {
+    repository.send = (request) async {
+      if (repository.requests.length == 1) throw TimeoutException('lost reply');
+      return repository.confirm(request);
+    };
+    await queue('first');
+    now = now.add(const Duration(microseconds: 1));
+    await outbox.enqueue(
+      account,
+      'other-post',
+      'second',
+      replyTo: null,
+      rootId: null,
+    );
+    now = now.add(const Duration(microseconds: 1));
+    await queue('third');
+    reachNetwork();
+
+    await _until(() async => repository.saved.length == 2);
+    final deferred = await entryWhere(
+      (entry) => entry.failure == FeedCommentFailure.retryScheduled,
+    );
+    expect(repository.requests.map((request) => request.postId), [
+      _postId,
+      'other-post',
+      _postId,
+    ]);
+
+    await Future.wait([
+      for (var i = 0; i < 4; i++)
+        outbox.retryFailed(account, deferred.id, deferred.failure!),
+    ]);
+    expect(repository.requests, hasLength(3));
+    now = now.add(const Duration(seconds: 10));
+    network.value = false;
+    network.value = true;
+    await entryWhere(
+      (entry) => entry.id == deferred.id && entry.receipt != null,
+    );
+    expect(repository.requests.last.id, repository.requests.first.id);
+    expect(repository.saved, hasLength(3));
+  });
+
+  test(
+    'cancelling after 429 preserves the cooldown across posts and restart',
+    () async {
+      final blocked = Completer<FeedCommentCreation>();
+      repository.send = (request) => repository.requests.length == 1
+          ? blocked.future
+          : Future.value(repository.confirm(request));
+      await queue('cancelled comment');
+      final first = await entryWhere((_) => true);
+      reachNetwork();
+      await _until(() async => outbox.isSending(first.id));
+      await outbox.discardFailed(account, first.id);
+      expect(await outbox.watch(account, _postId).first, hasLength(1));
+      blocked.completeError(
+        const PostgrestException(code: '42901', message: 'quota'),
+      );
+      await entryWhere(
+        (entry) => entry.failure == FeedCommentFailure.retryScheduled,
+      );
+      await outbox.discardFailed(account, first.id);
+      expect(await outbox.watch(account, _postId).first, isEmpty);
+
+      network.value = false;
+      await outbox.dispose();
+      await db.close();
+      openDb();
+      await outbox.enqueue(
+        account,
+        'other-post',
+        'wait for cooldown',
+        replyTo: null,
+        rootId: null,
+      );
+      reachNetwork();
+      await Future<void>.delayed(const Duration(milliseconds: 35));
+      expect(repository.requests, hasLength(1));
+      now = now.add(const Duration(minutes: 2));
+      network.value = false;
+      network.value = true;
+      await outbox
+          .watch(account, 'other-post')
+          .firstWhere((rows) => rows.any((entry) => entry.receipt != null));
+      expect(repository.requests.map((request) => request.postId), [
+        _postId,
+        'other-post',
+      ]);
+      expect(repository.saved, hasLength(1));
+    },
+  );
+
+  test(
+    'manual retry reconciles an unconfirmed response with the same UUID',
+    () async {
+      repository.send = (request) async {
+        final receipt = repository.confirm(request);
+        if (repository.requests.length == 1) {
+          throw const FormatException('response unreadable');
+        }
+        return receipt;
+      };
+      await queue('sent once');
+      reachNetwork();
+      final result = await entryWhere(
+        (entry) => entry.failure == FeedCommentFailure.unconfirmed,
+      );
+      await Future.wait([
+        for (var i = 0; i < 4; i++)
+          outbox.retryFailed(account, result.id, result.failure!),
+      ]);
+      await entryWhere((entry) => entry.receipt != null);
+      expect(repository.requests.map((request) => request.id), [
+        result.id,
+        result.id,
+      ]);
+      expect(repository.saved, hasLength(1));
+    },
+  );
+
   test(
     'switching accounts mid-flight scopes reads, writes and receipts',
     () async {
@@ -410,7 +531,7 @@ void main() {
   );
 
   test(
-    'a confirmed root goes from local placement to server order on refresh',
+    'a confirmed root keeps its local placement through refresh until expiry',
     () async {
       await snapshots.writeCommentPage(account, _popular, (
         page: (comments: const [_parent], next: null),
@@ -428,6 +549,7 @@ void main() {
         actions,
         post,
         autoLoad: false,
+        now: () => now,
       );
       addTearDown(() async {
         await comments.close();
@@ -444,6 +566,9 @@ void main() {
         () async => comments.pendingEntry(comments.state.rows.first) == null,
       );
       expect(comments.state.rows.map((row) => row.id), [local.id, _parent.id]);
+      await comments.refresh(interactive: true);
+      expect(comments.state.rows.map((row) => row.id), [local.id, _parent.id]);
+      now = now.add(const Duration(seconds: 61));
       await comments.refresh(interactive: true);
       expect(comments.state.rows.map((row) => row.id), [_parent.id, local.id]);
     },
@@ -490,7 +615,13 @@ Future<void> _until(Future<bool> Function() condition) async {
   }
 }
 
-typedef _Request = ({String id, String owner, String text, String? replyTo});
+typedef _Request = ({
+  String id,
+  String postId,
+  String owner,
+  String text,
+  String? replyTo,
+});
 
 class _Publication extends MockFeedRepository
     implements IFeedPostRepository, IFeedPublicationRepository {
@@ -522,6 +653,7 @@ class _Publication extends MockFeedRepository
   }) async {
     final request = (
       id: id,
+      postId: postId,
       owner: account.userId,
       text: text,
       replyTo: replyTo,

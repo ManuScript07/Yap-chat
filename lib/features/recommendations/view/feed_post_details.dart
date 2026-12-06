@@ -385,6 +385,7 @@ class _PublicationState extends State<_Publication> {
   bool _focusCheckScheduled = false;
   bool _seekingFocus = false;
   StreamSubscription<({String postId, String id})>? _commentDeletions;
+  StreamSubscription<FeedCommentDelivery>? _commentDeliveries;
   FeedCommentsCubit? get _comments => widget.comments;
   String? _submitError;
   FeedComment? _replyTo;
@@ -394,7 +395,7 @@ class _PublicationState extends State<_Publication> {
     super.initState();
     _controller.addListener(_maybeLoadMore);
     _comments?.visibleAnchors = _visibleAnchors;
-    _listenForDeletedReplies();
+    _listenForCommentChanges();
     _scheduleCommentFocus();
   }
 
@@ -406,16 +407,35 @@ class _PublicationState extends State<_Publication> {
       _comments?.visibleAnchors = _visibleAnchors;
       _scheduleCommentFocus();
     }
-    if (oldWidget.actions != widget.actions) _listenForDeletedReplies();
+    if (oldWidget.actions != widget.actions) _listenForCommentChanges();
     if (oldWidget.refreshing && !widget.refreshing) _scheduleCommentFocus();
   }
 
-  void _listenForDeletedReplies() {
+  void _listenForCommentChanges() {
     unawaited(_commentDeletions?.cancel());
+    unawaited(_commentDeliveries?.cancel());
     _commentDeletions = widget.actions.commentDeletions.listen((deletion) {
       if (deletion.postId == widget.post.id && _replyTo?.id == deletion.id) {
         setState(() => _replyTo = null);
       }
+    });
+    final actions = widget.actions;
+    _commentDeliveries = actions.outbox?.deliveries.listen((delivery) {
+      if (!mounted ||
+          widget.actions != actions ||
+          delivery.receipt?.comment.available != true ||
+          delivery.postId != widget.post.id ||
+          delivery.account.userId != actions.account.userId ||
+          delivery.account.generation != actions.account.generation ||
+          !actions.canShow(widget.post) ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      showAppSnackBar(
+        context,
+        message: context.l10n.feedCommentPublished,
+        type: SnackBarType.success,
+      );
     });
   }
 
@@ -613,6 +633,9 @@ class _PublicationState extends State<_Publication> {
 
   void _maybeLoadMore() {
     final comments = _comments;
+    if (comments?.hasPinnedReplies == true) {
+      _commentList.currentState?.loadVisibleOutboxContext();
+    }
     if (_seekingFocus ||
         comments == null ||
         !widget.confirmed ||
@@ -758,6 +781,7 @@ class _PublicationState extends State<_Publication> {
                     refreshing: widget.refreshing,
                     postFailed: widget.failed,
                     viewport: _readingViewport,
+                    commentBounds: _commentBounds,
                     highlight: _highlight,
                   ),
                 if (comments != null)
@@ -889,6 +913,7 @@ class _PublicationState extends State<_Publication> {
   @override
   void dispose() {
     unawaited(_commentDeletions?.cancel());
+    unawaited(_commentDeliveries?.cancel());
     _comments?.visibleAnchors = null;
     _highlightTimer?.cancel();
     _highlight.dispose();

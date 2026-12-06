@@ -38,6 +38,7 @@ class FeedCommentsSliver extends StatefulWidget {
     required this.refreshing,
     required this.postFailed,
     required this.viewport,
+    required this.commentBounds,
     required this.highlight,
   });
 
@@ -48,6 +49,7 @@ class FeedCommentsSliver extends StatefulWidget {
   final bool refreshing;
   final bool postFailed;
   final Rect? Function() viewport;
+  final Rect Function() commentBounds;
   final ValueListenable<String?> highlight;
 
   @override
@@ -64,6 +66,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
   Timer? _exitWindow;
   int _deletionsSeen = 0;
   FeedCommentSort? _presentedSort;
+  Set<String> _presentedPins = const {};
   bool _presentedHead = false;
 
   RenderBox? get renderedStart {
@@ -106,6 +109,21 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
     for (final (row, _) in _visibleRows(top, bottom)) ?row.expandedThread,
   };
 
+  void loadVisibleOutboxContext() {
+    final comments = widget.comments;
+    if (!comments.hasPinnedReplies ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    final viewport = widget.commentBounds();
+    for (final (row, _) in _visibleRows(viewport.top, viewport.bottom)) {
+      final comment = row.comment;
+      if (comment != null && comment.id != comment.threadId) {
+        unawaited(comments.loadOutboxContext(comment.id));
+      }
+    }
+  }
+
   Map<String?, String> visibleAnchors() {
     final viewport = widget.viewport();
     if (viewport == null) return {};
@@ -113,8 +131,10 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
     for (final (row, _) in _visibleRows(viewport.top, viewport.bottom)) {
       final comment = row.comment;
       if (comment == null) continue;
-      anchors.putIfAbsent(null, () => comment.threadId);
-      if (comment.id != comment.threadId) {
+      if (widget.comments.hasRootAnchor(comment.threadId)) {
+        anchors.putIfAbsent(null, () => comment.threadId);
+      }
+      if (widget.comments.hasReplyAnchor(comment)) {
         anchors.putIfAbsent(comment.threadId, () => comment.id);
       }
     }
@@ -196,6 +216,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
     FeedCommentsState state,
   ) {
     final sameSort = _presentedSort == state.sort;
+    final pins = widget.comments.pinnedGroups;
     final changed =
         rows.length != _rows.length ||
         rows.indexed.any((item) => item.$2.key != _rows[item.$1].key);
@@ -207,7 +228,13 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
           viewport.top,
           viewport.bottom,
         )) {
-          if (row.comment == null) continue;
+          final thread = row.comment?.threadId;
+          // A row moving into or out of the outbox section must not pull the
+          // viewport to its new rank. Keep the next stable visible row.
+          if (thread == null ||
+              _presentedPins.contains(thread) != pins.contains(thread)) {
+            continue;
+          }
           if (positions[row.key] case final index?) {
             anchor = (index: index, offset: offset);
             break;
@@ -235,6 +262,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
       _entering.clear();
     }
     _presentedSort = state.sort;
+    _presentedPins = pins;
     _presentedHead = state.loaded;
     _rows = rows;
     return anchor;
@@ -265,6 +293,62 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
       final compactCount = NumberFormat.compact(locale: locale);
       final fullCount = NumberFormat.decimalPattern(locale);
       final commentsAndDividers = <_CommentListItem>[];
+      void add(
+        FeedComment comment, {
+        required bool before,
+        required bool after,
+        String? expandedThread,
+      }) {
+        commentsAndDividers.add((
+          key: ValueKey(comment.id),
+          build: () {
+            Widget row = _CommentRow(
+              comment: comment,
+              comments: comments,
+              timeline: widget.timeline,
+              onReply: widget.onReply,
+              ownProfile: comment.authorId == ownProfile?.id
+                  ? ownProfile
+                  : null,
+              compactCount: compactCount,
+              fullCount: fullCount,
+              before: before,
+              after: after,
+            );
+            if (comment.id == state.focusedId) {
+              row = ValueListenableBuilder(
+                valueListenable: widget.highlight,
+                child: row,
+                builder: (context, highlighted, child) => AnimatedContainer(
+                  key: ValueKey(('comment-highlight', comment.id)),
+                  width: double.infinity,
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 280),
+                  color: context.colorScheme.primary.withValues(
+                    alpha: highlighted == comment.id ? .14 : 0,
+                  ),
+                  child: child,
+                ),
+              );
+            }
+            return before || MediaQuery.disableAnimationsOf(context)
+                ? row
+                : AnimatedSize(
+                    alignment: Alignment.topCenter,
+                    duration: feedCommentMotionDuration,
+                    curve: Curves.easeInOutCubic,
+                    child: row,
+                  );
+          },
+          expandedThread: expandedThread,
+          comment: comment,
+        ));
+      }
+
+      for (final comment in comments.detachedOutboxReplies) {
+        add(comment, before: false, after: false);
+      }
       for (final (index, root) in state.rows.indexed) {
         final replies = comments.replies(root);
         final status = comments.threadStatus(root.id);
@@ -275,61 +359,20 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
             !status.loaded &&
                 root.replyCount > 0 &&
                 root.hasMoreReplies != false;
-        void add(
-          FeedComment comment, {
-          required bool before,
-          required bool after,
-        }) {
-          commentsAndDividers.add((
-            key: ValueKey(comment.id),
-            build: () {
-              Widget row = _CommentRow(
-                comment: comment,
-                comments: comments,
-                timeline: widget.timeline,
-                onReply: widget.onReply,
-                ownProfile: comment.authorId == ownProfile?.id
-                    ? ownProfile
-                    : null,
-                compactCount: compactCount,
-                fullCount: fullCount,
-                before: before,
-                after: after,
-              );
-              if (comment.id == state.focusedId) {
-                row = ValueListenableBuilder(
-                  valueListenable: widget.highlight,
-                  child: row,
-                  builder: (context, highlighted, child) => AnimatedContainer(
-                    key: ValueKey(('comment-highlight', comment.id)),
-                    width: double.infinity,
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 280),
-                    color: context.colorScheme.primary.withValues(
-                      alpha: highlighted == comment.id ? .14 : 0,
-                    ),
-                    child: child,
-                  ),
-                );
-              }
-              return before || MediaQuery.disableAnimationsOf(context)
-                  ? row
-                  : AnimatedSize(
-                      alignment: Alignment.topCenter,
-                      duration: feedCommentMotionDuration,
-                      curve: Curves.easeInOutCubic,
-                      child: row,
-                    );
-            },
-            expandedThread: expanded ? root.id : null,
-            comment: comment,
-          ));
-        }
-
-        add(root, before: false, after: hasBranch);
+        final expandedThread = expanded ? root.id : null;
+        add(
+          root,
+          before: false,
+          after: hasBranch,
+          expandedThread: expandedThread,
+        );
         for (final reply in replies) {
-          add(reply, before: true, after: reply != replies.last);
+          add(
+            reply,
+            before: true,
+            after: reply != replies.last,
+            expandedThread: expandedThread,
+          );
         }
         final canExpand =
             !status.loaded && comments.canOpenReplies(root, replies);
@@ -389,29 +432,14 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
           ));
         }
       }
-      for (final entry in comments.detachedFailedReplies) {
-        commentsAndDividers.add((
-          key: ValueKey(('failed-comment', entry.id)),
-          build: () => Padding(
-            padding: EdgeInsets.fromLTRB(
-              padding.left + _CommentRow.contentInset,
-              FeedDivider.spacing,
-              padding.right + PrimaryHeaderGeometry.horizontalPadding,
-              FeedDivider.spacing,
-            ),
-            child: FeedCommentDeliveryStatus(
-              entry: entry,
-              actions: comments.actions,
-              showText: true,
-            ),
-          ),
-          expandedThread: null,
-          comment: null,
-        ));
-      }
       final rows = _withExits(commentsAndDividers, state.sort);
       final positions = {for (final (i, row) in rows.indexed) row.key: i};
       final anchor = _updateRows(rows, positions, state);
+      if (comments.hasPinnedReplies) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) loadVisibleOutboxContext();
+        });
+      }
       return _CommentRefreshScope(
         refreshing: widget.refreshing,
         child: SliverMainAxisGroup(
@@ -506,6 +534,7 @@ class FeedCommentsSliverState extends State<FeedCommentsSliver> {
                 ),
                 child: _CommentLoadFeedback(
                   state: state,
+                  hasRows: commentsAndDividers.isNotEmpty,
                   refreshing: widget.refreshing,
                   postFailed: widget.postFailed,
                   onRequest: state.failed && comments.retryNeedsPublication
@@ -699,12 +728,14 @@ class _CommentSortMenuState extends State<_CommentSortMenu> {
 class _CommentLoadFeedback extends StatefulWidget {
   const _CommentLoadFeedback({
     required this.state,
+    required this.hasRows,
     required this.onRequest,
     required this.refreshing,
     required this.postFailed,
   });
 
   final FeedCommentsState state;
+  final bool hasRows;
   final VoidCallback onRequest;
   final bool refreshing;
   final bool postFailed;
@@ -765,7 +796,7 @@ class _CommentLoadFeedbackState extends State<_CommentLoadFeedback> {
         key: const ValueKey('failed'),
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (state.rows.isEmpty) ...[
+          if (!widget.hasRows) ...[
             EmptyChatState(
               message: l10n.feedCommentsLoadFailed,
               showImage: false,
@@ -784,7 +815,7 @@ class _CommentLoadFeedbackState extends State<_CommentLoadFeedback> {
         onPressed: widget.onRequest,
         child: Text(l10n.feedLoadMore),
       );
-    } else if (state.rows.isEmpty) {
+    } else if (!widget.hasRows) {
       content = EmptyChatState(
         key: const ValueKey('empty'),
         message: l10n.feedNoComments,
@@ -1206,19 +1237,7 @@ class _CommentRowState extends State<_CommentRow> {
                               child: Align(
                                 alignment: AlignmentDirectional.centerStart,
                                 child: TextButton(
-                                  style:
-                                      FeedActionButton.style(
-                                        AlignmentDirectional.centerStart,
-                                      ).copyWith(
-                                        foregroundColor: WidgetStatePropertyAll(
-                                          colors.outline,
-                                        ),
-                                        textStyle: WidgetStatePropertyAll(
-                                          AppTextStyles.metadata.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
+                                  style: feedCommentActionStyle(colors.outline),
                                   onPressed: () => widget.onReply(item),
                                   child: Text(l10n.feedReplyComment),
                                 ),

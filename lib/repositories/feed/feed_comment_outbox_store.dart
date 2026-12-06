@@ -13,6 +13,11 @@ enum FeedCommentFailure {
   postUnavailable,
   replyUnavailable,
   exhausted,
+  retryScheduled,
+  unconfirmed;
+
+  bool get canRetry =>
+      this == retryScheduled || this == exhausted || this == unconfirmed;
 }
 
 typedef FeedCommentDelivery = ({
@@ -80,6 +85,7 @@ class FeedCommentOutboxStore {
   static const _queueLimit = 100;
   static const _receiptLimit = 100;
   static const _receiptLifetime = Duration(minutes: 5);
+  static const _cancelled = 'cancelled';
 
   final AppDatabase _db;
   final AccountSessionController _accounts;
@@ -94,7 +100,9 @@ class FeedCommentOutboxStore {
     final query = _db.select(_table)
       ..where(
         (row) =>
-            row.ownerUserId.equals(account.userId) & row.postId.equals(postId),
+            row.ownerUserId.equals(account.userId) &
+            row.postId.equals(postId) &
+            _visible(row),
       )
       ..orderBy([
         (row) => OrderingTerm.asc(row.createdAt),
@@ -138,13 +146,23 @@ class FeedCommentOutboxStore {
   }) => _accounts.commit(
     account,
     () => _db.transaction(() async {
+      await (_db.delete(_table)..where(
+            (row) =>
+                row.ownerUserId.equals(account.userId) &
+                row.failure.equals(_cancelled) &
+                row.rateLimitedUntil.isSmallerOrEqualValue(
+                  now.microsecondsSinceEpoch,
+                ),
+          ))
+          .go();
       final count = _table.id.count();
       final rows =
           await (_db.selectOnly(_table)
                 ..addColumns([count])
                 ..where(
                   _table.ownerUserId.equals(account.userId) &
-                      _table.confirmedAt.isNull(),
+                      _table.confirmedAt.isNull() &
+                      _visible(_table),
                 ))
               .getSingle();
       if (rows.read(count)! >= _queueLimit) throw const FeedCommentOutboxFull();
@@ -199,6 +217,34 @@ class FeedCommentOutboxStore {
             .getSingle();
     return result.read(until);
   }
+
+  // Persist the attempt before dispatch. Retry and cancel can change the
+  // selected row before it is claimed.
+  Future<bool> claim(
+    AccountSessionSnapshot account,
+    FeedCommentOperation operation,
+    DateTime next,
+  ) => _accounts.commit(account, () async {
+    final changed =
+        await (_db.update(_table)..where(
+              (row) =>
+                  _owned(row, account, operation.id) &
+                  row.nextAttemptAt.equals(operation.nextAttemptAt!) &
+                  row.attempts.equals(operation.attempts) &
+                  (operation.failure == null
+                      ? row.failure.isNull()
+                      : row.failure.equals(operation.failure!)),
+            ))
+            .write(
+              FeedCommentOperationsCompanion(
+                attempts: Value(operation.attempts + 1),
+                nextAttemptAt: Value(next.microsecondsSinceEpoch),
+                rateLimitedUntil: const Value(null),
+                failure: const Value(null),
+              ),
+            );
+    return changed != 0;
+  });
 
   // Keep the UUID and a future wake-up durable before making a request. A crash
   // after dispatch can then replay without hammering the RPC on each launch.
@@ -293,13 +339,62 @@ class FeedCommentOutboxStore {
     }),
   );
 
-  Future<void> discardFailed(AccountSessionSnapshot account, String id) =>
-      _accounts.commit(account, () async {
-        await (_db.delete(_table)..where(
-              (row) => _owned(row, account, id) & row.failure.isNotNull(),
-            ))
-            .go();
-      });
+  Future<void> retryFailed(
+    AccountSessionSnapshot account,
+    String id,
+    FeedCommentFailure failure,
+    DateTime now,
+  ) => _accounts.commit(account, () async {
+    if (!failure.canRetry) return;
+    await (_db.update(_table)..where(
+          (row) => _owned(row, account, id) & row.failure.equals(failure.name),
+        ))
+        .write(
+          FeedCommentOperationsCompanion(
+            attempts: failure == FeedCommentFailure.retryScheduled
+                ? const Value.absent()
+                : const Value(0),
+            nextAttemptAt: failure == FeedCommentFailure.retryScheduled
+                ? const Value.absent()
+                : Value(now.microsecondsSinceEpoch),
+            failure: const Value(null),
+          ),
+        );
+  });
+
+  Future<void> discardFailed(
+    AccountSessionSnapshot account,
+    String id,
+    DateTime now,
+  ) => _accounts.commit(
+    account,
+    () => _db.transaction(() async {
+      Expression<bool> failed($FeedCommentOperationsTable row) =>
+          _owned(row, account, id) & row.failure.isNotNull() & _visible(row);
+      // Only the account cooldown survives a cancellation during a rate limit.
+      final affected =
+          await (_db.update(_table)..where(
+                (row) =>
+                    failed(row) &
+                    row.rateLimitedUntil.isBiggerThanValue(
+                      now.microsecondsSinceEpoch,
+                    ),
+              ))
+              .write(
+                const FeedCommentOperationsCompanion(
+                  body: Value(''),
+                  replyToId: Value(null),
+                  replyTarget: Value(null),
+                  rootId: Value(null),
+                  nextAttemptAt: Value(null),
+                  failure: Value(_cancelled),
+                ),
+              );
+      if (affected == 0) {
+        await (_db.delete(_table)..where(failed)).go();
+      }
+    }),
+  );
 
   Future<void> clearUser(String userId) async {
     await (_db.delete(
@@ -312,6 +407,9 @@ class FeedCommentOutboxStore {
     AccountSessionSnapshot account,
     String id,
   ) => row.ownerUserId.equals(account.userId) & row.id.equals(id);
+
+  Expression<bool> _visible($FeedCommentOperationsTable row) =>
+      row.failure.isNull() | row.failure.equals(_cancelled).not();
 }
 
 DateTime _fromMicros(int value) =>

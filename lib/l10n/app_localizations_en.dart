@@ -584,6 +584,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedCommentQueued => 'waiting to send';
 
   @override
+  String get feedCommentSending => 'sending';
+
+  @override
+  String get feedCommentWaitingForNetwork => 'waiting for a connection';
+
+  @override
+  String get feedCommentRetryScheduled => 'will try again';
+
+  @override
+  String get feedCommentUnconfirmed => 'couldn’t confirm delivery';
+
+  @override
+  String get feedCommentPublished => 'comment published';
+
+  @override
   String get feedCommentSendFailed => 'couldn’t send the comment';
 
   @override
@@ -593,11 +608,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get feedCommentCopyText => 'copy text';
 
   @override
-  String get feedCommentDiscardLocal => 'remove local copy';
+  String get feedCommentDiscardLocal => 'cancel sending';
 
   @override
   String get feedCommentDiscardConfirmation =>
-      'this removes the saved text from this device';
+      'stop retrying and remove the saved text from this device?';
 
   @override
   String get feedCommentReplyUnavailable =>

@@ -70,7 +70,9 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     this._networkAvailable,
     this._autoLoad = true,
     this._focusCommentId,
-  }) : super((
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now,
+       super((
          rows: const [],
          sort: FeedCommentSort.popular,
          pendingSort: null,
@@ -84,6 +86,8 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
        ));
 
   final IFeedPublicationRepository repository;
+  static const _outboxPinDuration = Duration(minutes: 1);
+  final DateTime Function() _now;
   final FeedActionsCubit actions;
   final bool? Function()? _networkAvailable;
   final bool _autoLoad;
@@ -97,6 +101,12 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   final _threads = <String, _CommentPage>{};
   final _sent = <String, FeedComment>{};
   Map<String, FeedCommentOutboxEntry> _queued = const {};
+  Set<String> _pinnedGroups = const {};
+  final _replyPins = <String, List<FeedCommentOutboxEntry>>{};
+  final _outboxContexts = <String, FeedCommentContext?>{};
+  final _outboxContextRoots = <String, FeedComment>{};
+  String? _loadingOutboxContext;
+  Timer? _outboxPinTimer;
   StreamSubscription<List<FeedCommentOutboxEntry>>? _outboxSubscription;
   StreamSubscription<({String postId, String id})>? _deletionSubscription;
   final _busy = <String>{};
@@ -126,6 +136,11 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       _root.failed && (!_root.started || _root.failedRefresh);
   bool get retryNeedsPublication => !canReadPages || needsHeadRetry;
   bool get headRequestInProgress => _root.loading;
+  bool get hasPinnedReplies => _replyPins.isNotEmpty;
+  Set<String> get pinnedGroups => _pinnedGroups;
+  bool hasRootAnchor(String id) => _root.rows.containsKey(id);
+  bool hasReplyAnchor(FeedComment row) =>
+      _threads[row.threadId]?.rows.containsKey(row.id) == true;
   bool get needsAutomaticRefresh =>
       !_root.started || _root.expiresAt?.isAfter(DateTime.now()) == false;
   bool get _active => canDisplay && !isClosed && actions.canShow(_post);
@@ -171,40 +186,138 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
       return;
     }
     _queued = {for (final entry in entries) entry.id: entry};
+    final targets = entries.map((entry) => entry.replyToId).toSet();
+    final roots = entries.map((entry) => entry.rootId).toSet();
+    _outboxContexts.removeWhere((id, _) => !targets.contains(id));
+    _outboxContextRoots.removeWhere((id, _) => !roots.contains(id));
     for (final entry in entries) {
       if (entry.receipt?.postCount case final count?) {
         actions.recordCommentCount(_post, count);
       }
-      if (entry.rootId case final root?) {
-        _threads.putIfAbsent(root, () => _page(FeedCommentSort.old, root));
-      }
     }
+    _scheduleOutboxPinExpiry();
     _publish();
   }
 
-  Iterable<FeedComment> _outboxRows(_CommentPage page) sync* {
+  void _scheduleOutboxPinExpiry() {
+    _outboxPinTimer?.cancel();
+    _outboxPinTimer = null;
+    final now = _now();
+    DateTime? next;
     for (final entry in _queued.values) {
-      if (entry.rootId != page.root || page.rows.containsKey(entry.id)) {
-        continue;
+      final expires = entry.confirmedAt?.add(_outboxPinDuration);
+      if (expires != null &&
+          expires.isAfter(now) &&
+          (next == null || expires.isBefore(next))) {
+        next = expires;
       }
-      if (entry.confirmedAt case final confirmed?) {
-        final replaced = page.replacedFrom;
-        final comment = entry.receipt?.comment;
-        if (comment != null &&
-            (replaced == null || confirmed.isAfter(replaced)) &&
-            !_isBlocked(comment) &&
-            !actions.commentHidden(comment.id)) {
-          final target = comment.replyTo;
-          yield target != null && actions.commentDeleted(target.id)
-              ? comment.copyWith(redactMention: true)
-              : comment;
-        }
-      } else {
-        yield entry.pendingComment(
-          actions.account.userId,
-          _pendingReplyTarget(entry),
-        );
+    }
+    if (next != null) {
+      _outboxPinTimer = Timer(next.difference(now), () {
+        _scheduleOutboxPinExpiry();
+        _publish();
+      });
+    }
+  }
+
+  bool _isPinned(FeedCommentOutboxEntry entry, DateTime now) =>
+      entry.confirmedAt?.add(_outboxPinDuration).isAfter(now) ?? true;
+
+  FeedComment? _outboxRow(FeedCommentOutboxEntry entry) {
+    if (actions.commentHidden(entry.id) || actions.commentDeleted(entry.id)) {
+      return null;
+    }
+    if (entry.confirmedAt == null) {
+      return entry.pendingComment(
+        actions.account.userId,
+        _pendingReplyTarget(entry),
+      );
+    }
+    final comment = entry.receipt?.comment;
+    if (comment == null || !comment.available || _isBlocked(comment)) {
+      return null;
+    }
+    final target = comment.replyTo;
+    return target != null && actions.commentDeleted(target.id)
+        ? comment.copyWith(redactMention: true)
+        : comment;
+  }
+
+  FeedComment? _knownRoot(String id) {
+    final current = _root.rows[id];
+    if (current != null) return current;
+    if (_focus?.root.id == id) return _focus!.root;
+    for (final page in _roots.values) {
+      if (page.rows[id] case final root?) return root;
+    }
+    return _queued[id]?.receipt?.comment;
+  }
+
+  FeedComment? _outboxRoot(FeedCommentOutboxEntry entry) {
+    final root = entry.rootId;
+    return root == null ? null : _knownRoot(root) ?? _outboxContextRoots[root];
+  }
+
+  FeedComment? _outboxParent(FeedCommentOutboxEntry entry) {
+    final id = entry.replyToId;
+    final root = entry.rootId;
+    if (id == null || root == null || id == root) return null;
+    final preview = _knownRoot(root)?.replyPreview;
+    final parent =
+        _threads[entry.rootId]?.rows[id] ??
+        (preview?.id == id ? preview : null) ??
+        (_focus?.reply?.id == id ? _focus?.reply : null) ??
+        _queued[id]?.receipt?.comment ??
+        _outboxContexts[id]?.reply;
+    return parent == null ? null : _redact([parent]).single;
+  }
+
+  Future<void> loadOutboxContext(String commentId) async {
+    final entry = _queued[commentId];
+    final source = repository;
+    if (entry == null ||
+        !_isPinned(entry, _now()) ||
+        entry.failure == FeedCommentFailure.postUnavailable ||
+        entry.failure == FeedCommentFailure.replyUnavailable ||
+        !canReadPages ||
+        source is! IFeedCommentContextRepository ||
+        _loadingOutboxContext != null) {
+      return;
+    }
+    final target = entry.replyToId;
+    final root = entry.rootId;
+    if (root == null ||
+        target == null ||
+        _outboxContexts.containsKey(target) ||
+        (_outboxRoot(entry) != null &&
+            (target == root || _outboxParent(entry) != null))) {
+      return;
+    }
+    final revision = _revision;
+    final post = _post.id;
+    _loadingOutboxContext = target;
+    try {
+      final context = await (source as IFeedCommentContextRepository)
+          .getCommentContext(post, target, actions.account);
+      if (_active &&
+          revision == _revision &&
+          _post.id == post &&
+          _queued.containsKey(commentId)) {
+        final matches =
+            context != null &&
+            context.root.id == root &&
+            (target == root || context.reply?.id == target);
+        _outboxContexts[target] = matches ? context : null;
+        if (matches) _outboxContextRoots[root] = context.root;
       }
+    } catch (error) {
+      if (_active && revision == _revision && _post.id == post) {
+        _outboxContexts[target] = null;
+        _handleAccessError(error);
+      }
+    } finally {
+      _loadingOutboxContext = null;
+      _publish();
     }
   }
 
@@ -215,12 +328,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
         entry.failure == FeedCommentFailure.replyUnavailable) {
       return null;
     }
-    final root = _root.rows[entry.rootId];
-    final preview = root?.replyPreview;
-    final row = root?.id == id
-        ? root
-        : _threads[entry.rootId]?.rows[id] ??
-              (preview?.id == id ? preview : null);
+    final row = entry.rootId == id ? _outboxRoot(entry) : _outboxParent(entry);
     if (row != null && (!row.available || _isBlocked(row))) return null;
     final target = _replyTarget(row) ?? entry.replyTarget;
     return target != null && !actions.state.blocked.contains(target.userId)
@@ -234,7 +342,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   FeedCommentOutboxEntry? pendingEntry(FeedComment comment) {
     final entry = _queued[comment.id];
     if (entry == null || entry.confirmedAt != null) return null;
-    final root = _root.rows[comment.threadId];
+    final root = _knownRoot(comment.threadId);
     if (root?.id == comment.id ||
         root?.replyPreview?.id == comment.id ||
         _threads[comment.threadId]?.rows.containsKey(comment.id) == true) {
@@ -243,13 +351,15 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     return entry;
   }
 
-  Iterable<FeedCommentOutboxEntry> get detachedFailedReplies =>
-      _queued.values.where(
-        (entry) =>
-            entry.failure != null &&
-            entry.rootId != null &&
-            !_root.rows.containsKey(entry.rootId),
-      );
+  Iterable<FeedComment> get detachedOutboxReplies sync* {
+    final grouped = state.rows.map((row) => row.id).toSet();
+    for (final entries in _replyPins.values) {
+      if (grouped.contains(entries.first.rootId)) continue;
+      for (final entry in entries) {
+        if (_outboxRow(entry) case final row?) yield row;
+      }
+    }
+  }
 
   Future<void> _restore(String id, int revision) async {
     final cached = await actions.publicationCache.restoreComments(id);
@@ -269,6 +379,9 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     Set<String> visibleThreads = const {},
     bool includeRoot = true,
   }) async {
+    if (interactive) {
+      _outboxContexts.removeWhere((_, context) => context == null);
+    }
     await _restoreRequest;
     if (!_active || !_ready) return;
     final root = _root;
@@ -466,20 +579,32 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   List<FeedComment> _repliesFor(FeedComment root) {
     final page = _threads[root.id];
     final preview = root.replyPreview;
-    if (page == null) return [if (preview != null && !preview.deleted) preview];
     final rows = <String, FeedComment>{
-      if (preview != null && !page.started) preview.id: preview,
-      ...page.rows,
+      if (preview != null && page?.started != true) preview.id: preview,
+      ...?page?.rows,
       for (final row in _sent.values)
         if (row.id != row.threadId &&
             row.threadId == root.id &&
-            !page.rows.containsKey(row.id))
+            page?.rows.containsKey(row.id) != true)
           row.id: row,
-      for (final row in _outboxRows(page))
-        if (page.started || row.id != preview?.id)
-          row.id: preview?.id == row.id ? preview! : row,
     };
-    return rows.values
+    final pins = _replyPins[root.id];
+    final visible = pins == null ? rows : <String, FeedComment>{};
+    if (pins != null) {
+      for (final entry in pins) {
+        if (_outboxParent(entry) case final parent?) {
+          visible.putIfAbsent(parent.id, () => parent);
+        }
+        final row = rows[entry.id] ?? _outboxRow(entry);
+        if (row != null) visible[row.id] = row;
+      }
+      if (page?.started == true) {
+        for (final entry in rows.entries) {
+          visible.putIfAbsent(entry.key, () => entry.value);
+        }
+      }
+    }
+    return visible.values
         .where((row) => !row.deleted || row.keepPlaceholder)
         .toList(growable: false);
   }
@@ -487,6 +612,13 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   bool isExpanded(String root) => _threads.containsKey(root);
 
   bool canOpenReplies(FeedComment root, List<FeedComment> displayed) {
+    final preview = root.replyPreview;
+    if (_replyPins.containsKey(root.id) &&
+        preview != null &&
+        !preview.deleted &&
+        displayed.every((row) => row.id != preview.id)) {
+      return true;
+    }
     if (root.hasMoreReplies == false || root.replyCount == 0) return false;
     final headStartedAt = _root.replacedFrom;
     var known = 0;
@@ -734,6 +866,8 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
   void invalidateAccess() {
     if (!_active) return;
     _revision++;
+    _outboxContexts.clear();
+    _outboxContextRoots.clear();
     for (final page in [..._roots.values, ..._threads.values]) {
       page.replacement = null;
       final redacted = actions.redactComments((
@@ -954,6 +1088,7 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
 
   @override
   Future<void> close() {
+    _outboxPinTimer?.cancel();
     unawaited(_outboxSubscription?.cancel());
     unawaited(_deletionSubscription?.cancel());
     visibleAnchors = null;
@@ -980,19 +1115,38 @@ class FeedCommentsCubit extends Cubit<FeedCommentsState> {
     _redactFocus();
     final root = _root;
     final focused = _focus?.root;
-    final sent = [
-      ..._sent.values.where(
-        (row) => row.id == row.threadId && !root.rows.containsKey(row.id),
-      ),
-      ..._outboxRows(root),
-    ];
+    final now = _now();
+    final pinned = <String, FeedComment>{};
+    _replyPins.clear();
+    for (final entry in _queued.values.toList().reversed) {
+      if (!_isPinned(entry, now)) continue;
+      final local = _outboxRow(entry);
+      if (local == null) continue;
+      if (entry.rootId case final id?) {
+        _replyPins.putIfAbsent(id, () => []).add(entry);
+        if (_outboxRoot(entry) case final context?) {
+          pinned.putIfAbsent(id, () => _redact([context]).single);
+        }
+      } else {
+        pinned[entry.id] = root.rows[entry.id] ?? local;
+      }
+    }
+    final sent = _sent.values
+        .where(
+          (row) => row.id == row.threadId && !root.rows.containsKey(row.id),
+        )
+        .toList();
+    _pinnedGroups = Set.unmodifiable({...pinned.keys, ..._replyPins.keys});
     emit((
       rows: List.unmodifiable([
         ?focused,
         ...[
-          if (_sort != FeedCommentSort.old) ...sent.reversed,
-          ...root.rows.values,
-          if (_sort == FeedCommentSort.old) ...sent,
+          ...pinned.values,
+          ...[
+            if (_sort != FeedCommentSort.old) ...sent.reversed,
+            ...root.rows.values,
+            if (_sort == FeedCommentSort.old) ...sent,
+          ].where((row) => !pinned.containsKey(row.id)),
         ].where((row) => row.id != focused?.id && _showRoot(row)),
       ]),
       sort: _sort,

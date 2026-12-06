@@ -594,6 +594,21 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedCommentQueued => 'ожидает отправки';
 
   @override
+  String get feedCommentSending => 'отправляем';
+
+  @override
+  String get feedCommentWaitingForNetwork => 'ожидает подключения';
+
+  @override
+  String get feedCommentRetryScheduled => 'повторим отправку';
+
+  @override
+  String get feedCommentUnconfirmed => 'не удалось подтвердить отправку';
+
+  @override
+  String get feedCommentPublished => 'комментарий опубликован';
+
+  @override
   String get feedCommentSendFailed => 'не удалось отправить комментарий';
 
   @override
@@ -603,11 +618,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get feedCommentCopyText => 'скопировать текст';
 
   @override
-  String get feedCommentDiscardLocal => 'удалить локальную копию';
+  String get feedCommentDiscardLocal => 'отменить отправку';
 
   @override
   String get feedCommentDiscardConfirmation =>
-      'сохранённый текст будет удалён с этого устройства';
+      'прекратить повторы и убрать сохранённый текст с этого устройства?';
 
   @override
   String get feedCommentReplyUnavailable =>

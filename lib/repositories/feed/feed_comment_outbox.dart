@@ -45,6 +45,10 @@ class FeedCommentOutbox {
     sync: true,
   );
   Stream<FeedCommentDelivery> get deliveries => _deliveries.stream;
+  final _sending = ValueNotifier<String?>(null);
+  late final Listenable statusChanges = Listenable.merge([_sending, _network]);
+  bool get isOffline => _network?.value == false;
+  bool isSending(String id) => _sending.value == id;
 
   String? _userId;
   bool _foreground = true;
@@ -85,7 +89,16 @@ class FeedCommentOutbox {
   }
 
   Future<void> discardFailed(AccountSessionSnapshot account, String id) async {
-    await _store.discardFailed(account, id);
+    await _store.discardFailed(account, id, _now());
+    _schedule();
+  }
+
+  Future<void> retryFailed(
+    AccountSessionSnapshot account,
+    String id,
+    FeedCommentFailure failure,
+  ) async {
+    await _store.retryFailed(account, id, failure, _now());
     _schedule();
   }
 
@@ -183,12 +196,7 @@ class FeedCommentOutbox {
       operationId: operation.id,
       rateLimited: false,
     );
-    await _store.defer(
-      account,
-      operation.id,
-      attempts: attempts,
-      next: _now().add(delay),
-    );
+    if (!await _store.claim(account, operation, _now().add(delay))) return;
     if (!_canContinue(account)) {
       if (!_disposed && _accounts.isCurrent(account)) {
         await _store.defer(
@@ -196,41 +204,46 @@ class FeedCommentOutbox {
           operation.id,
           attempts: operation.attempts,
           next: _now(),
+          failure: FeedCommentFailure.values.asNameMap()[operation.failure],
         );
       }
       return;
     }
-    // Only transport and server errors are classified here. A failed local
-    // receipt write falls through to the drain so the UUID stays replayable.
-    final FeedCommentCreation receipt;
+    _sending.value = operation.id;
     try {
-      receipt = await _repository.createComment(
-        operation.postId,
-        operation.id,
-        operation.body,
-        account,
-        replyTo: operation.replyToId,
-      );
-      final comment = receipt.comment;
-      if (comment.id != operation.id ||
-          comment.threadId != (operation.rootId ?? operation.id) ||
-          (comment.authorId != null && comment.authorId != account.userId)) {
-        throw const FormatException('Unexpected comment receipt');
+      // Local receipt errors fall through to the drain so the UUID can replay.
+      final FeedCommentCreation receipt;
+      try {
+        receipt = await _repository.createComment(
+          operation.postId,
+          operation.id,
+          operation.body,
+          account,
+          replyTo: operation.replyToId,
+        );
+        final comment = receipt.comment;
+        if (comment.id != operation.id ||
+            comment.threadId != (operation.rootId ?? operation.id) ||
+            (comment.authorId != null && comment.authorId != account.userId)) {
+          throw const FormatException('Unexpected comment receipt');
+        }
+      } catch (error) {
+        if (_disposed || !_accounts.isCurrent(account)) return;
+        await _recordFailure(account, operation, attempts, error);
+        return;
       }
-    } catch (error) {
       if (_disposed || !_accounts.isCurrent(account)) return;
-      await _recordFailure(account, operation, attempts, error);
-      return;
-    }
-    if (_disposed || !_accounts.isCurrent(account)) return;
-    await _store.acknowledge(account, operation, receipt, _now());
-    if (!_disposed && _accounts.isCurrent(account)) {
-      _deliveries.add((
-        account: account,
-        postId: operation.postId,
-        receipt: receipt,
-        failure: null,
-      ));
+      await _store.acknowledge(account, operation, receipt, _now());
+      if (!_disposed && _accounts.isCurrent(account)) {
+        _deliveries.add((
+          account: account,
+          postId: operation.postId,
+          receipt: receipt,
+          failure: null,
+        ));
+      }
+    } finally {
+      _sending.value = null;
     }
   }
 
@@ -260,8 +273,11 @@ class FeedCommentOutbox {
           )
         : null;
     final failure = transient
-        ? (exhausted ? FeedCommentFailure.exhausted : null)
+        ? (exhausted
+              ? FeedCommentFailure.exhausted
+              : FeedCommentFailure.retryScheduled)
         : switch (error) {
+            FormatException() || TypeError() => FeedCommentFailure.unconfirmed,
             PostgrestException(code: 'PT404', message: 'post_not_found') =>
               FeedCommentFailure.postUnavailable,
             PostgrestException(code: 'PT404', message: 'comment_not_found') ||
@@ -300,6 +316,7 @@ class FeedCommentOutbox {
             '40001',
             '40P01',
             '53300',
+            '57014',
             '57P01',
             'PGRST301',
             'PGRST303',
@@ -312,6 +329,7 @@ class FeedCommentOutbox {
     _accounts.generationChanges.removeListener(_schedule);
     _wakeUp?.cancel();
     await _running;
+    _sending.dispose();
     await _deliveries.close();
   }
 }
