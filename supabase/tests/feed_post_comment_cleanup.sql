@@ -146,7 +146,7 @@ begin
       or exists (select from feed.comment_likes where comment_id = v_root)
       or exists (select from recsys.social_feedback where post_id = v_post
         and kind in ('comment', 'comment_like'))
-      or (select comment_count from recsys.post_statistics where post_id = v_post) is distinct from 0
+      or (select comment_count from feed.post_comment_totals where post_id = v_post) is distinct from 0
       or not exists (select from feed.comments where id = v_hidden_root)
       or not exists (select from feed.posts where id = v_post and deleted_at is not null) then
     raise exception 'Cleanup left data, removed a hidden post thread, or lost the post tombstone';

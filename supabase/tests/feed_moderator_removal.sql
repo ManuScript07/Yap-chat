@@ -88,7 +88,7 @@ begin
       or (select count(*) from feed.comments where id in (v_root, v_reply)
         and deleted_at is not null and text = '' and creation_request = '[]'::jsonb) <> 2
       or not exists (select from feed.comments where id = v_leaf and reply_to_id = v_reply and text = 'Keep this reply')
-      or (select comment_count from recsys.post_statistics where post_id = v_other_post) is distinct from 1 then
+      or (select comment_count from feed.post_comment_totals where post_id = v_other_post) is distinct from 1 then
     raise exception 'Unexpected audit, thread, notice, or comment counters';
   end if;
 
