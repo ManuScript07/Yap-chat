@@ -94,4 +94,92 @@ do $$begin
         and kind='content'and post_version=2 and active)then raise exception 'BEFORE-trigger content version not captured';end if;
 end $$;
 
+do $$
+declare
+  v_reader uuid := gen_random_uuid();
+  v_author_one uuid := gen_random_uuid();
+  v_author_two uuid := gen_random_uuid();
+  v_posts uuid[] := array(select gen_random_uuid() from generate_series(1,6));
+  v_deliveries uuid[] := array(select gen_random_uuid() from generate_series(1,8));
+  v_batch jsonb;
+  v_result jsonb;
+  v_foreign jsonb;
+begin
+  insert into auth.users(id,is_sso_user,is_anonymous,raw_user_meta_data)
+    select id,false,false,'{}' from unnest(array[v_reader,v_author_one,v_author_two]) as u(id);
+
+  insert into feed.posts(id,author_id,text,audience,language,creation_request)
+    select post,author,'Batched view fixture','public','en','[]'
+    from unnest(v_posts,array[v_author_one,v_author_one,v_author_two,
+      v_author_two,v_reader,v_author_one]) as p(post,author);
+
+  insert into recsys.deliveries(id,user_id,post_id,post_version,epoch,surface,model,embedding_model,delivered_at)
+    select id,case when i=7 then v_author_one else v_reader end,post,1,1,'direct',
+      'synthetic-test','synthetic-test',statement_timestamp()-interval '10 seconds'
+    from unnest(v_deliveries,v_posts[1:5] || array[v_posts[1],v_posts[2],v_posts[6]])
+      with ordinality as d(id,post,i);
+
+  if not private.moderate_feed_content(gen_random_uuid(),'post',v_posts[4],'spam',true) then
+    raise exception 'Could not hide the test post after its delivery';
+  end if;
+
+  select jsonb_agg(jsonb_build_object('event_id',gen_random_uuid(),'delivery_id',v_deliveries[i],
+    'kind','impression','visible_ms',1000,'visible_fraction',1) order by position)
+  into v_batch
+  from unnest(array[3,1,2,6,5,4]) with ordinality as events(i,position);
+  v_foreign := jsonb_build_object('event_id',gen_random_uuid(),'delivery_id',v_deliveries[7],
+    'kind','impression','visible_ms',1000,'visible_fraction',1);
+
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub',v_reader::text,true);
+  begin
+    perform public.record_feed_events(v_batch || v_foreign);
+    raise exception 'Accepted a delivery owned by another reader';
+  exception when invalid_parameter_value then
+    if sqlerrm <> 'invalid_delivery' then raise; end if;
+  end;
+  reset role;
+
+  if exists (select from recsys.daily_exposures where user_id=v_reader)
+    or exists (select from recsys.telemetry_events where user_id=v_reader)
+    or exists (select from recsys.post_statistics where post_id=any(v_posts) and impressions>0)
+    or exists (select from recsys.author_viewers where viewer_id=v_reader) then
+    raise exception 'An invalid batch partially committed its views';
+  end if;
+
+  set local role authenticated;
+  v_result := public.record_feed_events(v_batch);
+  if v_result->'accepted' is distinct from '5'::jsonb
+    or v_result->'stale' is distinct from '1'::jsonb
+    or v_result->'view_counts' is distinct from jsonb_build_object(
+      v_posts[1],1,v_posts[2],1,v_posts[3],1,v_posts[5],0) then
+    raise exception 'Unexpected totals for a mixed batch: %',v_result;
+  end if;
+
+  v_result := public.record_feed_events(v_batch);
+  if v_result->'duplicates' is distinct from '5'::jsonb
+    or v_result->'stale' is distinct from '1'::jsonb
+    or v_result->'view_counts' is distinct from jsonb_build_object(
+      v_posts[1],1,v_posts[2],1,v_posts[3],1,v_posts[5],0) then
+    raise exception 'A mixed-batch retry changed its totals: %',v_result;
+  end if;
+
+  v_result := public.record_feed_events(jsonb_build_array(jsonb_build_object(
+    'event_id',gen_random_uuid(),'delivery_id',v_deliveries[8],
+    'kind','impression','visible_ms',1000,'visible_fraction',1)));
+  if v_result->'view_counts'->v_posts[6]::text is distinct from '1'::jsonb then
+    raise exception 'A later view of another post from the same author was lost: %',v_result;
+  end if;
+  reset role;
+
+  if (select array[impressions,viewers] from recsys.author_statistics where author_id=v_author_one)
+      is distinct from array[3,1]::bigint[]
+    or (select array[impressions,viewers] from recsys.author_statistics where author_id=v_author_two)
+      is distinct from array[1,1]::bigint[]
+    or (select array[impressions,viewers] from recsys.author_statistics where author_id=v_reader)
+      is distinct from array[0,0]::bigint[] then
+    raise exception 'Author reach must count unique viewers and one view per post and day';
+  end if;
+end $$;
+
 rollback;
