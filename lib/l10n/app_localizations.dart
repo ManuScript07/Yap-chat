@@ -410,6 +410,12 @@ abstract class AppLocalizations {
   /// **'и ещё {count}'**
   String feedInboxOtherActors(int count);
 
+  /// No description provided for @feedInboxOtherActorsAtLeast.
+  ///
+  /// In ru, this message translates to:
+  /// **'и ещё {count}+'**
+  String feedInboxOtherActorsAtLeast(int count);
+
   /// No description provided for @feedNewPost.
   ///
   /// In ru, this message translates to:

@@ -53,6 +53,7 @@
   "feedModerationPhotoCount": "photos",
   "feedModerationMaterialId": "content id",
   "feedInboxOtherActors": "and {count} more",
+  "feedInboxOtherActorsAtLeast": "and {count}+ more",
   "feedNewPost": "new post",
   "feedNewPosts": "new posts",
   "feedComposerPrompt": "what’s on your mind?",

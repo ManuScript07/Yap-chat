@@ -59,10 +59,10 @@ void main() {
     },
   );
 
-  for (final (size, actorCount) in [
-    (const Size(320, 600), 3),
-    (const Size(600, 320), 3),
-    (const Size(320, 600), 2),
+  for (final (size, actorCount, lowerBound) in [
+    (const Size(320, 600), 3, false),
+    (const Size(600, 320), 3, true),
+    (const Size(320, 600), 2, false),
   ]) {
     testWidgets(
       'group with $actorCount avatars fits and preserves navigation at $size',
@@ -70,7 +70,10 @@ void main() {
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final accounts = AccountSessionController(initialUserId: 'viewer');
-        final repository = _Feed(visibleActors: actorCount);
+        final repository = _Feed(
+          visibleActors: actorCount,
+          actorCountIsLowerBound: lowerBound,
+        );
         final scope = FeedAccountScope(accounts, repository);
         addTearDown(scope.dispose);
         final router = RootStackRouter.build(
@@ -160,10 +163,11 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
         expect(repository.listCalls, 0);
         await tester.pumpAndSettle();
+        final more = lowerBound ? '125+' : '${5 - actorCount}';
         final notice = find.textContaining(
           actorCount == 3
-              ? 'anna, dmitry with a very long name, eva and 2 more commented: nice post'
-              : 'anna, dmitry with a very long name and 3 more commented: nice post',
+              ? 'anna, dmitry with a very long name, eva and $more more commented: nice post'
+              : 'anna, dmitry with a very long name and $more more commented: nice post',
           findRichText: true,
         );
         expect(notice, findsOneWidget);
@@ -1102,10 +1106,15 @@ class _Feed extends Fake
         IFeedInboxRepository,
         IFeedInboxModerationRepository,
         IFeedModerationMediaRepository {
-  _Feed({this.paginated = false, this.visibleActors = 3});
+  _Feed({
+    this.paginated = false,
+    this.visibleActors = 3,
+    this.actorCountIsLowerBound = false,
+  });
 
   final bool paginated;
   final int visibleActors;
+  final bool actorCountIsLowerBound;
   Future<FeedInboxPage>? pendingPage;
   Future<FeedInboxPage> Function(String?)? respond;
   int listCalls = 0;
@@ -1146,7 +1155,8 @@ class _Feed extends Fake
             'comment_preview': 'nice post',
             'occurred_at': DateTime.now().toIso8601String(),
             'unread': true,
-            'actor_count': 5,
+            'actor_count': actorCountIsLowerBound ? 128 : 5,
+            if (actorCountIsLowerBound) 'actor_count_is_lower_bound': true,
             'actors': [
               {'id': 'author-1', 'display_name': 'anna'},
               {

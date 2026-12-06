@@ -241,6 +241,9 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
     final colors = context.colorScheme;
     final actors = item.actors;
     final more = item.actorCount - actors.length;
+    final otherActors = item.actorCountIsLowerBound
+        ? l10n.feedInboxOtherActorsAtLeast
+        : l10n.feedInboxOtherActors;
     final nameStyle = AppTextStyles.chatName.copyWith(
       fontSize: 15,
       fontWeight: FontWeight.w700,
@@ -284,7 +287,7 @@ class _FeedInboxRowState extends State<FeedInboxRow> {
             ),
           ],
           if (actors.isNotEmpty && more > 0)
-            TextSpan(text: ' ${l10n.feedInboxOtherActors(more)}'),
+            TextSpan(text: ' ${otherActors(more)}'),
           TextSpan(
             text:
                 '${actors.isEmpty ? '' : ' '}$description${preview.isEmpty ? '' : ':'}',

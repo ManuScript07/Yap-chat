@@ -213,6 +213,11 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String feedInboxOtherActorsAtLeast(int count) {
+    return 'и ещё $count+';
+  }
+
+  @override
   String get feedNewPost => 'новый пост';
 
   @override

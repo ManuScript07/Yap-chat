@@ -65,7 +65,7 @@ jobs:
           ./node_modules/.bin/supabase db start --workdir "$FEED_CONTRACTS_WORKDIR" > /dev/null
       - name: Check feed contracts
         run: |
-          for test in feed_post_composer feed_post_hourly_quota feed_media_boundary feed_media_capacity_boundary feed_submission_cancellation feed_inbox_events feed_inbox_read feed_inbox_unread feed_inbox_moderation feed_moderator_removal feed_post_comment_cleanup feed_comment_context; do
+          for test in feed_post_composer feed_post_hourly_quota feed_media_boundary feed_media_capacity_boundary feed_submission_cancellation feed_inbox_events feed_inbox_read feed_inbox_unread feed_inbox_active_reactions feed_inbox_moderation feed_moderator_removal feed_post_comment_cleanup feed_comment_context; do
             echo "Checking $test"
             docker exec -i "supabase_db_$FEED_CONTRACTS_PROJECT_ID" psql -X -U postgres -d postgres \
               -v ON_ERROR_STOP=1 -f - < "supabase/tests/$test.sql"

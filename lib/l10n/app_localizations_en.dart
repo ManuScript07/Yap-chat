@@ -208,6 +208,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String feedInboxOtherActorsAtLeast(int count) {
+    return 'and $count+ more';
+  }
+
+  @override
   String get feedNewPost => 'new post';
 
   @override

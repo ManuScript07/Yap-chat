@@ -121,6 +121,17 @@ void main() {
     expect(reply.kind, FeedInboxKind.commentReply);
     expect(reply.actors.single.avatarPath, 'actor/avatar.jpg');
     expect(reply.actorCount, 2);
+    expect(reply.actorCountIsLowerBound, isFalse);
+    final bounded = FeedInboxItem.fromJson({
+      ...reply.toJson(),
+      'actor_count': 128,
+      'actor_count_is_lower_bound': true,
+    });
+    expect(bounded.actorCount, 128);
+    expect(
+      FeedInboxItem.fromJson(bounded.toJson()).actorCountIsLowerBound,
+      isTrue,
+    );
     expect(reply.postId, 'post');
     expect(reply.commentId, 'reply');
     expect(reply.commentPreview, 'text');

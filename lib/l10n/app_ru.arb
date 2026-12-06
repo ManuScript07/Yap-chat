@@ -59,6 +59,8 @@
   "feedModerationMaterialId": "идентификатор материала",
   "feedInboxOtherActors": "и ещё {count}",
   "@feedInboxOtherActors": {"placeholders": {"count": {"type": "int"}}},
+  "feedInboxOtherActorsAtLeast": "и ещё {count}+",
+  "@feedInboxOtherActorsAtLeast": {"placeholders": {"count": {"type": "int"}}},
   "feedNewPost": "новый пост",
   "feedNewPosts": "новые посты",
   "feedComposerPrompt": "что у вас на уме?",

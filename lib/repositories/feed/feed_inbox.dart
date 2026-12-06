@@ -115,6 +115,8 @@ class FeedInboxItem {
                 FeedInboxActor.fromJson(actor as Map<String, dynamic>),
             ]),
       actorCount: kind.isModeration ? 0 : json['actor_count'] as int,
+      actorCountIsLowerBound:
+          !kind.isModeration && json['actor_count_is_lower_bound'] == true,
       postId: kind.isModeration ? null : postId,
       commentId: kind.isModeration ? null : commentId,
       commentPreview: kind.isModeration
@@ -134,6 +136,7 @@ class FeedInboxItem {
     required this.unread,
     required this.actors,
     required this.actorCount,
+    required this.actorCountIsLowerBound,
     required this.postId,
     required this.commentId,
     required this.commentPreview,
@@ -147,6 +150,7 @@ class FeedInboxItem {
   final bool unread;
   final List<FeedInboxActor> actors;
   final int actorCount;
+  final bool actorCountIsLowerBound;
   final String? postId;
   final String? commentId;
   final String? commentPreview;
@@ -160,6 +164,7 @@ class FeedInboxItem {
     'unread': unread,
     'actors': [for (final actor in actors) actor.toJson()],
     'actor_count': actorCount,
+    if (actorCountIsLowerBound) 'actor_count_is_lower_bound': true,
     'post_id': postId,
     'comment_id': commentId,
     'comment_preview': commentPreview,
