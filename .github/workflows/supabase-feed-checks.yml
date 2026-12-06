@@ -28,6 +28,11 @@ jobs:
   feed-contracts:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      FEED_CONTRACTS_PROJECT_ID: yap_feed_contracts_${{ github.run_id }}_${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,19 +44,38 @@ jobs:
       - name: Install locked Supabase CLI
         run: npm ci --no-audit --no-fund
       - name: Start isolated local Supabase
+        env:
+          FEED_CONTRACTS_WORKDIR: ${{ runner.temp }}/yap-feed-contracts
         run: |
-          ./node_modules/.bin/supabase start \
-            --exclude 'studio,postgres-meta,edge-runtime,logflare,vector,mailpit' > /dev/null
+          mkdir -p "$FEED_CONTRACTS_WORKDIR"
+          git archive HEAD supabase | tar -xf - -C "$FEED_CONTRACTS_WORKDIR"
+          config="$FEED_CONTRACTS_WORKDIR/supabase/config.toml"
+          sed -i -E "s/^project_id[[:space:]]*=.*/project_id = \"$FEED_CONTRACTS_PROJECT_ID\"/" "$config"
+          grep -Fxq "project_id = \"$FEED_CONTRACTS_PROJECT_ID\"" "$config"
+
+          # Use an available host port even when the runner's default port is occupied.
+          SUPABASE_DB_PORT="$(node -e '
+            const server = require("node:net").createServer();
+            server.listen(0, "0.0.0.0", () => {
+              console.log(server.address().port);
+              server.close();
+            });
+          ')"
+          export SUPABASE_DB_PORT
+          ./node_modules/.bin/supabase db start --workdir "$FEED_CONTRACTS_WORKDIR" > /dev/null
       - name: Check feed contracts
         run: |
           for test in feed_post_composer feed_post_hourly_quota feed_media_boundary feed_media_capacity_boundary feed_submission_cancellation feed_inbox_events feed_inbox_read feed_inbox_unread feed_inbox_moderation feed_moderator_removal feed_post_comment_cleanup feed_comment_context; do
             echo "Checking $test"
-            docker exec -i supabase_db_Yap_chat psql -X -U postgres -d postgres \
+            docker exec -i "supabase_db_$FEED_CONTRACTS_PROJECT_ID" psql -X -U postgres -d postgres \
               -v ON_ERROR_STOP=1 -f - < "supabase/tests/$test.sql"
           done
       - name: Stop isolated local Supabase
         if: always()
+        env:
+          FEED_CONTRACTS_WORKDIR: ${{ runner.temp }}/yap-feed-contracts
         run: |
-          if [ -x ./node_modules/.bin/supabase ]; then
-            ./node_modules/.bin/supabase stop --no-backup > /dev/null
+          if [ -x ./node_modules/.bin/supabase ] && [ -f "$FEED_CONTRACTS_WORKDIR/supabase/config.toml" ]; then
+            ./node_modules/.bin/supabase stop --workdir "$FEED_CONTRACTS_WORKDIR" \
+              --project-id "$FEED_CONTRACTS_PROJECT_ID" --no-backup > /dev/null
           fi
