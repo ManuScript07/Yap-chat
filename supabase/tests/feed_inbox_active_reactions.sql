@@ -17,6 +17,14 @@ declare
   v_item jsonb;
   v_role text;
 begin
+  if not exists (
+    select from pg_proc
+    where oid = 'private.feed_inbox_visible_events(uuid,feed.inbox_groups,feed.posts,feed.comments,timestamptz,boolean,integer)'::regprocedure
+      and not prosecdef and 'search_path=""' = any(proconfig)
+  ) then
+    raise exception 'Visible inbox events must use a fixed search path and invoker rights';
+  end if;
+
   foreach v_role in array array['anon','authenticated','service_role','yap_recommendation_worker',
     'yap_feed_media_worker','yap_feed_vision_worker','yap_recommendation_exporter']
   loop
